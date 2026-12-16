@@ -11,3 +11,18 @@ dependencies {
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
 }
+
+// Writes the test runtime classpath for tools/fuzz/run-jazzer.sh.
+val testRuntimeClasspath = the<SourceSetContainer>()["test"].runtimeClasspath
+
+val fuzzClasspath by tasks.registering {
+    description = "Writes the classpath of the fuzz targets to build/fuzz-classpath.txt"
+    val classpath = testRuntimeClasspath
+    val output = layout.buildDirectory.file("fuzz-classpath.txt")
+    dependsOn("testClasses")
+    inputs.files(classpath)
+    outputs.file(output)
+    doLast {
+        output.get().asFile.writeText(classpath.asPath)
+    }
+}
