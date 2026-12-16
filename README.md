@@ -1,0 +1,78 @@
+# I2P-Tegami
+
+I2P-Tegami ("tegami" is Japanese for *letter*) is a serverless, anonymous,
+end-to-end encrypted mail system that runs on top of [I2P](https://i2p.net/).
+It is the successor to [I2P-Bote](https://github.com/mhatta/i2p.i2p-bote) and
+keeps Bote's design: mail is stored encrypted in a Kademlia DHT run by the
+users themselves, so there is no mail server to seize or shut down. Unlike
+Bote, Tegami requires post-quantum cryptography and is not wire-compatible
+with Bote.
+
+**Status: early development (milestone M0).** Nothing here is usable for
+real mail yet.
+
+## Design in brief
+
+- **Cipher suite PQ1, hybrid only.** X-Wing (ML-KEM-768 + X25519) for
+  encryption, a composite Ed25519 + ML-DSA-65 signature, ChaCha20-Poly1305,
+  HKDF-SHA-256, Argon2id. There is no negotiation and no non-PQ suite.
+- **Short, fixed-length addresses.** `tg1…` (63 characters) is a hash of
+  the long-term signing key, written `tg1…@tegami` for ordinary mail clients.
+  Encryption keys travel in a signed key bundle and are rotated, which gives
+  forward secrecy.
+- **I2CP only.** Tegami connects to an existing I2P router (Java I2P or
+  i2pd) and uses repliable datagrams (Datagram2). It never embeds a router.
+
+The protocol specification (draft, in Japanese) is maintained alongside this
+repository; this code is its reference implementation.
+
+## Modules
+
+| Module | Contents | Milestone |
+| --- | --- | --- |
+| `tegami-crypto` | Suite PQ1, addresses, encrypted local storage | M0 |
+| `tegami-testvectors` | Generator for the specification's test vectors | M0 |
+
+Later milestones add `tegami-protocol` (packets), `tegami-transport`
+(I2CP and a simulated network), `tegami-dht`, `tegami-core` (mail), and the
+applications: a headless daemon, the I2P plugin, an SMTP/IMAP gateway and
+an Android app.
+
+## Building
+
+Requires JDK 21 (the code targets Java 17 bytecode, as I2P does).
+
+    ./gradlew build
+
+Builds are reproducible: CI builds every jar twice and compares the bytes.
+
+### Test vectors
+
+`docs/test-vectors/` holds the cryptographic test vectors for Appendix C of
+the specification. They are regenerated and compared on every build. After an
+intended change, regenerate them with
+
+    ./gradlew :tegami-testvectors:run --args=docs/test-vectors
+
+and review the diff. `tools/crosscheck/crosscheck.py` recomputes all of them
+with independent Python implementations (kyber-py, dilithium-py, OpenSSL via
+`cryptography`, the Argon2 reference implementation):
+
+    pip install -r tools/crosscheck/requirements.txt
+    python3 tools/crosscheck/crosscheck.py
+
+## Relation to I2P-Bote
+
+Tegami inherits Bote's architecture and, where it still fits, Bote's code;
+ported files keep their original copyright notices. So far the password cache
+of the encrypted local store comes from Bote. Bote's cryptography (ElGamal,
+ECDH/ECDSA, NTRU/GMSS via a patched FlexiProvider, scrypt + AES-CBC) has been
+replaced entirely.
+
+## License
+
+GNU General Public License, version 3 or (at your option) any later version.
+See [LICENSE](LICENSE).
+
+The X-Wing test vectors in `tegami-crypto/src/test/resources/xwing/` are
+taken unmodified from draft-connolly-cfrg-xwing-kem-10.
