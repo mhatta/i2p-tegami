@@ -8,3 +8,4 @@ dependencyResolutionManagement {
 }
 
 include("tegami-crypto")
+include("tegami-testvectors")
