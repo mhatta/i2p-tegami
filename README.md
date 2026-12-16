@@ -8,7 +8,7 @@ users themselves, so there is no mail server to seize or shut down. Unlike
 Bote, Tegami requires post-quantum cryptography and is not wire-compatible
 with Bote.
 
-**Status: early development (milestone M0).** Nothing here is usable for
+**Status: early development (milestone M1).** Nothing here is usable for
 real mail yet.
 
 ## Design in brief
@@ -31,12 +31,12 @@ repository; this code is its reference implementation.
 | Module | Contents | Milestone |
 | --- | --- | --- |
 | `tegami-crypto` | Suite PQ1, addresses, encrypted local storage | M0 |
-| `tegami-testvectors` | Generator for the specification's test vectors | M0 |
+| `tegami-protocol` | Data and communication packets, their validation, relay layers and return paths | M1 |
+| `tegami-testvectors` | Generator for the specification's test vectors | M0, M1 |
 
-Later milestones add `tegami-protocol` (packets), `tegami-transport`
-(I2CP and a simulated network), `tegami-dht`, `tegami-core` (mail), and the
-applications: a headless daemon, the I2P plugin, an SMTP/IMAP gateway and
-an Android app.
+Later milestones add `tegami-transport` (I2CP and a simulated network),
+`tegami-dht`, `tegami-core` (mail), and the applications: a headless daemon,
+the I2P plugin, an SMTP/IMAP gateway and an Android app.
 
 ## Building
 
@@ -48,18 +48,33 @@ Builds are reproducible: CI builds every jar twice and compares the bytes.
 
 ### Test vectors
 
-`docs/test-vectors/` holds the cryptographic test vectors for Appendix C of
-the specification. They are regenerated and compared on every build. After an
+`docs/test-vectors/` holds the test vectors for Appendix C of the
+specification: `crypto-v1` (addresses, signatures, X-Wing, seals, storage)
+and `protocol-v1` (key bundle, Email packets, mailbox keys, proof of work,
+return path, node record). They are regenerated and compared on every build. After an
 intended change, regenerate them with
 
     ./gradlew :tegami-testvectors:run --args=docs/test-vectors
 
-and review the diff. `tools/crosscheck/crosscheck.py` recomputes all of them
-with independent Python implementations (kyber-py, dilithium-py, OpenSSL via
-`cryptography`, the Argon2 reference implementation):
+and review the diff. `tools/crosscheck/` recomputes all of them with independent
+Python implementations (kyber-py, dilithium-py, OpenSSL via `cryptography`,
+the Argon2 reference implementation), parsing every packet from the layouts
+in the specification:
 
     pip install -r tools/crosscheck/requirements.txt
     python3 tools/crosscheck/crosscheck.py
+    python3 tools/crosscheck/crosscheck_protocol.py
+
+### Fuzzing
+
+Every decoder has a fuzz target in `tegami-protocol/src/test/java/.../fuzz/`.
+The normal build runs them on a few thousand mutated inputs. For
+coverage-guided fuzzing, get a [Jazzer](https://github.com/CodeIntelligenceTesting/jazzer)
+release and run
+
+    tools/fuzz/run-jazzer.sh /path/to/jazzer 3600
+
+The `Fuzz` workflow does this nightly, one hour per target.
 
 ## Relation to I2P-Bote
 
