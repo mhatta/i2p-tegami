@@ -1,0 +1,14 @@
+.gradle/
+build/
+.kotlin/
+*.class
+*.log
+
+# IDEs
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/
+bin/
