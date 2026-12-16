@@ -1,0 +1,239 @@
+/*
+ * Copyright (C) 2026  Masayuki Hatta <mhatta@mhatta.org>
+ *
+ * This file is part of I2P-Tegami.
+ *
+ * I2P-Tegami is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * I2P-Tegami is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with I2P-Tegami.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package i2p.tegami.protocol.data;
+
+import java.security.SecureRandom;
+
+import i2p.tegami.crypto.Address;
+import i2p.tegami.crypto.Bytes;
+import i2p.tegami.crypto.CompositeSignature;
+import i2p.tegami.crypto.Hashes;
+import i2p.tegami.crypto.Labels;
+import i2p.tegami.crypto.XWing;
+import i2p.tegami.protocol.ByteReader;
+import i2p.tegami.protocol.ByteWriter;
+import i2p.tegami.protocol.Bytes32;
+import i2p.tegami.protocol.InvalidPacketException;
+import i2p.tegami.protocol.MalformedPacketException;
+import i2p.tegami.protocol.Protocol;
+
+/**
+ * Key bundle {@code B} (spec 4.3): an identity's public keys, signed with its
+ * long-term composite key and stored at {@code BKEY = H("tegami/bundle/v1", AH)}.
+ *
+ * <pre>
+ * TYPE 'B' ‖ VER ‖ SIGPK_ED[32] ‖ SIGPK_MLDSA[1952] ‖ KEMPK[1216] ‖ KEMID[8]
+ *          ‖ FROM u64 ‖ UNTIL u64 ‖ POW u8 ‖ SIG[3373]        = 6,600 bytes
+ * </pre>
+ *
+ * {@code SIG} covers {@code TYPE} through {@code POW} with context label {@code bundle}.
+ */
+public final class KeyBundle implements DataPacket {
+    public static final int SIZE = 6600;
+    public static final int KEMID_SIZE = 8;
+    private static final int SIGNED_SIZE = SIZE - CompositeSignature.SIGNATURE_SIZE; // 3,227
+
+    private final CompositeSignature.PublicKey signingKey;
+    private final byte[] kemPublicKey;
+    private final byte[] kemId;
+    private final long from;
+    private final long until;
+    private final int pow;
+    private final byte[] signature;
+
+    private KeyBundle(CompositeSignature.PublicKey signingKey, byte[] kemPublicKey, byte[] kemId, long from,
+            long until, int pow, byte[] signature) {
+        this.signingKey = signingKey;
+        this.kemPublicKey = kemPublicKey;
+        this.kemId = kemId;
+        this.from = from;
+        this.until = until;
+        this.pow = pow;
+        this.signature = signature;
+    }
+
+    /** Creates and signs a bundle (hedged ML-DSA). */
+    public static KeyBundle create(CompositeSignature.PrivateKey identity, byte[] kemPublicKey, long from, long until,
+            int pow, SecureRandom random) {
+        return build(identity, kemPublicKey, from, until, pow, random);
+    }
+
+    /** {@link #create} with deterministic ML-DSA, for test vectors only. */
+    public static KeyBundle createDeterministic(CompositeSignature.PrivateKey identity, byte[] kemPublicKey,
+            long from, long until, int pow) {
+        return build(identity, kemPublicKey, from, until, pow, null);
+    }
+
+    private static KeyBundle build(CompositeSignature.PrivateKey identity, byte[] kemPublicKey, long from,
+            long until, int pow, SecureRandom random) {
+        if (kemPublicKey.length != XWing.PUBLIC_KEY_SIZE) {
+            throw new IllegalArgumentException("KEMPK must be 1216 bytes");
+        }
+        if (pow < 0 || pow > 0xFF || from < 0 || until < 0) {
+            throw new IllegalArgumentException("field out of range");
+        }
+        KeyBundle unsigned = new KeyBundle(identity.publicKey(), kemPublicKey.clone(), kemIdOf(kemPublicKey), from,
+                until, pow, null);
+        byte[] tbs = unsigned.signedPart();
+        byte[] sig = random == null
+                ? CompositeSignature.signDeterministic(identity, Labels.CTX_BUNDLE, tbs)
+                : CompositeSignature.sign(identity, Labels.CTX_BUNDLE, tbs, random);
+        return new KeyBundle(unsigned.signingKey, unsigned.kemPublicKey, unsigned.kemId, from, until, pow, sig);
+    }
+
+    /** {@code KEMID = H("tegami/kemid/v1", KEMPK)[0:8]}. */
+    public static byte[] kemIdOf(byte[] kemPublicKey) {
+        return Bytes.slice(Hashes.h(Labels.KEMID, kemPublicKey), 0, KEMID_SIZE);
+    }
+
+    /** {@code BKEY = H("tegami/bundle/v1", AH)}. */
+    public static Bytes32 bkey(byte[] ah) {
+        return Bytes32.of(Hashes.h(Labels.BUNDLE, ah));
+    }
+
+    /** Parses the 6,600-byte form. Checks the layout only; call {@link #verify} before use. */
+    public static KeyBundle decode(byte[] data) throws MalformedPacketException {
+        if (data.length != SIZE) {
+            throw new MalformedPacketException("key bundle must be " + SIZE + " bytes, got " + data.length);
+        }
+        ByteReader r = new ByteReader(data);
+        r.expect(TYPE_BUNDLE, "bundle TYPE");
+        r.expect(Protocol.VERSION, "bundle VER");
+        byte[] ed = r.bytes(CompositeSignature.ED25519_PUBLIC_KEY_SIZE, "SIGPK_ED");
+        byte[] ml = r.bytes(CompositeSignature.MLDSA_PUBLIC_KEY_SIZE, "SIGPK_MLDSA");
+        byte[] kem = r.bytes(XWing.PUBLIC_KEY_SIZE, "KEMPK");
+        byte[] kemId = r.bytes(KEMID_SIZE, "KEMID");
+        long from = r.u64("FROM");
+        long until = r.u64("UNTIL");
+        int pow = r.u8("POW");
+        byte[] sig = r.bytes(CompositeSignature.SIGNATURE_SIZE, "SIG");
+        r.expectEnd("bundle");
+        return new KeyBundle(CompositeSignature.PublicKey.of(ed, ml), kem, kemId, from, until, pow, sig);
+    }
+
+    @Override
+    public byte type() {
+        return TYPE_BUNDLE;
+    }
+
+    @Override
+    public byte[] encode() {
+        return Bytes.concat(signedPart(), signature);
+    }
+
+    private byte[] signedPart() {
+        byte[] out = new ByteWriter(SIGNED_SIZE).u8(TYPE_BUNDLE).u8(Protocol.VERSION)
+                .bytes(signingKey.ed25519()).bytes(signingKey.mldsa()).bytes(kemPublicKey).bytes(kemId)
+                .u64(from).u64(until).u8(pow).toByteArray();
+        assert out.length == SIGNED_SIZE;
+        return out;
+    }
+
+    /**
+     * Receiver checks 2–4 of spec 4.3 (MUST): {@code KEMID} matches {@code KEMPK},
+     * the signature is valid, and {@code FROM < UNTIL ≤ FROM + 90 days}.
+     * Check 1 (the address) is {@link #verifyFor(Address)}.
+     */
+    public void verify() throws InvalidPacketException {
+        if (!Bytes.constantTimeEquals(kemId, kemIdOf(kemPublicKey))) {
+            throw new InvalidPacketException("KEMID does not match KEMPK");
+        }
+        if (from >= until) {
+            throw new InvalidPacketException("FROM must be before UNTIL");
+        }
+        if (until - from > Protocol.BUNDLE_MAX_VALIDITY.toMillis()) {
+            throw new InvalidPacketException("validity period longer than 90 days");
+        }
+        if (!CompositeSignature.verify(signingKey, Labels.CTX_BUNDLE, signedPart(), signature)) {
+            throw new InvalidPacketException("bad bundle signature");
+        }
+    }
+
+    /** All four receiver checks of spec 4.3 for a bundle about to be used with {@code address}. */
+    public void verifyFor(Address address) throws InvalidPacketException {
+        if (!address.matches(signingKey)) {
+            throw new InvalidPacketException("bundle does not belong to " + address);
+        }
+        verify();
+    }
+
+    /** Check 5 of spec 4.3: whether the encryption key may be used at {@code now}. */
+    public boolean isUsableAt(long nowMillis) {
+        return from <= nowMillis && nowMillis < until;
+    }
+
+    /**
+     * Storage node checks (spec 4.3, MUST): checks 2–4, {@code BKEY} equal to
+     * {@code H("tegami/bundle/v1", AH)}, and {@code FROM} no more than one day ahead.
+     */
+    public void verifyForStorage(Bytes32 storeKey, long nowMillis) throws InvalidPacketException {
+        if (!storeKey.equals(bkey())) {
+            throw new InvalidPacketException("BKEY does not match the bundle's address");
+        }
+        if (from > nowMillis + Protocol.BUNDLE_MAX_FUTURE.toMillis()) {
+            throw new InvalidPacketException("FROM is more than a day in the future");
+        }
+        verify();
+    }
+
+    /** Whether this bundle should replace {@code other} at the same {@code BKEY}: the larger {@code FROM} wins. */
+    public boolean supersedes(KeyBundle other) {
+        return from > other.from;
+    }
+
+    /** The address of the identity that signed this bundle. */
+    public Address address() {
+        return Address.of(signingKey);
+    }
+
+    /** The DHT key this bundle is stored at. */
+    public Bytes32 bkey() {
+        return bkey(Address.addressHash(signingKey));
+    }
+
+    public CompositeSignature.PublicKey signingKey() {
+        return signingKey;
+    }
+
+    public byte[] kemPublicKey() {
+        return kemPublicKey.clone();
+    }
+
+    public byte[] kemId() {
+        return kemId.clone();
+    }
+
+    public long from() {
+        return from;
+    }
+
+    public long until() {
+        return until;
+    }
+
+    /** Proof-of-work difficulty required for the public mailbox. */
+    public int pow() {
+        return pow;
+    }
+
+    public byte[] signature() {
+        return signature.clone();
+    }
+}
