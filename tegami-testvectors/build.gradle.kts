@@ -13,7 +13,7 @@ plugins {
 description = "I2P-Tegami test vector generator (spec Appendix C)"
 
 dependencies {
-    implementation(project(":tegami-crypto"))
+    implementation(project(":tegami-protocol"))
 
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)

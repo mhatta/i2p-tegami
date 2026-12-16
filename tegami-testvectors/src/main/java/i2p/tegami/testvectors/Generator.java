@@ -48,7 +48,8 @@ import i2p.tegami.crypto.store.MasterKey;
 import i2p.tegami.crypto.store.StoreCipher;
 
 /**
- * Generates the cryptographic test vectors of spec Appendix C.
+ * Generates the test vectors of spec Appendix C: the cryptographic part here,
+ * the packet part in {@link ProtocolVectors}.
  * <p>
  * Every input is derived from its name, so anyone can regenerate them:
  * {@code input(name, n) = SHAKE256("tegami/testvector/v1/" ‖ name)[0:n]}.
@@ -56,9 +57,9 @@ import i2p.tegami.crypto.store.StoreCipher;
  * {@code eseed}, ML-DSA in its deterministic variant, and the store cipher with
  * a fixed {@code FSALT}.
  * <p>
- * Output: {@code crypto-v1.json} (complete values) and {@code crypto-v1.md}
- * (a readable summary for the specification; long values are given by their
- * SHA-256).
+ * Output: {@code crypto-v1.json} and {@code protocol-v1.json} (complete values),
+ * and {@code crypto-v1.md} and {@code protocol-v1.md} (readable summaries for
+ * the specification; long values are given by their SHA-256).
  */
 public final class Generator {
     public static final String JSON_FILE = "crypto-v1.json";
@@ -67,7 +68,7 @@ public final class Generator {
     static final String INPUT_PREFIX = "tegami/testvector/v1/";
 
     private final Json.Obj root = Json.obj();
-    private final StringBuilder md = new StringBuilder();
+    private final Markdown md = new Markdown();
 
     private Generator() {
     }
@@ -89,6 +90,9 @@ public final class Generator {
         Map<String, String> out = new LinkedHashMap<>();
         out.put(JSON_FILE, Json.write(g.root));
         out.put(MARKDOWN_FILE, g.md.toString());
+        ProtocolVectors pv = new ProtocolVectors().build();
+        out.put(ProtocolVectors.JSON_FILE, Json.write(pv.root));
+        out.put(ProtocolVectors.MARKDOWN_FILE, pv.md.toString());
         return out;
     }
 
@@ -131,14 +135,14 @@ public final class Generator {
     private void labelledHashes() {
         byte[] x = Bytes.ascii("abc");
         List<Object> list = Json.list();
-        section("Labelled hash", "`H(label, x) = SHA-256(label ‖ x)` with `x` = \"abc\" (616263).");
-        table("label", "H(label, 616263)");
+        md.section("Labelled hash", "`H(label, x) = SHA-256(label ‖ x)` with `x` = \"abc\" (616263).");
+        md.table("label", "H(label, 616263)");
         for (String label : List.of(Labels.ADDR, Labels.CHK, Labels.BUNDLE, Labels.KEMID, Labels.MAIL,
                 Labels.EMAIL_KEY, Labels.DV, Labels.MSG, Labels.MBX_PUB, Labels.MBX_PAIR, Labels.NODE, Labels.RELAY,
                 Labels.RET, Labels.RET_LAYER, Labels.POW, Labels.STORE)) {
             byte[] h = Hashes.h(label, x);
             list.add(Json.obj().put("label", label).put("x", toHex(x)).put("h", toHex(h)));
-            row("`" + label + "`", code(h));
+            md.row("`" + label + "`", Markdown.code(h));
         }
         root.put("labelled_hash", list);
     }
@@ -151,7 +155,7 @@ public final class Generator {
     }
 
     private void addresses(CompositeSignature.PrivateKey... keys) {
-        section("Address (4.2)", "Signing key seeds → `AH`, `CHK`, address.");
+        md.section("Address (4.2)", "Signing key seeds → `AH`, `CHK`, address.");
         List<Object> valid = Json.list();
         String[] names = {"alice", "bob"};
         Address first = null;
@@ -174,14 +178,14 @@ public final class Generator {
                     .put("address", a.toString())
                     .put("mail_address", a.toMailAddress()));
             md.append("\n**").append(names[i]).append("**\n\n");
-            table("field", "value");
-            row("Ed25519 seed", code(input(names[i] + "/ed25519-seed", 32)));
-            row("ML-DSA-65 seed (ξ)", code(input(names[i] + "/mldsa-seed", 32)));
-            row("`SIGPK_ED`", code(pk.ed25519()));
-            row("`SIGPK_MLDSA` (1,952 B)", digest(pk.mldsa()));
-            row("`AH`", code(ah));
-            row("`CHK`", code(chk));
-            row("address", "`" + a + "`");
+            md.table("field", "value");
+            md.row("Ed25519 seed", Markdown.code(input(names[i] + "/ed25519-seed", 32)));
+            md.row("ML-DSA-65 seed (ξ)", Markdown.code(input(names[i] + "/mldsa-seed", 32)));
+            md.row("`SIGPK_ED`", Markdown.code(pk.ed25519()));
+            md.row("`SIGPK_MLDSA` (1,952 B)", Markdown.digest(pk.mldsa()));
+            md.row("`AH`", Markdown.code(ah));
+            md.row("`CHK`", Markdown.code(chk));
+            md.row("address", "`" + a + "`");
         }
 
         String s = first.toString();
@@ -208,21 +212,21 @@ public final class Generator {
 
         md.append("\nAccepted after normalisation (trim, lower case, optional `@tegami`): `")
                 .append(s.toUpperCase(Locale.ROOT)).append("`.\n\nRejected:\n\n");
-        table("input", "reason");
+        md.table("input", "reason");
         for (Object o : invalid) {
             Json.Obj j = (Json.Obj) o;
-            row("`" + j.fields.get("input") + "`", (String) j.fields.get("reason"));
+            md.row("`" + j.fields.get("input") + "`", (String) j.fields.get("reason"));
         }
     }
 
     // ---------------------------------------------------------------- signatures
 
     private void signatures(CompositeSignature.PrivateKey key) {
-        section("Composite signature (5.3)",
+        md.section("Composite signature (5.3)",
                 "Key: alice. `M' = \"tegami/sig/v1\" ‖ u8(len(ctx)) ‖ ctx ‖ M`; "
                         + "`SIG = Ed25519(M') ‖ ML-DSA-65(M')`, ML-DSA deterministic.");
         List<Object> list = Json.list();
-        table("ctx", "M", "M'", "SIG (3,373 B)");
+        md.table("ctx", "M", "M'", "SIG (3,373 B)");
         for (String ctx : List.of(Labels.CTX_BUNDLE, Labels.CTX_MAIL, Labels.CTX_NODE)) {
             byte[] m = Bytes.utf8("Tegami test message for " + ctx);
             byte[] mp = CompositeSignature.messagePrime(ctx, m);
@@ -238,7 +242,7 @@ public final class Generator {
                     .put("sig_ed25519", toHex(Bytes.slice(sig, 0, 64)))
                     .put("sig_mldsa", toHex(Bytes.slice(sig, 64, CompositeSignature.MLDSA_SIGNATURE_SIZE)))
                     .put("sig", toHex(sig)));
-            row("`" + ctx + "`", code(m), code(mp), digest(sig));
+            md.row("`" + ctx + "`", Markdown.code(m), Markdown.code(mp), Markdown.digest(sig));
         }
         root.put("composite_signature", list);
     }
@@ -246,10 +250,10 @@ public final class Generator {
     // ---------------------------------------------------------------- X-Wing
 
     private void xwing() {
-        section("X-Wing (5.2)", "Derandomised key generation and encapsulation. "
+        md.section("X-Wing (5.2)", "Derandomised key generation and encapsulation. "
                 + "The draft-10 vectors themselves are checked by the `tegami-crypto` test suite.");
         List<Object> list = Json.list();
-        table("name", "seed", "eseed", "pk (1,216 B)", "ct (1,120 B)", "ss");
+        md.table("name", "seed", "eseed", "pk (1,216 B)", "ct (1,120 B)", "ss");
         for (String name : List.of("xwing-1", "xwing-2")) {
             byte[] seed = input(name + "/seed", 32);
             byte[] eseed = input(name + "/eseed", 64);
@@ -260,7 +264,7 @@ public final class Generator {
             }
             list.add(Json.obj().put("name", name).put("seed", toHex(seed)).put("eseed", toHex(eseed))
                     .put("pk", toHex(pk)).put("ct", toHex(enc.ciphertext())).put("ss", toHex(enc.sharedSecret())));
-            row(name, code(seed), code(eseed), digest(pk), digest(enc.ciphertext()), code(enc.sharedSecret()));
+            md.row(name, Markdown.code(seed), Markdown.code(eseed), Markdown.digest(pk), Markdown.digest(enc.ciphertext()), Markdown.code(enc.sharedSecret()));
         }
         root.put("xwing", list);
     }
@@ -268,7 +272,7 @@ public final class Generator {
     // ---------------------------------------------------------------- Seal
 
     private void seal() {
-        section("Seal (5.4)", "Recipient key from `input(\"seal/kem-seed\", 32)`; fixed `eseed`.");
+        md.section("Seal (5.4)", "Recipient key from `input(\"seal/kem-seed\", 32)`; fixed `eseed`.");
         byte[] seed = input("seal/kem-seed", 32);
         byte[] pk = XWing.publicKey(seed);
         byte[] eseed = input("seal/eseed", 64);
@@ -303,21 +307,21 @@ public final class Generator {
                 .put("aead_key", toHex(key))
                 .put("sealed", toHex(sealed)));
 
-        table("field", "value");
-        row("label", "`" + label + "`");
-        row("aad", code(aad));
-        row("plaintext", code(pt));
-        row("`ss`", code(enc.sharedSecret()));
-        row("AEAD key", code(key));
-        row("`ct` (1,120 B)", digest(enc.ciphertext()));
-        row("ChaCha20-Poly1305 part", code(aeadPart));
-        row("output (" + sealed.length + " B)", digest(sealed));
+        md.table("field", "value");
+        md.row("label", "`" + label + "`");
+        md.row("aad", Markdown.code(aad));
+        md.row("plaintext", Markdown.code(pt));
+        md.row("`ss`", Markdown.code(enc.sharedSecret()));
+        md.row("AEAD key", Markdown.code(key));
+        md.row("`ct` (1,120 B)", Markdown.digest(enc.ciphertext()));
+        md.row("ChaCha20-Poly1305 part", Markdown.code(aeadPart));
+        md.row("output (" + sealed.length + " B)", Markdown.digest(sealed));
     }
 
     // ---------------------------------------------------------------- SymSeal
 
     private void symSeal() {
-        section("SymSeal (5.5)", "One return-path layer.");
+        md.section("SymSeal (5.5)", "One return-path layer.");
         byte[] k = input("symseal/k", 32);
         byte[] aad = Bytes.utf8("Tegami return path");
         byte[] pt = input("symseal/plaintext", 48);
@@ -326,19 +330,19 @@ public final class Generator {
         byte[] out = SymSeal.seal(k, label, aad, pt);
         root.put("symseal", Json.obj().put("k", toHex(k)).put("label", label).put("aad", toHex(aad))
                 .put("plaintext", toHex(pt)).put("aead_key", toHex(key)).put("output", toHex(out)));
-        table("field", "value");
-        row("`K`", code(k));
-        row("label", "`" + label + "`");
-        row("aad", code(aad));
-        row("plaintext", code(pt));
-        row("AEAD key", code(key));
-        row("output", code(out));
+        md.table("field", "value");
+        md.row("`K`", Markdown.code(k));
+        md.row("label", "`" + label + "`");
+        md.row("aad", Markdown.code(aad));
+        md.row("plaintext", Markdown.code(pt));
+        md.row("AEAD key", Markdown.code(key));
+        md.row("output", Markdown.code(out));
     }
 
     // ---------------------------------------------------------------- local store
 
     private void store() {
-        section("Local storage (10)",
+        md.section("Local storage (10)",
                 "Argon2id with the reference defaults (m = 65,536 KiB, t = 3, p = 1), "
                         + "then one `TGef` file. `derivparams` as laid out in 10.1.");
         byte[] password = Bytes.utf8("correct horse battery staple");
@@ -363,49 +367,15 @@ public final class Generator {
                 .put("fk", toHex(fk))
                 .put("file", toHex(file)));
 
-        table("field", "value");
-        row("password", "\"" + new String(password, StandardCharsets.UTF_8) + "\"");
-        row("`SALT`", code(params.salt()));
-        row("`derivparams`", code(params.encode()));
-        row("`MK`", code(mk.bytes()));
-        row("`FSALT`", code(fsalt));
-        row("`FK`", code(fk));
-        row("plaintext", code(pt));
-        row("file", code(file));
+        md.table("field", "value");
+        md.row("password", "\"" + new String(password, StandardCharsets.UTF_8) + "\"");
+        md.row("`SALT`", Markdown.code(params.salt()));
+        md.row("`derivparams`", Markdown.code(params.encode()));
+        md.row("`MK`", Markdown.code(mk.bytes()));
+        md.row("`FSALT`", Markdown.code(fsalt));
+        md.row("`FK`", Markdown.code(fk));
+        md.row("plaintext", Markdown.code(pt));
+        md.row("file", Markdown.code(file));
         mk.destroy();
-    }
-
-    // ---------------------------------------------------------------- Markdown helpers
-
-    private void section(String title, String text) {
-        md.append("\n## ").append(title).append("\n\n").append(text).append('\n');
-    }
-
-    private void table(String... headers) {
-        if (md.charAt(md.length() - 2) != '\n') {
-            md.append('\n');
-        }
-        row(headers);
-        StringBuilder sep = new StringBuilder("|");
-        for (int i = 0; i < headers.length; i++) {
-            sep.append(" --- |");
-        }
-        md.append(sep).append('\n');
-    }
-
-    private void row(String... cells) {
-        md.append('|');
-        for (String c : cells) {
-            md.append(' ').append(c).append(" |");
-        }
-        md.append('\n');
-    }
-
-    private static String code(byte[] b) {
-        return "`" + toHex(b) + "`";
-    }
-
-    private static String digest(byte[] b) {
-        return "SHA-256 `" + toHex(Hashes.sha256(b)) + "`";
     }
 }
