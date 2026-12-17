@@ -8,7 +8,7 @@ users themselves, so there is no mail server to seize or shut down. Unlike
 Bote, Tegami requires post-quantum cryptography and is not wire-compatible
 with Bote.
 
-**Status: early development (milestone M3).** Nothing here is usable for
+**Status: early development (milestone M4).** Nothing here is usable for
 real mail yet.
 
 ## Design in brief
@@ -34,9 +34,10 @@ repository; this code is its reference implementation.
 | `tegami-protocol` | Data and communication packets, their validation, relay layers and return paths | M1 |
 | `tegami-transport` | I2CP/Datagram2 transport, simulated network, requests and responses with rate limits | M2 |
 | `tegami-dht` | S/Kademlia DHT: routing table, lookups, storage-node rules, replication, deletion | M3 |
+| `tegami-core` | Mail layer: identities and key rotation, sending, receiving, private mailboxes, encrypted local storage | M4 |
 | `tegami-testvectors` | Generator for the specification's test vectors | M0, M1 |
 
-Later milestones add `tegami-core` (mail), and the
+Later milestones add the
 applications: a headless daemon, the I2P plugin, an SMTP/IMAP gateway and an
 Android app.
 
