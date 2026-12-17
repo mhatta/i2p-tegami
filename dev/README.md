@@ -31,3 +31,17 @@ the tests waits up to 10 minutes for that (see docs/milestones/m2.md). With two 
   An open host port is not enough: docker-proxy accepts connections even when
   the container has crashed.
 - Never use the production built-in nodes for tests.
+
+## Measuring on the real I2P network
+
+The `Measure` workflow (Actions > Measure > Run workflow) starts these
+routers on a GitHub runner, lets them join the I2P network, and runs
+`tegami-measure` (docs/milestones/m5.md). Locally, the same works against
+`i2p-a` and `i2p-b`:
+
+```
+./gradlew :tegami-daemon:installDist
+M=tegami-daemon/build/install/tegami-node/bin/tegami-measure
+$M datagram --from 127.0.0.1:17654 --to 127.0.0.1:7654 --count 100
+$M dht --i2cp 127.0.0.1:17654,127.0.0.1:7654
+```
