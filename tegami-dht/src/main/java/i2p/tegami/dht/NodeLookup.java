@@ -1,0 +1,205 @@
+/*
+ * Copyright (C) 2009  HungryHobo@mail.i2p
+ * Copyright (C) 2026  Masayuki Hatta <mhatta@mhatta.org>
+ *
+ * This file is part of I2P-Tegami. It is derived from I2P-Bote.
+ *
+ * I2P-Tegami is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * I2P-Tegami is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with I2P-Tegami.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package i2p.tegami.dht;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.concurrent.CompletableFuture;
+
+import i2p.tegami.protocol.Bytes32;
+import i2p.tegami.protocol.I2PDestination;
+import i2p.tegami.protocol.MalformedPacketException;
+import i2p.tegami.protocol.ProtocolParams;
+import i2p.tegami.protocol.comm.FindCloseNodes;
+import i2p.tegami.protocol.comm.Response;
+import i2p.tegami.protocol.comm.Status;
+import i2p.tegami.protocol.data.DataPacket;
+import i2p.tegami.protocol.data.PeerList;
+import i2p.tegami.transport.Scheduler;
+
+/**
+ * The iterative closest-nodes lookup (spec 6.3): {@code F} requests to the
+ * closest peers not yet asked, {@code alpha} at a time, until the {@code k}
+ * closest nodes have answered and nobody closer is left to ask, or until the
+ * lookup timeout. Derived from Bote's {@code ClosestNodesLookupTask}, rewritten
+ * to run on callbacks instead of polling a thread every second.
+ *
+ * <p>The local node counts as a result, as in Bote. A peer that does not
+ * answer is not asked again in the same lookup; with i2pd routers some first
+ * contacts are lost (docs/milestones/m2.md), and asking another node is the
+ * right response to that.
+ */
+final class NodeLookup {
+    private final Bytes32 key;
+    private final I2PDestination self;
+    private final RoutingTable table;
+    private final Asker asker;
+    private final Scheduler scheduler;
+    private final DhtConfig config;
+    private final ProtocolParams params;
+    private final TreeSet<I2PDestination> candidates;
+    private final TreeSet<I2PDestination> responded;
+    private final Set<I2PDestination> pending = new HashSet<>();
+    private final Set<I2PDestination> failed = new HashSet<>();
+    private final CompletableFuture<List<I2PDestination>> result = new CompletableFuture<>();
+    private Scheduler.Cancellable timer;
+    private int queries;
+    private boolean done;
+
+    NodeLookup(Bytes32 key, I2PDestination self, RoutingTable table, Asker asker, Scheduler scheduler,
+            DhtConfig config, ProtocolParams params) {
+        this.key = key;
+        this.self = self;
+        this.table = table;
+        this.asker = asker;
+        this.scheduler = scheduler;
+        this.config = config;
+        this.params = params;
+        this.candidates = new TreeSet<>(Distance.byDistanceTo(key));
+        this.responded = new TreeSet<>(Distance.byDistanceTo(key));
+    }
+
+    /** Starts the lookup, seeded from the routing table and {@code extraSeeds}. */
+    synchronized CompletableFuture<List<I2PDestination>> run(Collection<I2PDestination> extraSeeds) {
+        responded.add(self);
+        candidates.addAll(table.closest(key, Integer.MAX_VALUE, scheduler.now()));
+        for (I2PDestination d : extraSeeds) {
+            if (!d.equals(self)) {
+                candidates.add(d);
+            }
+        }
+        timer = scheduler.schedule(config.lookupTimeout().toMillis(), this::timeout);
+        step();
+        return result;
+    }
+
+    private synchronized void timeout() {
+        finish();
+    }
+
+    private void step() {
+        if (done) {
+            return;
+        }
+        if (isDone()) {
+            finish();
+            return;
+        }
+        while (!done && pending.size() < config.alpha() && !candidates.isEmpty()
+                && queries < config.maxLookupQueries()) {
+            I2PDestination d = candidates.pollFirst();
+            pending.add(d);
+            queries++;
+            asker.ask(d, cid -> new FindCloseNodes(cid, key)).whenComplete((r, e) -> onResult(d, r, e));
+        }
+        if (!done && pending.isEmpty()) {
+            finish();
+        }
+    }
+
+    private synchronized void onResult(I2PDestination from, Response r, Throwable e) {
+        if (done || !pending.remove(from)) {
+            return;
+        }
+        PeerList list = e == null ? peerList(r) : null;
+        if (list == null) {
+            failed.add(from);
+        } else {
+            responded.add(from);
+            for (PeerList.Peer p : list.peers()) {
+                I2PDestination d = p.destination();
+                if (!d.equals(self) && !responded.contains(d) && !pending.contains(d) && !failed.contains(d)) {
+                    candidates.add(d);
+                }
+            }
+        }
+        step();
+    }
+
+    private PeerList peerList(Response r) {
+        if (r.status() != Status.SUCCESS) {
+            return null;
+        }
+        try {
+            DataPacket p = r.dataPacket(params);
+            return p instanceof PeerList l ? l : null;
+        } catch (MalformedPacketException ex) {
+            return null;
+        }
+    }
+
+    /**
+     * Done when nothing is left to ask, or when {@code k} nodes have answered
+     * and neither a candidate nor a pending request is closer than the
+     * {@code k}-th of them.
+     */
+    private boolean isDone() {
+        if (pending.isEmpty() && (candidates.isEmpty() || queries >= config.maxLookupQueries())) {
+            return true;
+        }
+        if (responded.size() < config.k()) {
+            return false;
+        }
+        I2PDestination kth = kth();
+        if (!candidates.isEmpty() && candidates.comparator().compare(candidates.first(), kth) < 0) {
+            return false;
+        }
+        for (I2PDestination d : pending) {
+            if (responded.comparator().compare(d, kth) < 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private I2PDestination kth() {
+        Iterator<I2PDestination> it = responded.iterator();
+        I2PDestination d = null;
+        for (int i = 0; i < config.k(); i++) {
+            d = it.next();
+        }
+        return d;
+    }
+
+    private void finish() {
+        if (done) {
+            return;
+        }
+        done = true;
+        if (timer != null) {
+            timer.cancel();
+        }
+        List<I2PDestination> out = new ArrayList<>();
+        for (I2PDestination d : responded) {
+            if (out.size() == config.k()) {
+                break;
+            }
+            out.add(d);
+        }
+        table.lookupDone(key, scheduler.now());
+        result.complete(out);
+    }
+}
