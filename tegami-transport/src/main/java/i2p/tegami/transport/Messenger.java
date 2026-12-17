@@ -21,6 +21,7 @@ package i2p.tegami.transport;
 
 import java.security.SecureRandom;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -30,6 +31,7 @@ import java.util.function.Function;
 import i2p.tegami.protocol.Bytes32;
 import i2p.tegami.protocol.I2PDestination;
 import i2p.tegami.protocol.MalformedPacketException;
+import i2p.tegami.protocol.Protocol;
 import i2p.tegami.protocol.ProtocolParams;
 import i2p.tegami.protocol.comm.CommPacket;
 import i2p.tegami.protocol.comm.CommPackets;
@@ -191,6 +193,13 @@ public final class Messenger implements AutoCloseable {
             return;
         } catch (MalformedPacketException e) {
             malformed.incrementAndGet();
+            // Spec 8.2: a request whose header can be read but whose body is
+            // invalid (for example S with DATA that is not E, I or B) gets
+            // status 3. Datagrams without a readable header stay unanswered.
+            Bytes32 cid = requestCid(payload);
+            if (cid != null && handler != null && admit(from, cid)) {
+                reply(from, Response.of(cid, Status.INVALID_PACKET));
+            }
             return;
         }
 
@@ -240,6 +249,28 @@ public final class Messenger implements AutoCloseable {
     }
 
     /** Rate limit for packets that are answered without a handler (status 8). */
+    /**
+     * The CID of a v1 request with a valid prefix and a known request type, or
+     * {@code null} if the datagram is not recognisably a request.
+     */
+    private static Bytes32 requestCid(byte[] payload) {
+        if (payload.length < CommPacket.HEADER_SIZE) {
+            return null;
+        }
+        for (int i = 0; i < CommPacket.PREFIX.length; i++) {
+            if (payload[i] != CommPacket.PREFIX[i]) {
+                return null;
+            }
+        }
+        byte type = payload[CommPacket.PREFIX.length];
+        int ver = payload[CommPacket.PREFIX.length + 1] & 0xFF;
+        if (!CommPackets.isKnownType(type) || type == CommPacket.TYPE_RESPONSE || ver != Protocol.VERSION) {
+            return null;
+        }
+        int off = CommPacket.PREFIX.length + 2;
+        return Bytes32.of(Arrays.copyOfRange(payload, off, off + Bytes32.SIZE));
+    }
+
     private boolean admit(I2PDestination from) {
         return limiter.check(from, scheduler.now()) == RateLimiter.Decision.ALLOW;
     }

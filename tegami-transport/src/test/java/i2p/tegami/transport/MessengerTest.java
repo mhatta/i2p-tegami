@@ -71,6 +71,28 @@ class MessengerTest {
         assertEquals(Status.GENERAL_ERROR, f.get().status());
     }
 
+    /** Spec 8.2: S whose DATA is not a storable packet gets status 3; no readable header, no answer. */
+    @Test
+    void malformedRequestGetsStatus3() throws Exception {
+        Messenger b = m(RateLimits.UNLIMITED, 10);
+        b.setRequestHandler((from, req) -> Reply.of(Status.SUCCESS));
+        Transport raw = net.addNode();
+        java.util.List<byte[]> answers = new java.util.ArrayList<>();
+        raw.setHandler((from, payload) -> answers.add(payload));
+        Bytes32 cid = Bytes32.random(R);
+        // S carrying a 3-byte "E" packet: the header is fine, the body is not
+        byte[] s3 = new i2p.tegami.protocol.ByteWriter().bytes(i2p.tegami.protocol.comm.CommPacket.PREFIX)
+                .u8('S').u8(1).bytes32(cid).u32(3).u8('E').u8(1).u8(0).toByteArray();
+        raw.send(b.localDestination(), s3);
+        raw.send(b.localDestination(), new byte[] {1, 2, 3});
+        s.runAll(1000);
+        assertEquals(1, answers.size());
+        Response r = (Response) i2p.tegami.protocol.comm.CommPackets.decode(answers.get(0), ProtocolParams.DEFAULT);
+        assertEquals(Status.INVALID_PACKET, r.status());
+        assertEquals(cid, r.cid());
+        assertEquals(2, b.stats().malformed());
+    }
+
     @Test
     void nullReplySendsNothing() {
         Messenger a = m(RateLimits.UNLIMITED, 10);
