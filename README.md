@@ -8,7 +8,7 @@ users themselves, so there is no mail server to seize or shut down. Unlike
 Bote, Tegami requires post-quantum cryptography and is not wire-compatible
 with Bote.
 
-**Status: early development (milestone M1).** Nothing here is usable for
+**Status: early development (milestone M2).** Nothing here is usable for
 real mail yet.
 
 ## Design in brief
@@ -32,11 +32,12 @@ repository; this code is its reference implementation.
 | --- | --- | --- |
 | `tegami-crypto` | Suite PQ1, addresses, encrypted local storage | M0 |
 | `tegami-protocol` | Data and communication packets, their validation, relay layers and return paths | M1 |
+| `tegami-transport` | I2CP/Datagram2 transport, simulated network, requests and responses with rate limits | M2 |
 | `tegami-testvectors` | Generator for the specification's test vectors | M0, M1 |
 
-Later milestones add `tegami-transport` (I2CP and a simulated network),
-`tegami-dht`, `tegami-core` (mail), and the applications: a headless daemon,
-the I2P plugin, an SMTP/IMAP gateway and an Android app.
+Later milestones add `tegami-dht`, `tegami-core` (mail), and the
+applications: a headless daemon, the I2P plugin, an SMTP/IMAP gateway and an
+Android app.
 
 ## Building
 
@@ -45,6 +46,15 @@ Requires JDK 21 (the code targets Java 17 bytecode, as I2P does).
     ./gradlew build
 
 Builds are reproducible: CI builds every jar twice and compares the bytes.
+
+### Tests against an I2P router
+
+The transport tests also run against a real router when one is given:
+
+    docker compose -f dev/docker-compose.yml up -d i2p-a
+    TEGAMI_I2CP=127.0.0.1:7654 ./gradlew :tegami-transport:test
+
+See [dev/README.md](dev/README.md) for i2pd and for two-router runs.
 
 ### Test vectors
 
