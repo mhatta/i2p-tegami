@@ -12,9 +12,12 @@ the transport tests (implementation plan, M2). Requires Docker with Compose v2.
     docker compose -f dev/docker-compose.yml up -d i2p-a
     TEGAMI_I2CP=127.0.0.1:7654 ./gradlew :tegami-transport:test
 
-With one router, the contract tests use zero-hop tunnels: the router delivers
-between its own destinations, so no connection to the I2P network is needed
-and the tests run within a minute of the router starting. With two routers
+With one Java I2P router, the contract tests use zero-hop tunnels: the router
+delivers between its own destinations, so no connection to the I2P network is
+needed and the tests run within a minute of the router starting. i2pd always
+looks lease sets up from floodfills, even for its own destinations, so with
+i2pd the tests need the router to be on the I2P network; the warm-up before
+the tests waits up to 10 minutes for that (see docs/milestones/m2.md). With two routers
 (`TEGAMI_I2CP_B`), datagrams cross the real I2P network; give the routers
 5–10 minutes to integrate first.
 

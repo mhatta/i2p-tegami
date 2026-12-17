@@ -26,4 +26,6 @@ tasks.withType<Test>().configureEach {
     // The I2P client library writes logs under its base directory (default: the
     // working directory); keep them in build/.
     systemProperty("i2p.dir.base", layout.buildDirectory.dir("i2p").get().asFile.absolutePath)
+    // Against a router, show the tests' own output (e.g. how long the warm-up took).
+    testLogging.showStandardStreams = !System.getenv("TEGAMI_I2CP").isNullOrEmpty()
 }

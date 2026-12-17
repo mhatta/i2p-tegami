@@ -9,8 +9,8 @@
 # Every port is bound to 127.0.0.1 only. I2CP has no authentication by
 # default, so never publish it on a public interface.
 #
-# Transport contract tests against one router (zero-hop tunnels, no I2P
-# network needed):
+# Transport contract tests against one router (zero-hop tunnels; Java I2P
+# needs no I2P network, i2pd does, see dev/README.md):
 #   TEGAMI_I2CP=127.0.0.1:7654  ./gradlew :tegami-transport:test   # Java I2P
 #   TEGAMI_I2CP=127.0.0.1:27654 ./gradlew :tegami-transport:test   # i2pd
 # Across the I2P network (two routers; allow several minutes for tunnels):

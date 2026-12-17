@@ -1,7 +1,9 @@
 name: I2P
 
 # Runs the transport contract tests against real routers: Java I2P and i2pd,
-# one router each, with zero-hop tunnels (no I2P network needed).
+# one router each, with zero-hop tunnels. Java I2P needs no I2P network; i2pd
+# looks lease sets up from floodfills, so its job joins the I2P network and
+# the tests' warm-up may take several minutes.
 
 on:
   push:
