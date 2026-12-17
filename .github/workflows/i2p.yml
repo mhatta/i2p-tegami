@@ -36,14 +36,11 @@ jobs:
           else echo "TEGAMI_I2CP=127.0.0.1:7654" >> "$GITHUB_ENV"; fi
       - name: Wait for I2CP
         run: |
-          port=${TEGAMI_I2CP##*:}
-          for i in $(seq 1 60); do
-            (exec 3<>/dev/tcp/127.0.0.1/$port) 2>/dev/null && exit 0
-            sleep 5
-          done
-          echo "I2CP did not come up" >&2
-          docker compose -f dev/docker-compose.yml logs
-          exit 1
+          if ! dev/wait-i2cp.sh "$TEGAMI_I2CP" 300; then
+            docker compose -f dev/docker-compose.yml --profile i2pd ps -a
+            docker compose -f dev/docker-compose.yml --profile i2pd logs
+            exit 1
+          fi
       - name: Contract tests
         run: ./gradlew --no-daemon :tegami-transport:test
       - name: Router logs

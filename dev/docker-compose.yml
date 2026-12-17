@@ -15,6 +15,13 @@
 #   TEGAMI_I2CP=127.0.0.1:27654 ./gradlew :tegami-transport:test   # i2pd
 # Across the I2P network (two routers; allow several minutes for tunnels):
 #   TEGAMI_I2CP=127.0.0.1:7654 TEGAMI_I2CP_B=127.0.0.1:17654 ./gradlew :tegami-transport:test
+#
+# Wait until a router really answers I2CP (an open host port alone proves
+# nothing: docker-proxy accepts connections even if the container is down):
+#   dev/wait-i2cp.sh 127.0.0.1:27654
+#
+# i2pd state lives in the named volume tegami-dev_i2pd-data; reset it with
+#   docker compose -f dev/docker-compose.yml --profile i2pd down -v
 
 name: tegami-dev
 
@@ -50,9 +57,17 @@ services:
     image: purplei2p/i2pd:${I2PD_IMAGE_TAG:-latest}
     restart: on-failure:3
     profiles: ["i2pd"]
+    # The image runs as the unprivileged user i2pd and keeps its state in
+    # /home/i2pd/data. A host bind mount there would be created root-owned and
+    # i2pd could not write to it, so use a named volume (Docker seeds it from
+    # the image with the right owner) and pass our config from elsewhere.
+    command: ["--conf=/etc/tegami/i2pd.conf"]
     volumes:
-      - ./i2pd/i2pd.conf:/home/i2pd/data/i2pd.conf:ro
-      - ./data/i2pd:/home/i2pd/data
+      - ./i2pd/i2pd.conf:/etc/tegami/i2pd.conf:ro
+      - i2pd-data:/home/i2pd/data
     ports:
       - "127.0.0.1:27654:7654"  # I2CP
       - "127.0.0.1:27070:7070"  # web console
+
+volumes:
+  i2pd-data:

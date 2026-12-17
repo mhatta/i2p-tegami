@@ -20,6 +20,11 @@ and the tests run within a minute of the router starting. With two routers
 
 - Pin image tags with `I2P_IMAGE_TAG` and `I2PD_IMAGE_TAG` and record them with
   any measurement.
-- Router state stays in `dev/data/` (ignored by git). Delete a router's
-  directory to start afresh.
+- Java I2P state stays in `dev/data/` (ignored by git); delete a router's
+  directory to start afresh. i2pd runs as an unprivileged user, so its state
+  is in the named volume `tegami-dev_i2pd-data` instead; reset it with
+  `docker compose -f dev/docker-compose.yml --profile i2pd down -v`.
+- `dev/wait-i2cp.sh HOST:PORT` waits until a router actually answers I2CP.
+  An open host port is not enough: docker-proxy accepts connections even when
+  the container has crashed.
 - Never use the production built-in nodes for tests.
