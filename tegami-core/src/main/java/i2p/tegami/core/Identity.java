@@ -1,0 +1,190 @@
+/*
+ * Copyright (C) 2026  Masayuki Hatta <mhatta@mhatta.org>
+ *
+ * This file is part of I2P-Tegami.
+ *
+ * I2P-Tegami is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * I2P-Tegami is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with I2P-Tegami.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package i2p.tegami.core;
+
+import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.List;
+
+import i2p.tegami.crypto.Address;
+import i2p.tegami.crypto.CompositeSignature;
+import i2p.tegami.crypto.XWing;
+import i2p.tegami.protocol.Bytes32;
+import i2p.tegami.protocol.data.KeyBundle;
+
+/**
+ * A mail identity (spec 4.1): the long-term signing key, which gives the
+ * address, and the encryption keys, which are rotated.
+ *
+ * <p>Rotation (spec 4.1, 4.3): a new X-Wing key is made when the newest one
+ * expires within {@code rotateBefore}; it is valid for {@code kemLifetime}.
+ * Old secret keys are kept until {@code UNTIL + RETENTION}, so mail sealed
+ * with them can still be opened, and then erased. The bundle published is
+ * always the one for the newest key; the DHT keeps only the bundle with the
+ * latest {@code FROM} (spec 4.3).
+ *
+ * <p>Not thread safe; {@link MailClient} guards it.
+ */
+public final class Identity {
+    /** One encryption key: the X-Wing seed and its validity. */
+    public record KemKey(byte[] seed, long from, long until) {
+        public KemKey {
+            seed = seed.clone();
+        }
+
+        @Override
+        public byte[] seed() {
+            return seed.clone();
+        }
+
+        public byte[] publicKey() {
+            return XWing.publicKey(seed);
+        }
+
+        public byte[] kemId() {
+            return KeyBundle.kemIdOf(publicKey());
+        }
+
+        void erase() {
+            Arrays.fill(seed, (byte) 0);
+        }
+    }
+
+    private final String name;
+    private final CompositeSignature.PrivateKey signingKey;
+    private final Address address;
+    private final List<KemKey> keys = new ArrayList<>();
+    private int pow;
+    private long published;
+
+    Identity(String name, CompositeSignature.PrivateKey signingKey, int pow, List<KemKey> keys, long published) {
+        this.name = name;
+        this.signingKey = signingKey;
+        this.address = Address.of(signingKey.publicKey());
+        this.pow = pow;
+        this.keys.addAll(keys);
+        this.published = published;
+    }
+
+    /** A new identity with one encryption key valid from {@code now}. */
+    public static Identity create(String name, int pow, MailConfig config, long now, SecureRandom random) {
+        Identity id = new Identity(name, CompositeSignature.generate(random), pow, List.of(), 0);
+        id.keys.add(newKey(config, now, random));
+        return id;
+    }
+
+    private static KemKey newKey(MailConfig config, long now, SecureRandom random) {
+        byte[] seed = new byte[XWing.SEED_SIZE];
+        random.nextBytes(seed);
+        return new KemKey(seed, now, now + config.kemLifetime().toMillis());
+    }
+
+    public String name() {
+        return name;
+    }
+
+    public Address address() {
+        return address;
+    }
+
+    /** The address hash {@code AH}. */
+    public Bytes32 ah() {
+        return Bytes32.of(address.hash());
+    }
+
+    CompositeSignature.PrivateKey signingKey() {
+        return signingKey;
+    }
+
+    /** Proof of work asked of first-time senders (the bundle's {@code POW}, spec 8.4). */
+    public int pow() {
+        return pow;
+    }
+
+    void setPow(int pow) {
+        this.pow = pow;
+    }
+
+    long published() {
+        return published;
+    }
+
+    void setPublished(long time) {
+        published = time;
+    }
+
+    /** The encryption keys still held, oldest first. */
+    public List<KemKey> keys() {
+        List<KemKey> out = new ArrayList<>(keys);
+        out.sort(Comparator.comparingLong(KemKey::from));
+        return out;
+    }
+
+    /** The newest encryption key, the one in the published bundle. */
+    public KemKey newestKey() {
+        return keys().get(keys.size() - 1);
+    }
+
+    /** The secret seed for {@code KEMID}, or {@code null} if it is unknown or erased. */
+    byte[] seedFor(byte[] kemId) {
+        for (KemKey k : keys) {
+            if (Arrays.equals(k.kemId(), kemId)) {
+                return k.seed();
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Makes a new encryption key if the newest one expires within
+     * {@code rotateBefore}, and erases keys past {@code UNTIL + RETENTION}.
+     *
+     * @return whether a new key was made (the bundle must be published again)
+     */
+    boolean rotate(MailConfig config, long now, SecureRandom random) {
+        boolean made = false;
+        if (newestKey().until() - now <= config.rotateBefore().toMillis()) {
+            keys.add(newKey(config, now, random));
+            made = true;
+        }
+        long retention = config.retention().toMillis();
+        keys.removeIf(k -> {
+            boolean gone = k.until() + retention <= now;
+            if (gone) {
+                k.erase();
+            }
+            return gone;
+        });
+        return made;
+    }
+
+    /** The signed key bundle for the newest key (spec 4.3). */
+    public KeyBundle bundle(SecureRandom random) {
+        KemKey k = newestKey();
+        return KeyBundle.create(signingKey, k.publicKey(), k.from(), k.until(), pow, random);
+    }
+
+    @Override
+    public String toString() {
+        return "Identity[" + name + ", " + address + "]";
+    }
+}
