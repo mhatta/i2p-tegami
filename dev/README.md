@@ -1,0 +1,25 @@
+# Development routers
+
+Docker Compose definitions for the I2P routers used in development and in
+the transport tests (implementation plan, M2). Requires Docker with Compose v2.
+
+| Service | Router | I2CP | Console |
+| --- | --- | --- | --- |
+| `i2p-a` | Java I2P (`geti2p/i2p`) | 127.0.0.1:7654 | http://127.0.0.1:7657 |
+| `i2p-b` (profile `two-routers`) | Java I2P | 127.0.0.1:17654 | http://127.0.0.1:17657 |
+| `i2pd` (profile `i2pd`) | i2pd with I2CP enabled | 127.0.0.1:27654 | http://127.0.0.1:27070 |
+
+    docker compose -f dev/docker-compose.yml up -d i2p-a
+    TEGAMI_I2CP=127.0.0.1:7654 ./gradlew :tegami-transport:test
+
+With one router, the contract tests use zero-hop tunnels: the router delivers
+between its own destinations, so no connection to the I2P network is needed
+and the tests run within a minute of the router starting. With two routers
+(`TEGAMI_I2CP_B`), datagrams cross the real I2P network; give the routers
+5–10 minutes to integrate first.
+
+- Pin image tags with `I2P_IMAGE_TAG` and `I2PD_IMAGE_TAG` and record them with
+  any measurement.
+- Router state stays in `dev/data/` (ignored by git). Delete a router's
+  directory to start afresh.
+- Never use the production built-in nodes for tests.

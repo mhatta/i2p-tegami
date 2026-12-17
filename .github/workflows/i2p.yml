@@ -1,0 +1,51 @@
+name: I2P
+
+# Runs the transport contract tests against real routers: Java I2P and i2pd,
+# one router each, with zero-hop tunnels (no I2P network needed).
+
+on:
+  push:
+    paths:
+      - 'tegami-transport/**'
+      - 'dev/**'
+      - '.github/workflows/i2p.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        router: [i2p-a, i2pd]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Start ${{ matrix.router }}
+        run: |
+          docker compose -f dev/docker-compose.yml --profile i2pd up -d ${{ matrix.router }}
+          if [ "${{ matrix.router }}" = i2pd ]; then echo "TEGAMI_I2CP=127.0.0.1:27654" >> "$GITHUB_ENV";
+          else echo "TEGAMI_I2CP=127.0.0.1:7654" >> "$GITHUB_ENV"; fi
+      - name: Wait for I2CP
+        run: |
+          port=${TEGAMI_I2CP##*:}
+          for i in $(seq 1 60); do
+            (exec 3<>/dev/tcp/127.0.0.1/$port) 2>/dev/null && exit 0
+            sleep 5
+          done
+          echo "I2CP did not come up" >&2
+          docker compose -f dev/docker-compose.yml logs
+          exit 1
+      - name: Contract tests
+        run: ./gradlew --no-daemon :tegami-transport:test
+      - name: Router logs
+        if: failure()
+        run: docker compose -f dev/docker-compose.yml --profile i2pd logs

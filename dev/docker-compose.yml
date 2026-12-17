@@ -1,0 +1,58 @@
+# I2P-Tegami development routers
+#
+#   docker compose -f dev/docker-compose.yml up -d i2p-a          # Java I2P
+#   docker compose -f dev/docker-compose.yml --profile i2pd up -d  # plus i2pd
+#
+# i2p-a, i2p-b : the official Java I2P router (geti2p/i2p)
+# i2pd         : the C++ router, with I2CP enabled (dev/i2pd/i2pd.conf)
+#
+# Every port is bound to 127.0.0.1 only. I2CP has no authentication by
+# default, so never publish it on a public interface.
+#
+# Transport contract tests against one router (zero-hop tunnels, no I2P
+# network needed):
+#   TEGAMI_I2CP=127.0.0.1:7654  ./gradlew :tegami-transport:test   # Java I2P
+#   TEGAMI_I2CP=127.0.0.1:27654 ./gradlew :tegami-transport:test   # i2pd
+# Across the I2P network (two routers; allow several minutes for tunnels):
+#   TEGAMI_I2CP=127.0.0.1:7654 TEGAMI_I2CP_B=127.0.0.1:17654 ./gradlew :tegami-transport:test
+
+name: tegami-dev
+
+x-i2p-common: &i2p-common
+  image: geti2p/i2p:${I2P_IMAGE_TAG:-latest}
+  restart: on-failure:3
+
+services:
+  i2p-a:
+    <<: *i2p-common
+    volumes:
+      - ./data/i2p-a:/i2p/.i2p
+    ports:
+      - "127.0.0.1:7654:7654"   # I2CP
+      - "127.0.0.1:7657:7657"   # router console
+    environment:
+      - JVM_XMX=512m
+      - EXT_PORT=${I2P_A_EXT_PORT:-23451}
+
+  i2p-b:
+    <<: *i2p-common
+    profiles: ["two-routers"]
+    volumes:
+      - ./data/i2p-b:/i2p/.i2p
+    ports:
+      - "127.0.0.1:17654:7654"
+      - "127.0.0.1:17657:7657"
+    environment:
+      - JVM_XMX=512m
+      - EXT_PORT=${I2P_B_EXT_PORT:-23452}
+
+  i2pd:
+    image: purplei2p/i2pd:${I2PD_IMAGE_TAG:-latest}
+    restart: on-failure:3
+    profiles: ["i2pd"]
+    volumes:
+      - ./i2pd/i2pd.conf:/home/i2pd/data/i2pd.conf:ro
+      - ./data/i2pd:/home/i2pd/data
+    ports:
+      - "127.0.0.1:27654:7654"  # I2CP
+      - "127.0.0.1:27070:7070"  # web console
