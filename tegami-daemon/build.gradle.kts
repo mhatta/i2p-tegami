@@ -1,8 +1,10 @@
 // tegami-daemon: the headless node for built-in and other always-on nodes
-// (implementation plan, M5).
+// (implementation plan, M5), and the measurement tool for the I2P test
+// network (implementation plan, section 6).
 //
 //   ./gradlew :tegami-daemon:installDist
 //   tegami-daemon/build/install/tegami-node/bin/tegami-node --config tegami.conf
+//   tegami-daemon/build/install/tegami-node/bin/tegami-measure pow
 
 plugins {
     application
@@ -23,10 +25,22 @@ application {
     mainClass.set("i2p.tegami.daemon.NodeMain")
 }
 
+// A second launcher for the measurement tool.
+val measureScripts by tasks.registering(CreateStartScripts::class) {
+    applicationName = "tegami-measure"
+    mainClass.set("i2p.tegami.daemon.MeasureMain")
+    outputDir = layout.buildDirectory.dir("measure-scripts").get().asFile
+    classpath = tasks.startScripts.get().classpath
+}
+
 distributions {
     main {
         contents {
             // the root build makes every archive entry 0644; scripts must run
+            from(measureScripts) {
+                into("bin")
+                filePermissions { unix("0755") }
+            }
             filesMatching("bin/*") {
                 permissions { unix("0755") }
             }

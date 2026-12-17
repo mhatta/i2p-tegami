@@ -1,0 +1,83 @@
+name: Measure
+
+# The measurements of implementation plan section 6, on the real I2P
+# network: Docker routers join it, and test nodes of our own run on them.
+# No packet goes to production built-in nodes: the DHT measurement forms
+# its own network from its own nodes.
+#
+# Started by hand (Actions > Measure > Run workflow). The report is attached
+# to the run as an artifact and shown in the run's summary.
+
+on:
+  workflow_dispatch:
+    inputs:
+      routers:
+        description: 'Routers: java (two Java I2P) or mixed (i2pd sends, Java I2P receives)'
+        type: choice
+        options: [java, mixed]
+        default: java
+      integrate_minutes:
+        description: 'Minutes to let the routers integrate into the network first'
+        default: '15'
+      datagrams:
+        description: 'Datagrams per EMAIL_SIZE (the plan asks for 1000)'
+        default: '1000'
+      nodes:
+        description: 'DHT test nodes'
+        default: '8'
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build the tools
+        run: ./gradlew --no-daemon :tegami-daemon:installDist
+      - name: Start the routers
+        run: |
+          if [ "${{ inputs.routers }}" = mixed ]; then
+            docker compose -f dev/docker-compose.yml --profile i2pd up -d i2p-a i2pd
+            echo "FROM=127.0.0.1:27654" >> "$GITHUB_ENV"
+          else
+            docker compose -f dev/docker-compose.yml --profile two-routers up -d i2p-a i2p-b
+            echo "FROM=127.0.0.1:17654" >> "$GITHUB_ENV"
+          fi
+          echo "TO=127.0.0.1:7654" >> "$GITHUB_ENV"
+      - name: Wait for I2CP, then let the routers integrate
+        run: |
+          dev/wait-i2cp.sh "$FROM" 600
+          dev/wait-i2cp.sh "$TO" 600
+          sleep $(( ${{ inputs.integrate_minutes }} * 60 ))
+      - name: Proof of work
+        run: tegami-daemon/build/install/tegami-node/bin/tegami-measure pow --out report.md
+      - name: Store requests by EMAIL_SIZE
+        timeout-minutes: 150
+        run: >
+          tegami-daemon/build/install/tegami-node/bin/tegami-measure datagram
+          --from "$FROM" --to "$TO" --count ${{ inputs.datagrams }} --interval-ms 300 --wait-s 180
+          --out report.md
+      - name: DHT with nodes leaving
+        timeout-minutes: 120
+        run: >
+          tegami-daemon/build/install/tegami-node/bin/tegami-measure dht
+          --i2cp "$FROM,$TO" --nodes ${{ inputs.nodes }} --items 30 --kill 3 --out report.md
+      - name: Report
+        if: always()
+        run: |
+          [ -f report.md ] && cat report.md >> "$GITHUB_STEP_SUMMARY"
+          docker compose -f dev/docker-compose.yml --profile two-routers --profile i2pd ps -a
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: measurement-${{ inputs.routers }}-${{ github.run_id }}
+          path: report.md
+          if-no-files-found: ignore
