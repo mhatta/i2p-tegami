@@ -50,6 +50,9 @@ public final class I2PDestination {
 
     private final byte[] encoded;
     private final byte[] signingKey;
+    // computed on first use; the DHT compares node IDs constantly (spec 6.2)
+    private volatile Bytes32 nodeId;
+    private int hash;
 
     private I2PDestination(byte[] encoded, byte[] signingKey) {
         this.encoded = encoded;
@@ -111,7 +114,12 @@ public final class I2PDestination {
 
     /** Node ID: {@code H("tegami/node/v1", DEST)} (spec 6.2). */
     public Bytes32 nodeId() {
-        return Bytes32.of(Hashes.h(Labels.NODE, encoded));
+        Bytes32 id = nodeId;
+        if (id == null) {
+            id = Bytes32.of(Hashes.h(Labels.NODE, encoded));
+            nodeId = id;
+        }
+        return id;
     }
 
     /** The {@code .b32.i2p} host name: Base32 of SHA-256 of the destination. */
@@ -126,7 +134,12 @@ public final class I2PDestination {
 
     @Override
     public int hashCode() {
-        return Arrays.hashCode(encoded);
+        int h = hash;
+        if (h == 0) {
+            h = Arrays.hashCode(encoded);
+            hash = h;
+        }
+        return h;
     }
 
     @Override
