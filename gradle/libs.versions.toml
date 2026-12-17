@@ -1,8 +1,11 @@
 [versions]
 bouncycastle = "1.87"
 junit = "5.14.5"
+# I2P core (I2CP client, Datagram2). Datagram2 needs 0.9.66 or later.
+i2p = "2.12.0"
 
 [libraries]
+i2p = { module = "net.i2p:i2p", version.ref = "i2p" }
 bcprov = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bouncycastle" }
 junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }

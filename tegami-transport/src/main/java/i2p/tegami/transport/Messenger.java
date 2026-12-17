@@ -1,0 +1,273 @@
+/*
+ * Copyright (C) 2026  Masayuki Hatta <mhatta@mhatta.org>
+ *
+ * This file is part of I2P-Tegami.
+ *
+ * I2P-Tegami is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * I2P-Tegami is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with I2P-Tegami.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package i2p.tegami.transport;
+
+import java.security.SecureRandom;
+import java.time.Duration;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Function;
+
+import i2p.tegami.protocol.Bytes32;
+import i2p.tegami.protocol.I2PDestination;
+import i2p.tegami.protocol.MalformedPacketException;
+import i2p.tegami.protocol.ProtocolParams;
+import i2p.tegami.protocol.comm.CommPacket;
+import i2p.tegami.protocol.comm.CommPackets;
+import i2p.tegami.protocol.comm.Response;
+import i2p.tegami.protocol.comm.Status;
+import i2p.tegami.protocol.comm.UnsupportedVersionException;
+
+/**
+ * Requests and responses over a {@link Transport} (spec 8.1, 6.5).
+ * <ul>
+ * <li>Every request gets a fresh random {@code CID}. A response is accepted only
+ *     if its {@code CID} belongs to a request still waiting and it comes from
+ *     the node the request went to; anything else is dropped (MUST).</li>
+ * <li>A request with no response within the timeout (30 s by default) fails
+ *     with {@link RequestTimeoutException}.</li>
+ * <li>Incoming requests pass a per-sender {@link RateLimiter}; refused ones are
+ *     answered with status 9. Requests with an unknown {@code VER} are answered
+ *     with status 8 (SHOULD). Malformed datagrams are dropped.</li>
+ * </ul>
+ * Incoming datagrams are handled on the {@link Scheduler}, never on the
+ * transport's own thread.
+ */
+public final class Messenger implements AutoCloseable {
+    private static final System.Logger LOG = System.getLogger(Messenger.class.getName());
+
+    public static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(30);
+    public static final int DEFAULT_MAX_PENDING = 10_000;
+
+    private final Transport transport;
+    private final Scheduler scheduler;
+    private final ProtocolParams params;
+    private final SecureRandom random;
+    private final RateLimiter limiter;
+    private final Duration timeout;
+    private final int maxPending;
+    private final Map<Bytes32, Pending> pending = new ConcurrentHashMap<>();
+    private volatile RequestHandler handler;
+    private volatile boolean closed;
+
+    private final AtomicLong sent = new AtomicLong();
+    private final AtomicLong received = new AtomicLong();
+    private final AtomicLong malformed = new AtomicLong();
+    private final AtomicLong unmatched = new AtomicLong();
+    private final AtomicLong timeouts = new AtomicLong();
+    private final AtomicLong rateLimited = new AtomicLong();
+
+    private record Pending(I2PDestination peer, byte type, CompletableFuture<Response> future,
+            Scheduler.Cancellable timer) {
+    }
+
+    /** Counters, for monitoring and tests. */
+    public record Stats(long sent, long received, long malformed, long unmatched, long timeouts, long rateLimited,
+            int pending) {
+    }
+
+    public Messenger(Transport transport, Scheduler scheduler, ProtocolParams params, SecureRandom random,
+            RateLimits limits) {
+        this(transport, scheduler, params, random, limits, DEFAULT_TIMEOUT, DEFAULT_MAX_PENDING);
+    }
+
+    public Messenger(Transport transport, Scheduler scheduler, ProtocolParams params, SecureRandom random,
+            RateLimits limits, Duration timeout, int maxPending) {
+        this.transport = transport;
+        this.scheduler = scheduler;
+        this.params = params;
+        this.random = random;
+        this.limiter = new RateLimiter(limits);
+        this.timeout = timeout;
+        this.maxPending = maxPending;
+        transport.setHandler((from, payload) -> scheduler.execute(() -> onDatagram(from, payload)));
+    }
+
+    public I2PDestination localDestination() {
+        return transport.localDestination();
+    }
+
+    /** Sets the handler for incoming requests. Without one, requests are ignored. */
+    public void setRequestHandler(RequestHandler handler) {
+        this.handler = handler;
+    }
+
+    /**
+     * Sends a request and waits for its response.
+     *
+     * @param build makes the request from a fresh correlation ID
+     * @return completes with the response, or exceptionally with
+     *         {@link RequestTimeoutException} or {@link TransportException}
+     */
+    public CompletableFuture<Response> request(I2PDestination to, Function<Bytes32, ? extends CommPacket> build) {
+        CompletableFuture<Response> f = new CompletableFuture<>();
+        if (closed) {
+            f.completeExceptionally(new TransportException("messenger closed"));
+            return f;
+        }
+        if (pending.size() >= maxPending) {
+            f.completeExceptionally(new TransportException("too many requests waiting"));
+            return f;
+        }
+        Bytes32 cid = newCid();
+        CommPacket p = build.apply(cid);
+        if (!p.cid().equals(cid)) {
+            throw new IllegalArgumentException("request must use the CID it was given");
+        }
+        if (p instanceof Response) {
+            throw new IllegalArgumentException("a response is not a request");
+        }
+        Scheduler.Cancellable timer = scheduler.schedule(timeout.toMillis(), () -> expire(cid));
+        pending.put(cid, new Pending(to, p.type(), f, timer));
+        try {
+            transport.send(to, p.encode());
+            sent.incrementAndGet();
+        } catch (TransportException e) {
+            pending.remove(cid);
+            timer.cancel();
+            f.completeExceptionally(e);
+        }
+        return f;
+    }
+
+    /** Sends a packet that expects no response ({@code D}, {@code X}, {@code R}, {@code K}). */
+    public void send(I2PDestination to, CommPacket packet) throws TransportException {
+        if (closed) {
+            throw new TransportException("messenger closed");
+        }
+        transport.send(to, packet.encode());
+        sent.incrementAndGet();
+    }
+
+    /** A fresh correlation ID from the cryptographic random source (spec 5.7). */
+    public Bytes32 newCid() {
+        Bytes32 cid;
+        do {
+            cid = Bytes32.random(random);
+        } while (pending.containsKey(cid));
+        return cid;
+    }
+
+    private void expire(Bytes32 cid) {
+        Pending p = pending.remove(cid);
+        if (p != null) {
+            timeouts.incrementAndGet();
+            p.future.completeExceptionally(new RequestTimeoutException(p.peer, p.type));
+        }
+    }
+
+    private void onDatagram(I2PDestination from, byte[] payload) {
+        if (closed) {
+            return;
+        }
+        received.incrementAndGet();
+        CommPacket p;
+        try {
+            p = CommPackets.decode(payload, params);
+        } catch (UnsupportedVersionException e) {
+            malformed.incrementAndGet();
+            if (e.type() != CommPacket.TYPE_RESPONSE && admit(from)) {
+                reply(from, Response.of(e.cid(), Status.UNSUPPORTED_VERSION));
+            }
+            return;
+        } catch (MalformedPacketException e) {
+            malformed.incrementAndGet();
+            return;
+        }
+
+        if (p instanceof Response r) {
+            Pending w = pending.get(r.cid());
+            if (w == null || !w.peer.equals(from) || !pending.remove(r.cid(), w)) {
+                unmatched.incrementAndGet();
+                return;
+            }
+            w.timer.cancel();
+            w.future.complete(r);
+            return;
+        }
+
+        if (!admit(from, p.cid())) {
+            return;
+        }
+        RequestHandler h = handler;
+        if (h == null) {
+            return;
+        }
+        Reply rep;
+        try {
+            rep = h.handle(from, p);
+        } catch (RuntimeException e) {
+            LOG.log(System.Logger.Level.WARNING, "request handler failed", e);
+            rep = Reply.of(Status.GENERAL_ERROR);
+        }
+        if (rep != null) {
+            reply(from, new Response(p.cid(), rep.status(), rep.data()));
+        }
+    }
+
+    /** Rate limit for a request; answers status 9 when refusing (at most once a second). */
+    private boolean admit(I2PDestination from, Bytes32 cid) {
+        switch (limiter.check(from, scheduler.now())) {
+            case ALLOW:
+                return true;
+            case REFUSE_AND_NOTIFY:
+                rateLimited.incrementAndGet();
+                reply(from, Response.of(cid, Status.RATE_LIMITED));
+                return false;
+            default:
+                rateLimited.incrementAndGet();
+                return false;
+        }
+    }
+
+    /** Rate limit for packets that are answered without a handler (status 8). */
+    private boolean admit(I2PDestination from) {
+        return limiter.check(from, scheduler.now()) == RateLimiter.Decision.ALLOW;
+    }
+
+    private void reply(I2PDestination to, Response r) {
+        try {
+            transport.send(to, r.encode());
+            sent.incrementAndGet();
+        } catch (TransportException e) {
+            LOG.log(System.Logger.Level.DEBUG, "could not send response", e);
+        }
+    }
+
+    public Stats stats() {
+        return new Stats(sent.get(), received.get(), malformed.get(), unmatched.get(), timeouts.get(),
+                rateLimited.get(), pending.size());
+    }
+
+    /** Fails every waiting request and stops handling datagrams. Does not close the transport. */
+    @Override
+    public void close() {
+        closed = true;
+        for (Bytes32 cid : pending.keySet()) {
+            Pending p = pending.remove(cid);
+            if (p != null) {
+                p.timer.cancel();
+                p.future.completeExceptionally(new TransportException("messenger closed"));
+            }
+        }
+    }
+}

@@ -9,4 +9,5 @@ dependencyResolutionManagement {
 
 include("tegami-crypto")
 include("tegami-protocol")
+include("tegami-transport")
 include("tegami-testvectors")

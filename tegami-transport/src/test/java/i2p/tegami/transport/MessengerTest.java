@@ -1,0 +1,154 @@
+/*
+ * Copyright (C) 2026  Masayuki Hatta <mhatta@mhatta.org>
+ *
+ * This file is part of I2P-Tegami.
+ *
+ * I2P-Tegami is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * I2P-Tegami is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with I2P-Tegami.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package i2p.tegami.transport;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.security.SecureRandom;
+import java.time.Duration;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+
+import org.junit.jupiter.api.Test;
+
+import i2p.tegami.protocol.Bytes32;
+import i2p.tegami.protocol.ProtocolParams;
+import i2p.tegami.protocol.comm.PeerListRequest;
+import i2p.tegami.protocol.comm.Response;
+import i2p.tegami.protocol.comm.Status;
+import i2p.tegami.transport.sim.NetworkConditions;
+import i2p.tegami.transport.sim.SimNetwork;
+
+class MessengerTest {
+    static final SecureRandom R = new SecureRandom();
+    final VirtualScheduler s = new VirtualScheduler(1_797_400_000_000L);
+    final SimNetwork net = new SimNetwork(s, NetworkConditions.PERFECT, 5);
+
+    Messenger m(RateLimits l, int maxPending) {
+        return new Messenger(net.addNode(), s, ProtocolParams.DEFAULT, R, l, Messenger.DEFAULT_TIMEOUT, maxPending);
+    }
+
+    @Test
+    void timeoutIsThirtySecondsByDefault() {
+        Messenger a = m(RateLimits.UNLIMITED, 10);
+        Messenger b = m(RateLimits.UNLIMITED, 10);
+        CompletableFuture<Response> f = a.request(b.localDestination(), PeerListRequest::new);
+        s.advance(29_999);
+        assertTrue(!f.isDone());
+        s.advance(1);
+        assertTrue(f.isCompletedExceptionally());
+    }
+
+    @Test
+    void handlerFailureGivesStatus1() throws Exception {
+        Messenger a = m(RateLimits.UNLIMITED, 10);
+        Messenger b = m(RateLimits.UNLIMITED, 10);
+        b.setRequestHandler((from, req) -> {
+            throw new IllegalStateException("boom");
+        });
+        CompletableFuture<Response> f = a.request(b.localDestination(), PeerListRequest::new);
+        s.runUntil(f::isDone, 1000);
+        assertEquals(Status.GENERAL_ERROR, f.get().status());
+    }
+
+    @Test
+    void nullReplySendsNothing() {
+        Messenger a = m(RateLimits.UNLIMITED, 10);
+        Messenger b = m(RateLimits.UNLIMITED, 10);
+        b.setRequestHandler((from, req) -> null);
+        CompletableFuture<Response> f = a.request(b.localDestination(), PeerListRequest::new);
+        s.advance(31_000);
+        assertTrue(f.isCompletedExceptionally());
+    }
+
+    @Test
+    void pendingLimitAndClose() {
+        Messenger a = m(RateLimits.UNLIMITED, 2);
+        Messenger b = m(RateLimits.UNLIMITED, 2);
+        CompletableFuture<Response> f1 = a.request(b.localDestination(), PeerListRequest::new);
+        CompletableFuture<Response> f2 = a.request(b.localDestination(), PeerListRequest::new);
+        CompletableFuture<Response> f3 = a.request(b.localDestination(), PeerListRequest::new);
+        ExecutionException e = assertThrows(ExecutionException.class, f3::get);
+        assertInstanceOf(TransportException.class, e.getCause());
+        a.close();
+        assertTrue(f1.isCompletedExceptionally() && f2.isCompletedExceptionally());
+        assertEquals(0, a.stats().pending());
+        CompletableFuture<Response> f4 = a.request(b.localDestination(), PeerListRequest::new);
+        assertTrue(f4.isCompletedExceptionally());
+    }
+
+    @Test
+    void builderMustUseTheGivenCid() {
+        Messenger a = m(RateLimits.UNLIMITED, 10);
+        Messenger b = m(RateLimits.UNLIMITED, 10);
+        assertThrows(IllegalArgumentException.class,
+                () -> a.request(b.localDestination(), cid -> new PeerListRequest(Bytes32.ZERO)));
+        assertThrows(IllegalArgumentException.class,
+                () -> a.request(b.localDestination(), cid -> Response.of(cid, Status.SUCCESS)));
+    }
+
+    @Test
+    void cidsAreFreshAndRandom() {
+        Messenger a = m(RateLimits.UNLIMITED, 10);
+        java.util.Set<Bytes32> seen = new java.util.HashSet<>();
+        for (int i = 0; i < 1000; i++) {
+            assertTrue(seen.add(a.newCid()));
+        }
+    }
+
+    @Test
+    void rateLimiterRefillsAndForgets() {
+        RateLimiter l = new RateLimiter(new RateLimits(2, 1.0, 3));
+        var d = TransportContractTest.someDestination();
+        long t = 0;
+        assertEquals(RateLimiter.Decision.ALLOW, l.check(d, t));
+        assertEquals(RateLimiter.Decision.ALLOW, l.check(d, t));
+        assertEquals(RateLimiter.Decision.REFUSE_AND_NOTIFY, l.check(d, t));
+        assertEquals(RateLimiter.Decision.REFUSE, l.check(d, t + 500));
+        assertEquals(RateLimiter.Decision.ALLOW, l.check(d, t + 1000), "one token after one second");
+        assertEquals(RateLimiter.Decision.REFUSE_AND_NOTIFY, l.check(d, t + 1000));
+        for (int i = 0; i < 10; i++) {
+            l.check(TransportContractTest.someDestination(), t);
+        }
+        assertEquals(3, l.trackedSenders());
+        assertEquals(RateLimiter.Decision.ALLOW, l.check(d, t), "forgotten sender starts with a full bucket");
+        assertEquals(RateLimiter.Decision.ALLOW, new RateLimiter(RateLimits.UNLIMITED).check(d, 0));
+    }
+
+    @Test
+    void transportUsesTheSchedulerThread() {
+        // Datagrams are handled only when the scheduler runs, never inside send().
+        Messenger a = m(RateLimits.UNLIMITED, 10);
+        Messenger b = m(RateLimits.UNLIMITED, 10);
+        int[] handled = new int[1];
+        b.setRequestHandler((from, req) -> {
+            handled[0]++;
+            return null;
+        });
+        a.request(b.localDestination(), PeerListRequest::new);
+        assertEquals(0, handled[0]);
+        s.advance(0);
+        assertEquals(1, handled[0]);
+        assertEquals(Duration.ofSeconds(30), Messenger.DEFAULT_TIMEOUT);
+    }
+}
