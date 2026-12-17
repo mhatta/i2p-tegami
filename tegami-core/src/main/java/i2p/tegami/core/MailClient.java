@@ -1,0 +1,566 @@
+/*
+ * Copyright (C) 2026  Masayuki Hatta <mhatta@mhatta.org>
+ *
+ * This file is part of I2P-Tegami.
+ *
+ * I2P-Tegami is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * I2P-Tegami is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with I2P-Tegami.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package i2p.tegami.core;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.security.SecureRandom;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+
+import i2p.tegami.crypto.Address;
+import i2p.tegami.crypto.DecryptionException;
+import i2p.tegami.dht.DhtNode;
+import i2p.tegami.protocol.Bytes32;
+import i2p.tegami.protocol.InvalidPacketException;
+import i2p.tegami.protocol.Mailboxes;
+import i2p.tegami.protocol.MalformedPacketException;
+import i2p.tegami.protocol.ProofOfWork;
+import i2p.tegami.protocol.Protocol;
+import i2p.tegami.protocol.ProtocolParams;
+import i2p.tegami.protocol.comm.IndexDeleteRequest;
+import i2p.tegami.protocol.data.DataPacket;
+import i2p.tegami.protocol.data.EmailPacket;
+import i2p.tegami.protocol.data.Fragment;
+import i2p.tegami.protocol.data.IndexPacket;
+import i2p.tegami.protocol.data.KeyBundle;
+import i2p.tegami.protocol.data.MailHeader;
+import i2p.tegami.transport.Scheduler;
+
+/**
+ * The mail layer (spec 9): identities, sending, receiving and deleting, on
+ * top of a {@link DhtNode}, with all state in a {@link LocalStore}.
+ *
+ * <p><b>Sending</b> (9.2): the recipient's key bundle is taken from the
+ * contact if it is valid and at most a day old, otherwise fetched and
+ * verified. The headers are cut down (7.6), the message is compressed,
+ * split and sealed, and each Email packet and its Index entry are stored,
+ * each with retries at growing intervals. Mail goes to the recipient's
+ * private mailbox if they gave us one recently, otherwise to the public one
+ * with the proof of work their bundle asks for. A signed mail offers the
+ * recipient a private mailbox for replies (PAIR).
+ *
+ * <p><b>Receiving</b> (9.4): for the public mailbox and each private one
+ * still watched, every epoch from the last one read (but at least the
+ * previous day) to tomorrow is read. Entries below the bundle's proof of
+ * work are ignored in the public mailbox. Each Email packet is opened with
+ * the key its {@code KEMID} names; one that does not open is left alone.
+ * A fragment that opens is saved, and then the packet and its entry are
+ * deleted from the DHT (9.5). When all fragments of a message are there it
+ * is checked, put together and saved.
+ *
+ * <p><b>Maintenance</b>: every hour, encryption keys are rotated and old ones
+ * erased; the bundle is published again after rotation and every 24 hours
+ * (9.7).
+ *
+ * <p>Results are futures completed on the scheduler's threads.
+ */
+public final class MailClient implements AutoCloseable {
+    private static final System.Logger LOG = System.getLogger(MailClient.class.getName());
+    /** Fragments stored at the same time when sending. */
+    static final int PARALLEL_FRAGMENTS = 4;
+
+    private final DhtNode dht;
+    private final Scheduler scheduler;
+    private final LocalStore store;
+    private final MailConfig config;
+    private final ProtocolParams params;
+    private final SecureRandom random;
+    private final MailState state;
+    private final Map<String, Scheduler.Cancellable> timers = new HashMap<>();
+    private boolean closed;
+
+    /** What a send did. */
+    public record SendResult(Bytes32 msid, int fragments, boolean privateMailbox) {
+    }
+
+    public MailClient(DhtNode dht, Scheduler scheduler, LocalStore store, MailConfig config, ProtocolParams params,
+            SecureRandom random) throws IOException, MailException {
+        this.dht = dht;
+        this.scheduler = scheduler;
+        this.store = store;
+        this.config = config;
+        this.params = params;
+        this.random = random;
+        try {
+            this.state = MailState.decode(store.read(LocalStore.STATE));
+        } catch (DecryptionException | MalformedPacketException e) {
+            throw new MailException("cannot read the mail state", e);
+        }
+    }
+
+    private void save() {
+        try {
+            store.write(LocalStore.STATE, state.encode());
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    // ---- identities
+
+    /** Makes a new identity; publish its bundle with {@link #publishBundle}. */
+    public synchronized Identity createIdentity(String name) {
+        Identity id = Identity.create(name, config.bundlePow(), config, scheduler.now(), random);
+        state.accounts.add(new MailState.Account(id));
+        save();
+        return id;
+    }
+
+    public synchronized List<Identity> identities() {
+        List<Identity> out = new ArrayList<>();
+        for (MailState.Account a : state.accounts) {
+            out.add(a.identity);
+        }
+        return out;
+    }
+
+    private MailState.Account account(Identity id) {
+        MailState.Account a = state.account(id.address());
+        if (a == null) {
+            throw new IllegalArgumentException("not an identity of this client: " + id);
+        }
+        return a;
+    }
+
+    /** What this identity knows about {@code address}, or {@code null}. */
+    public synchronized Contact contact(Identity id, Address address) {
+        return account(id).contacts.get(address);
+    }
+
+    /** Stores this identity's current key bundle in the DHT (spec 9.7). */
+    public CompletableFuture<Void> publishBundle(Identity id) {
+        KeyBundle b;
+        synchronized (this) {
+            b = id.bundle(random);
+        }
+        return storeWithRetry(b, 0).thenRun(() -> {
+            synchronized (this) {
+                id.setPublished(scheduler.now());
+                save();
+            }
+        });
+    }
+
+    // ---- sending
+
+    /**
+     * Sends a mail.
+     *
+     * @param from the sending identity; {@code null} sends anonymously
+     * @param signed whether to sign (needs {@code from}); an unsigned mail is anonymous
+     * @param message an RFC 5322 message
+     * @return completes exceptionally with a {@link MailException} if the
+     *         recipient has no valid bundle, the mail is too large for the
+     *         mailbox, or a store keeps failing
+     */
+    public CompletableFuture<SendResult> send(Identity from, Address to, byte[] message, boolean signed) {
+        if (signed && from == null) {
+            throw new IllegalArgumentException("a signed mail needs an identity");
+        }
+        return bundleFor(from, to).thenCompose(bundle -> {
+            List<Fragment> fragments;
+            Bytes32 mbx;
+            int pow;
+            boolean priv;
+            Bytes32 msid = Bytes32.random(random);
+            long now = scheduler.now();
+            long epoch = Protocol.epoch(now);
+            synchronized (this) {
+                Contact c = from == null ? null : account(from).contact(to);
+                priv = c != null && c.usesPrivateMailbox(config, now);
+                mbx = priv ? Mailboxes.pair(c.theirPair, epoch) : Mailboxes.pub(Bytes32.of(to.hash()), epoch);
+                pow = priv ? config.powFloor() : Math.max(bundle.pow(), config.powFloor());
+                Bytes32 pair = null;
+                if (signed) {
+                    if (c.myPair == null) {
+                        c.myPair = Bytes32.random(random);
+                        c.myPairFrom = epoch;
+                    }
+                    c.myPairGiven = now;
+                    pair = c.myPair;
+                }
+                byte[] filtered = HeaderFilter.outgoing(message, msid, now);
+                try {
+                    fragments = MessageCodec.encode(filtered, msid, Bytes32.of(to.hash()),
+                            signed ? from.signingKey() : null, pair, signed ? c.myPairFrom : 0, params,
+                            priv ? params.maxFragments() : params.pubMaxFragments(), random);
+                } catch (MailException e) {
+                    throw new CompletionException(e);
+                }
+                save();
+            }
+            // a few fragments at a time: faster than one by one, without a burst
+            CompletableFuture<Void> chain = CompletableFuture.completedFuture(null);
+            for (int i = 0; i < fragments.size(); i += PARALLEL_FRAGMENTS) {
+                List<Fragment> batch = fragments.subList(i, Math.min(fragments.size(), i + PARALLEL_FRAGMENTS));
+                chain = chain.thenCompose(v -> {
+                    List<CompletableFuture<Void>> fs = new ArrayList<>();
+                    for (Fragment f : batch) {
+                        fs.add(storeFragment(f, bundle, mbx, pow));
+                    }
+                    return CompletableFuture.allOf(fs.toArray(new CompletableFuture<?>[0]));
+                });
+            }
+            boolean p = priv;
+            return chain.thenApply(v -> new SendResult(msid, fragments.size(), p));
+        });
+    }
+
+    private CompletableFuture<Void> storeFragment(Fragment f, KeyBundle bundle, Bytes32 mbx, int pow) {
+        EmailPacket e = EmailPacket.seal(f, bundle.kemPublicKey(), params, random);
+        ProofOfWork w = pow == 0 ? ProofOfWork.NONE : ProofOfWork.compute(mbx, e.key(), pow);
+        IndexPacket entry = IndexPacket.forStore(mbx, e.key(), e.dv(), w);
+        return storeWithRetry(e, 0).thenCompose(v -> storeWithRetry(entry, 0));
+    }
+
+    /** Stores a packet, retrying after {@code retryDelay}, then twice that, and so on (spec 9.2). */
+    private CompletableFuture<Void> storeWithRetry(DataPacket p, int attempt) {
+        return dht.store(p).thenCompose(r -> {
+            if (r.ok()) {
+                return CompletableFuture.completedFuture(null);
+            }
+            if (attempt + 1 >= config.storeAttempts()) {
+                return CompletableFuture.failedFuture(new MailException("store failed after "
+                        + config.storeAttempts() + " attempts (" + r.acks() + " of " + r.needed() + " acks)"));
+            }
+            return delay(config.retryDelay().toMillis() << attempt).thenCompose(v -> storeWithRetry(p, attempt + 1));
+        });
+    }
+
+    private CompletableFuture<Void> delay(long millis) {
+        CompletableFuture<Void> f = new CompletableFuture<>();
+        scheduler.schedule(millis, () -> f.complete(null));
+        return f;
+    }
+
+    /** The recipient's bundle: cached if valid and fresh, else fetched and verified (spec 9.2, 4.3). */
+    private CompletableFuture<KeyBundle> bundleFor(Identity from, Address to) {
+        long now = scheduler.now();
+        synchronized (this) {
+            Contact c = from == null ? null : account(from).contacts.get(to);
+            if (c != null && c.bundle != null && c.bundle.isUsableAt(now)
+                    && now - c.bundleFetched <= config.bundleMaxAge().toMillis()) {
+                return CompletableFuture.completedFuture(c.bundle);
+            }
+        }
+        return dht.retrieveBundle(KeyBundle.bkey(to.hash())).thenApply(found -> {
+            KeyBundle b = found.orElseThrow(() -> new CompletionException(
+                    new MailException("no key bundle found for " + to)));
+            try {
+                b.verifyFor(to);
+            } catch (InvalidPacketException e) {
+                throw new CompletionException(new MailException("bad key bundle for " + to, e));
+            }
+            if (!b.isUsableAt(scheduler.now())) {
+                throw new CompletionException(new MailException("the key bundle of " + to + " is not valid now"));
+            }
+            if (from != null) {
+                synchronized (this) {
+                    Contact c = account(from).contact(to);
+                    c.bundle = b;
+                    c.bundleFetched = scheduler.now();
+                    save();
+                }
+            }
+            return b;
+        });
+    }
+
+    // ---- receiving
+
+    /** A mailbox to read: its base ({@code AH} or {@code P}) and whether it is the public one. */
+    private record Box(Bytes32 base, boolean pub, long fromEpoch) {
+        Bytes32 at(long epoch) {
+            return pub ? Mailboxes.pub(base, epoch) : Mailboxes.pair(base, epoch);
+        }
+    }
+
+    /**
+     * Reads every watched mailbox of {@code id} for new mail (spec 9.4).
+     *
+     * @return the messages completed in this poll
+     */
+    public CompletableFuture<List<ReceivedMessage>> poll(Identity id) {
+        List<Box> boxes = new ArrayList<>();
+        long now = scheduler.now();
+        long current = Protocol.epoch(now);
+        long oldest = current - config.retention().toDays();
+        synchronized (this) {
+            MailState.Account acc = account(id);
+            acc.handled.values().removeIf(t -> t + config.retention().toMillis() <= now);
+            boxes.add(new Box(id.ah(), true, acc.lastEpoch.getOrDefault(id.ah(), current - 1)));
+            for (Contact c : acc.contacts.values()) {
+                if (c.watchesMyPair(config, now)) {
+                    boxes.add(new Box(c.myPair, false, acc.lastEpoch.getOrDefault(c.myPair, c.myPairFrom - 1)));
+                }
+            }
+        }
+        List<ReceivedMessage> got = new ArrayList<>();
+        CompletableFuture<Void> chain = CompletableFuture.completedFuture(null);
+        for (Box b : boxes) {
+            long from = Math.max(oldest, Math.min(b.fromEpoch(), current - 1));
+            for (long e = from; e <= current + 1; e++) {
+                Bytes32 mbx = b.at(e);
+                chain = chain.thenCompose(v -> readMailbox(id, mbx, b.pub(), 0, got));
+            }
+        }
+        return chain.thenApply(v -> {
+            synchronized (this) {
+                MailState.Account acc = account(id);
+                for (Box b : boxes) {
+                    acc.lastEpoch.put(b.base(), current);
+                }
+                save();
+            }
+            return got;
+        });
+    }
+
+    private CompletableFuture<Void> readMailbox(Identity id, Bytes32 mbx, boolean pub, int round,
+            List<ReceivedMessage> got) {
+        return dht.retrieveIndex(mbx).thenCompose(entries -> {
+            List<IndexPacket.Entry> todo = new ArrayList<>();
+            synchronized (this) {
+                MailState.Account acc = account(id);
+                for (IndexPacket.Entry e : entries) {
+                    if (acc.handled.containsKey(e.key())) {
+                        continue;
+                    }
+                    if (pub && e.pow().difficulty() < id.pow()) {
+                        continue; // spec 8.4: not enough work for the public mailbox
+                    }
+                    todo.add(e);
+                }
+            }
+            if (todo.isEmpty()) {
+                return CompletableFuture.completedFuture(null);
+            }
+            boolean[] progress = {false};
+            CompletableFuture<Void> chain = CompletableFuture.completedFuture(null);
+            for (IndexPacket.Entry e : todo) {
+                chain = chain.thenCompose(v -> fetch(id, mbx, e, got)).thenAccept(ok -> progress[0] |= ok);
+            }
+            return chain.thenCompose(v -> progress[0] && round + 1 < config.maxIndexRounds()
+                    ? readMailbox(id, mbx, pub, round + 1, got)
+                    : CompletableFuture.completedFuture(null));
+        });
+    }
+
+    /**
+     * Fetches, opens and saves one fragment, then deletes it from the DHT.
+     *
+     * @return whether the entry was dealt with (opened or found not to be ours)
+     */
+    private CompletableFuture<Boolean> fetch(Identity id, Bytes32 mbx, IndexPacket.Entry entry,
+            List<ReceivedMessage> got) {
+        return dht.retrieveEmail(entry.key()).thenCompose(found -> {
+            if (found.isEmpty()) {
+                return CompletableFuture.completedFuture(false); // perhaps later
+            }
+            EmailPacket e = found.get();
+            Fragment f;
+            synchronized (this) {
+                MailState.Account acc = account(id);
+                byte[] seed = id.seedFor(e.kemId());
+                try {
+                    if (seed == null) {
+                        throw new DecryptionException("no key for this KEMID");
+                    }
+                    f = e.open(seed, params);
+                } catch (DecryptionException | MalformedPacketException | InvalidPacketException ex) {
+                    // spec 9.4: not openable, perhaps not ours: leave it in the DHT
+                    acc.handled.put(entry.key(), scheduler.now());
+                    save();
+                    return CompletableFuture.completedFuture(true);
+                }
+                try {
+                    store.write(pendingName(id, f.msid(), f.frid()), f.encode(params.fragmentSize()));
+                } catch (IOException ex) {
+                    throw new UncheckedIOException(ex);
+                }
+                acc.handled.put(entry.key(), scheduler.now());
+                save();
+            }
+            // spec 9.5: saved on the device, so delete from the DHT
+            Bytes32 da = f.da();
+            CompletableFuture<Integer> d = dht.deleteEmail(entry.key(), da);
+            CompletableFuture<Integer> x = dht.deleteIndexEntries(mbx,
+                    List.of(new IndexDeleteRequest.Item(entry.key(), da)));
+            return CompletableFuture.allOf(d, x).thenApply(v -> {
+                assemble(id, f.msid(), got);
+                return true;
+            });
+        });
+    }
+
+    private static String owner(Identity id) {
+        return id.ah().toHex().substring(0, 16);
+    }
+
+    private static String pendingName(Identity id, Bytes32 msid, int frid) {
+        return "pending/" + owner(id) + "_" + msid.toHex() + "_" + frid;
+    }
+
+    /** Puts a message together if all its fragments are saved (spec 7.2, 9.4). */
+    private synchronized void assemble(Identity id, Bytes32 msid, List<ReceivedMessage> got) {
+        String prefix = "pending/" + owner(id) + "_" + msid.toHex() + "_";
+        List<Fragment> fs = new ArrayList<>();
+        List<String> names = new ArrayList<>();
+        try {
+            for (String n : store.list("pending")) {
+                if (n.startsWith(prefix)) {
+                    names.add(n);
+                    fs.add(Fragment.decode(store.read(n), params));
+                }
+            }
+            if (fs.isEmpty() || fs.size() < fs.get(0).nfr()) {
+                return;
+            }
+            MessageCodec.Assembled a;
+            try {
+                a = MessageCodec.assemble(fs, id.ah());
+            } catch (MailException ex) {
+                LOG.log(System.Logger.Level.WARNING, "discarding message " + msid + ": " + ex.getMessage());
+                for (String n : names) {
+                    store.delete(n);
+                }
+                return;
+            }
+            MailHeader h = a.header();
+            Address signer = h.isSigned() ? h.senderAddress() : null;
+            ReceivedMessage m = new ReceivedMessage(msid, scheduler.now(), signer,
+                    HeaderFilter.incoming(a.message(), signer));
+            store.write("mail/" + owner(id) + "_" + msid.toHex(), m.encode());
+            for (String n : names) {
+                store.delete(n);
+            }
+            Bytes32 pair = h.trustedPairSecret();
+            if (pair != null) {
+                Contact c = account(id).contact(signer);
+                c.theirPair = pair;
+                c.theirPairFrom = h.pairFrom();
+                c.theirPairReceived = scheduler.now();
+                save();
+            }
+            got.add(m);
+        } catch (IOException | DecryptionException | MalformedPacketException ex) {
+            throw new UncheckedIOException(new IOException("cannot read saved fragments", ex));
+        }
+    }
+
+    /** The messages saved for {@code id}, oldest first. */
+    public synchronized List<ReceivedMessage> messages(Identity id) throws IOException {
+        List<ReceivedMessage> out = new ArrayList<>();
+        String prefix = "mail/" + owner(id) + "_";
+        for (String n : store.list("mail")) {
+            if (n.startsWith(prefix)) {
+                try {
+                    out.add(ReceivedMessage.decode(store.read(n)));
+                } catch (DecryptionException | MalformedPacketException e) {
+                    throw new IOException("cannot read " + n, e);
+                }
+            }
+        }
+        out.sort(java.util.Comparator.comparingLong(ReceivedMessage::received));
+        return out;
+    }
+
+    /** Removes a message from the device. */
+    public synchronized void deleteMessage(Identity id, Bytes32 msid) throws IOException {
+        store.delete("mail/" + owner(id) + "_" + msid.toHex());
+    }
+
+    // ---- maintenance
+
+    /**
+     * Rotates and erases encryption keys of every identity, and publishes a
+     * bundle where a key was made or the last publication is 24 hours old.
+     */
+    public CompletableFuture<Void> maintain() {
+        List<Identity> publish = new ArrayList<>();
+        synchronized (this) {
+            long now = scheduler.now();
+            for (MailState.Account a : state.accounts) {
+                Identity id = a.identity;
+                boolean rotated = id.rotate(config, now, random);
+                if (rotated || now - id.published() >= config.bundleRepublish().toMillis()) {
+                    publish.add(id);
+                }
+            }
+            save();
+        }
+        List<CompletableFuture<Void>> fs = new ArrayList<>();
+        for (Identity id : publish) {
+            fs.add(publishBundle(id).exceptionally(e -> {
+                LOG.log(System.Logger.Level.WARNING, "could not publish the bundle of " + id, e);
+                return null;
+            }));
+        }
+        return CompletableFuture.allOf(fs.toArray(new CompletableFuture<?>[0]));
+    }
+
+    /**
+     * Starts maintenance every hour (the first one now) and, if
+     * {@code pollInterval} is not {@code null}, polls every identity at that
+     * interval ({@code POLL_INTERVAL}, pending).
+     */
+    public synchronized void start(Duration pollInterval) {
+        every("maintain", 0, 3_600_000L, this::maintain);
+        if (pollInterval != null) {
+            every("poll", pollInterval.toMillis(), pollInterval.toMillis(), this::pollAll);
+        }
+    }
+
+    private CompletableFuture<Void> pollAll() {
+        CompletableFuture<Void> chain = CompletableFuture.completedFuture(null);
+        for (Identity id : identities()) {
+            chain = chain.thenCompose(v -> poll(id).handle((r, e) -> null));
+        }
+        return chain;
+    }
+
+    private void every(String kind, long first, long period,
+            java.util.function.Supplier<CompletableFuture<Void>> task) {
+        Runnable[] run = new Runnable[1];
+        run[0] = () -> task.get().whenComplete((v, e) -> schedule(kind, period, run[0]));
+        schedule(kind, first, run[0]);
+    }
+
+    private synchronized void schedule(String kind, long delay, Runnable r) {
+        if (!closed) {
+            timers.put(kind, scheduler.schedule(delay, r));
+        }
+    }
+
+    @Override
+    public synchronized void close() {
+        closed = true;
+        for (Scheduler.Cancellable t : timers.values()) {
+            t.cancel();
+        }
+        timers.clear();
+    }
+}

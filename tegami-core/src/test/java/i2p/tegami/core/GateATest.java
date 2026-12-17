@@ -1,0 +1,209 @@
+/*
+ * Copyright (C) 2026  Masayuki Hatta <mhatta@mhatta.org>
+ *
+ * This file is part of I2P-Tegami.
+ *
+ * I2P-Tegami is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * I2P-Tegami is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with I2P-Tegami.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package i2p.tegami.core;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.Base64;
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import i2p.tegami.dht.DhtConfig;
+import i2p.tegami.protocol.Bytes32;
+import i2p.tegami.protocol.Mailboxes;
+import i2p.tegami.protocol.ProofOfWork;
+import i2p.tegami.protocol.Protocol;
+import i2p.tegami.protocol.data.EmailPacket;
+import i2p.tegami.protocol.data.Fragment;
+import i2p.tegami.protocol.data.IndexPacket;
+import i2p.tegami.protocol.data.KeyBundle;
+import i2p.tegami.transport.sim.NetworkConditions;
+
+/**
+ * Gate A (implementation plan, section 4): on a simulated network, signed and
+ * anonymous mail, public and private mailboxes, and mail with attachments
+ * are sent, received and deleted.
+ */
+class GateATest {
+    static final long HOUR = 3_600_000L;
+    static final long DAY = 24 * HOUR;
+
+    @TempDir
+    Path tmp;
+
+    static byte[] text(String subject, String body) {
+        return ("From: someone <whoever@example>\r\nTo: x\r\nBcc: hidden@example\r\nSubject: " + subject
+                + "\r\nX-Mailer: test\r\n\r\n" + body).getBytes(StandardCharsets.UTF_8);
+    }
+
+    /** A MIME mail with one binary attachment of {@code n} random bytes. */
+    static byte[] withAttachment(String from, byte[] attachment) {
+        String b64 = Base64.getMimeEncoder().encodeToString(attachment);
+        String s = "From: " + from + "\r\nSubject: files\r\nMIME-Version: 1.0\r\n"
+                + "Content-Type: multipart/mixed; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\n"
+                + "see attached\r\n--b\r\nContent-Type: application/octet-stream\r\n"
+                + "Content-Transfer-Encoding: base64\r\n\r\n" + b64 + "\r\n--b--\r\n";
+        return s.getBytes(StandardCharsets.US_ASCII);
+    }
+
+    static byte[] attachmentOf(ReceivedMessage m) {
+        String s = m.text();
+        int start = s.indexOf("base64\r\n\r\n") + "base64\r\n\r\n".length();
+        int end = s.indexOf("\r\n--b--");
+        return Base64.getMimeDecoder().decode(s.substring(start, end));
+    }
+
+    static String header(ReceivedMessage m, String name) {
+        return HeaderFilter.parse(m.message()).get(name);
+    }
+
+    @Test
+    void gateA() throws Exception {
+        MailNet net = new MailNet(NetworkConditions.I2P_LIKE, 21, 20, MailConfig.DEFAULT);
+        MailClient alice = net.client(tmp.resolve("alice"), 0);
+        MailClient bob = net.client(tmp.resolve("bob"), 1);
+        MailClient carol = net.client(tmp.resolve("carol"), 2);
+        Identity a = alice.createIdentity("Alice");
+        Identity b = bob.createIdentity("Bob");
+        carol.createIdentity("Carol");
+        net.await(alice.publishBundle(a));
+        net.await(bob.publishBundle(b));
+
+        // 1. anonymous mail to the public mailbox, with Bob's proof of work
+        MailClient.SendResult r1 = net.await(carol.send(null, b.address(), text("hello", "anon body"), false));
+        assertFalse(r1.privateMailbox());
+        List<ReceivedMessage> got = net.await(bob.poll(b));
+        assertEquals(1, got.size());
+        ReceivedMessage m1 = got.get(0);
+        assertNull(m1.signer());
+        assertNull(header(m1, "From"), "anonymous: no From");
+        assertNull(header(m1, "Bcc"));
+        assertNull(header(m1, "X-Mailer"));
+        assertEquals("hello", header(m1, "Subject"));
+        assertTrue(m1.text().endsWith("anon body"));
+
+        // 2. signed mail with a 40 KB attachment, to the public mailbox
+        byte[] small = MessageCodecTest.random(40_000);
+        MailClient.SendResult r2 = net.await(alice.send(a, b.address(),
+                withAttachment("Alice <alice@example>", small), true));
+        assertFalse(r2.privateMailbox());
+        assertTrue(r2.fragments() > 1 && r2.fragments() <= 16, "fragments: " + r2.fragments());
+        got = net.await(bob.poll(b));
+        assertEquals(1, got.size());
+        ReceivedMessage m2 = got.get(0);
+        assertEquals(a.address(), m2.signer());
+        assertEquals("Alice <" + a.address().toMailAddress() + ">", header(m2, "From"));
+        assertArrayEquals(small, attachmentOf(m2));
+        assertNotNull(bob.contact(b, a.address()).theirPair, "Alice offered a private mailbox");
+
+        // 3. Bob's signed reply goes to Alice's private mailbox
+        MailClient.SendResult r3 = net.await(bob.send(b, a.address(), text("Re: files", "thanks"), true));
+        assertTrue(r3.privateMailbox());
+        got = net.await(alice.poll(a));
+        assertEquals(1, got.size());
+        assertEquals(b.address(), got.get(0).signer());
+        assertTrue(alice.contact(a, b.address()).usesPrivateMailbox(net.config, net.scheduler.now()));
+
+        // 4. a 300 KB attachment: too large for a public mailbox, fine for a private one
+        byte[] big = MessageCodecTest.random(300_000);
+        Throwable tooBig = net.failure(carol.send(null, b.address(), withAttachment("c", big), false));
+        assertInstanceOf(MailException.class, tooBig);
+        MailClient.SendResult r4 = net.await(alice.send(a, b.address(), withAttachment("Alice <a>", big), true));
+        assertTrue(r4.privateMailbox());
+        assertTrue(r4.fragments() > 16, "fragments: " + r4.fragments());
+        System.out.println("gate A: " + r4.fragments() + " fragments stored in " + net.lastWait / 1000
+                + " s of virtual time");
+        got = net.await(bob.poll(b));
+        assertEquals(1, got.size());
+        assertArrayEquals(big, attachmentOf(got.get(0)));
+
+        // 5. everything received was deleted from the DHT
+        net.run(2 * HOUR);
+        assertArrayEquals(new int[] {0, 0}, net.dhtMail(), "Email packets and Index entries left");
+        assertEquals(0, net.await(bob.poll(b)).size(), "nothing comes twice");
+
+        // 6. the mail and the state survive a restart, and stay encrypted on disk
+        assertEquals(3, bob.messages(b).size());
+        bob.close();
+        MailClient bob2 = net.reopen(tmp.resolve("bob"), 1);
+        Identity b2 = bob2.identities().get(0);
+        assertEquals(b.address(), b2.address());
+        assertEquals(3, bob2.messages(b2).size());
+        assertNotNull(bob2.contact(b2, a.address()).theirPair);
+        byte[] onDisk = java.nio.file.Files.readAllBytes(tmp.resolve("bob").resolve(LocalStore.STATE));
+        assertFalse(new String(onDisk, StandardCharsets.ISO_8859_1).contains("Bob"));
+    }
+
+    @Test
+    void mailForAnOldKeyStillOpensAfterRotation() throws Exception {
+        DhtConfig slow = DhtConfig.DEFAULT.withReplicateInterval(Duration.ofHours(12), Duration.ofHours(1));
+        MailNet net = new MailNet(NetworkConditions.PERFECT, 22, 12, MailConfig.DEFAULT.withPow(4, 0), slow);
+        MailClient alice = net.client(tmp.resolve("alice"), 0);
+        MailClient bob = net.client(tmp.resolve("bob"), 1);
+        Identity a = alice.createIdentity("Alice");
+        Identity b = bob.createIdentity("Bob");
+        bob.start(null); // hourly maintenance: publishes now, rotates later
+        net.run(HOUR);
+        assertEquals(0, net.await(bob.poll(b)).size());
+        byte[] firstKey = b.newestKey().kemId();
+
+        net.await(alice.send(a, b.address(), text("early", "sealed for the first key"), true));
+        net.run(25 * DAY); // Bob rotates on day 23 and publishes the new bundle
+        assertEquals(2, b.keys().size());
+        net.await(alice.send(a, b.address(), text("late", "sealed for the second key"), true));
+
+        List<ReceivedMessage> got = net.await(bob.poll(b));
+        assertEquals(2, got.size(), "both, one from 25 days ago");
+        KeyBundle current = net.await(net.nodes.get(5).retrieveBundle(KeyBundle.bkey(b.address().hash())))
+                .orElseThrow();
+        assertFalse(java.util.Arrays.equals(firstKey, current.kemId()), "the DHT has the new bundle");
+    }
+
+    @Test
+    void publicMailWithoutEnoughWorkIsIgnored() throws Exception {
+        MailNet net = new MailNet(NetworkConditions.PERFECT, 23, 8, MailConfig.DEFAULT.withPow(8, 0));
+        MailClient bob = net.client(tmp.resolve("bob"), 1);
+        Identity b = bob.createIdentity("Bob");
+        net.await(bob.publishBundle(b));
+        KeyBundle bundle = b.bundle(MailNet.R);
+        Bytes32 mbx = Mailboxes.pub(b.ah(), Protocol.epoch(net.scheduler.now()));
+        List<Fragment> fs = MessageCodec.encode(text("spam", "buy now"), Bytes32.random(MailNet.R), b.ah(), null,
+                null, 0, MailNet.P, 16, MailNet.R);
+        EmailPacket e = EmailPacket.seal(fs.get(0), bundle.kemPublicKey(), MailNet.P, MailNet.R);
+        net.await(net.nodes.get(4).store(e));
+        net.await(net.nodes.get(4).store(IndexPacket.forStore(mbx, e.key(), e.dv(), ProofOfWork.compute(mbx,
+                e.key(), 3))));
+        assertEquals(0, net.await(bob.poll(b)).size(), "3 bits of work where the bundle asks for 8");
+        net.await(net.nodes.get(4).store(IndexPacket.forStore(Mailboxes.pub(b.ah(),
+                Protocol.epoch(net.scheduler.now())), e.key(), e.dv(), ProofOfWork.NONE)));
+        assertEquals(0, net.await(bob.poll(b)).size());
+    }
+}
