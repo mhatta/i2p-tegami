@@ -1,0 +1,181 @@
+/*
+ * Copyright (C) 2026  Masayuki Hatta <mhatta@mhatta.org>
+ *
+ * This file is part of I2P-Tegami.
+ *
+ * I2P-Tegami is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * I2P-Tegami is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with I2P-Tegami.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package i2p.tegami.dht;
+
+import static i2p.tegami.dht.TestPackets.R;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+
+import org.junit.jupiter.api.Test;
+
+import i2p.tegami.crypto.CompositeSignature;
+import i2p.tegami.protocol.Bytes32;
+import i2p.tegami.protocol.I2PDestination;
+import i2p.tegami.protocol.comm.IndexDeleteRequest;
+import i2p.tegami.protocol.comm.NodeRecordRequest;
+import i2p.tegami.protocol.comm.PeerListRequest;
+import i2p.tegami.protocol.comm.Response;
+import i2p.tegami.protocol.comm.Status;
+import i2p.tegami.protocol.data.DeletionInfo;
+import i2p.tegami.protocol.data.EmailPacket;
+import i2p.tegami.protocol.data.IndexPacket;
+import i2p.tegami.protocol.data.KeyBundle;
+import i2p.tegami.protocol.data.PeerList;
+import i2p.tegami.transport.sim.NetworkConditions;
+
+/** DHT nodes talking to each other on a small, perfect network. */
+class DhtNodeTest {
+    final SimDht sim = new SimDht(NetworkConditions.PERFECT, 7, DhtConfig.DEFAULT);
+
+    List<SimDht.Node> network(int n) {
+        SimDht.Node first = sim.add();
+        List<I2PDestination> builtins = List.of(first.destination());
+        for (int i = 1; i < n; i++) {
+            sim.join(builtins);
+        }
+        // let the first node learn the others too
+        sim.await(first.dht().bootstrap(List.of(sim.nodes.get(1).destination())));
+        return sim.nodes;
+    }
+
+    @Test
+    void lookupsFindTheTrueClosestNodes() {
+        List<SimDht.Node> ns = network(50);
+        for (int i = 0; i < 20; i++) {
+            Bytes32 key = Bytes32.random(R);
+            SimDht.Node from = ns.get(sim.random.nextInt(ns.size()));
+            List<I2PDestination> found = sim.await(from.dht().findClosest(key));
+            assertEquals(sim.trueClosest(key, 20), found);
+        }
+    }
+
+    @Test
+    void storeRetrieveDeleteEmail() {
+        List<SimDht.Node> ns = network(30);
+        TestPackets.Mail m = TestPackets.mail();
+        DhtNode.StoreResult r = sim.await(ns.get(3).dht().store(m.packet()));
+        assertTrue(r.ok());
+        assertEquals(20, r.nodes());
+        assertEquals(20, r.acks());
+        int holders = 0;
+        for (SimDht.Node n : ns) {
+            if (n.dht().storage().email(m.key()) != null) {
+                holders++;
+            }
+        }
+        assertEquals(20, holders, "exactly the k closest hold it");
+
+        Optional<EmailPacket> got = sim.await(ns.get(17).dht().retrieveEmail(m.key()));
+        assertEquals(m.key(), got.orElseThrow().key());
+        assertEquals(Optional.empty(), sim.await(ns.get(17).dht().retrieveEmail(Bytes32.random(R))));
+
+        assertEquals(20, sim.await(ns.get(9).dht().deleteEmail(m.key(), m.da())));
+        assertEquals(Optional.empty(), sim.await(ns.get(17).dht().retrieveEmail(m.key())));
+        Optional<DeletionInfo.Entry> del = sim.await(ns.get(4).dht().queryDeletion(m.key(), m.packet().dv()));
+        assertEquals(m.da(), del.orElseThrow().da());
+        assertEquals(Optional.empty(), sim.await(ns.get(4).dht().queryDeletion(m.key(), Bytes32.random(R))),
+                "a record whose DA does not match the DV is ignored");
+    }
+
+    @Test
+    void indexIsMergedAcrossNodes() {
+        List<SimDht.Node> ns = network(25);
+        Bytes32 mbx = Bytes32.random(R);
+        List<TestPackets.Mail> mails = new ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            TestPackets.Mail m = TestPackets.mail();
+            mails.add(m);
+            assertTrue(sim.await(ns.get(i).dht().store(m.entry(mbx))).ok());
+            sim.run(1000);
+        }
+        List<IndexPacket.Entry> got = sim.await(ns.get(20).dht().retrieveIndex(mbx));
+        assertEquals(5, got.size());
+        assertEquals(mails.get(0).key(), got.get(0).key(), "oldest first");
+        int confirmed = sim.await(ns.get(20).dht().deleteIndexEntries(mbx,
+                List.of(new IndexDeleteRequest.Item(mails.get(0).key(), mails.get(0).da()))));
+        assertEquals(20, confirmed);
+        assertEquals(4, sim.await(ns.get(20).dht().retrieveIndex(mbx)).size());
+    }
+
+    @Test
+    void newestBundleWins() {
+        List<SimDht.Node> ns = network(25);
+        CompositeSignature.PrivateKey id = CompositeSignature.generate(R);
+        long now = sim.scheduler.now();
+        KeyBundle old = TestPackets.bundle(id, now - TestPackets.DAY);
+        KeyBundle neu = TestPackets.bundle(id, now);
+        assertTrue(sim.await(ns.get(1).dht().store(old)).ok());
+        // a node that holds only the old one must not hide the new one
+        assertTrue(sim.await(ns.get(2).dht().store(neu)).ok());
+        KeyBundle got = sim.await(ns.get(3).dht().retrieveBundle(old.bkey())).orElseThrow();
+        assertEquals(neu.from(), got.from());
+    }
+
+    @Test
+    void peerListAndNodeRecordRequests() {
+        List<SimDht.Node> ns = network(10);
+        SimDht.Node a = ns.get(0);
+        Response r = sim.await(a.dht().ask(ns.get(5).destination(), PeerListRequest::new));
+        PeerList l = (PeerList) dataOrNull(r);
+        assertTrue(l.peers().size() >= 5);
+        for (PeerList.Peer p : l.peers()) {
+            assertTrue(!p.destination().equals(a.destination()), "the asker is not listed back");
+        }
+        Response o = sim.await(a.dht().ask(ns.get(5).destination(), NodeRecordRequest::new));
+        assertEquals(Status.NO_DATA, o.status(), "no node record until relaying (M7)");
+    }
+
+    static Object dataOrNull(Response r) {
+        try {
+            return r.dataPacket(TestPackets.P);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    @Test
+    void storeWithTooFewNodesIsJudgedOnWhatWasFound() {
+        SimDht.Node alone = sim.add();
+        DhtNode.StoreResult r = sim.await(alone.dht().store(TestPackets.mail().packet()));
+        assertEquals(1, r.nodes());
+        assertEquals(1, r.needed());
+        assertTrue(r.ok(), "a lone node keeps it itself");
+        assertNull(sim.await(alone.dht().retrieveEmail(Bytes32.random(R))).orElse(null));
+    }
+
+    @Test
+    void timeoutsRemoveDeadPeers() {
+        List<SimDht.Node> ns = network(10);
+        SimDht.Node dead = ns.get(4);
+        sim.leave(dead);
+        SimDht.Node a = ns.get(0);
+        assertTrue(a.dht().routingTable().contains(dead.destination()));
+        for (int i = 0; i < 3; i++) {
+            sim.await(a.dht().ask(dead.destination(), PeerListRequest::new).handle((x, e) -> null));
+            sim.run(20 * 60_000); // past the lock
+        }
+        assertTrue(!a.dht().routingTable().contains(dead.destination()));
+    }
+}

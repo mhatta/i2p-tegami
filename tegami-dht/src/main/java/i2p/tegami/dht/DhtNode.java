@@ -1,0 +1,615 @@
+/*
+ * Copyright (C) 2026  Masayuki Hatta <mhatta@mhatta.org>
+ *
+ * This file is part of I2P-Tegami.
+ *
+ * I2P-Tegami is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * I2P-Tegami is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with I2P-Tegami.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package i2p.tegami.dht;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Random;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.function.Function;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
+
+import i2p.tegami.protocol.Bytes32;
+import i2p.tegami.protocol.I2PDestination;
+import i2p.tegami.protocol.InvalidPacketException;
+import i2p.tegami.protocol.MalformedPacketException;
+import i2p.tegami.protocol.Protocol;
+import i2p.tegami.protocol.ProtocolParams;
+import i2p.tegami.protocol.comm.CommPacket;
+import i2p.tegami.protocol.comm.DeletionQuery;
+import i2p.tegami.protocol.comm.EmailDeleteRequest;
+import i2p.tegami.protocol.comm.FindCloseNodes;
+import i2p.tegami.protocol.comm.IndexDeleteRequest;
+import i2p.tegami.protocol.comm.NodeRecordRequest;
+import i2p.tegami.protocol.comm.PeerListRequest;
+import i2p.tegami.protocol.comm.Response;
+import i2p.tegami.protocol.comm.RetrieveRequest;
+import i2p.tegami.protocol.comm.Status;
+import i2p.tegami.protocol.comm.StoreRequest;
+import i2p.tegami.protocol.data.DataPacket;
+import i2p.tegami.protocol.data.DeletionInfo;
+import i2p.tegami.protocol.data.EmailPacket;
+import i2p.tegami.protocol.data.IndexPacket;
+import i2p.tegami.protocol.data.KeyBundle;
+import i2p.tegami.protocol.data.NodeRecord;
+import i2p.tegami.protocol.data.PeerList;
+import i2p.tegami.transport.Messenger;
+import i2p.tegami.transport.Reply;
+import i2p.tegami.transport.RequestTimeoutException;
+import i2p.tegami.transport.Scheduler;
+
+/**
+ * A DHT node (spec 6.3 to 6.5, 8.2, 9.5, 9.6): answers requests from other
+ * nodes, and offers the mail layer (M4) store, retrieve and delete.
+ *
+ * <p>Requests handled: {@code S}, {@code Q}, {@code Y}, {@code D}, {@code X}
+ * through {@link LocalStorage}; {@code F} and {@code A} from the routing
+ * table; {@code O} with the node record given at construction. Relaying
+ * ({@code R}, {@code K}, {@code G}) is M7 and is not answered.
+ *
+ * <p>Every node that sends a request is added to the routing table, as in
+ * Bote; answers and timeouts of our own requests update it too.
+ *
+ * <p>Maintenance, after {@link #start()}: replication at start and every
+ * hour (spec 9.6), bucket refresh (spec 6.3) and expiry (spec 7.7).
+ *
+ * <p>All results are futures completed on the scheduler's threads; none
+ * completes exceptionally except where noted.
+ */
+public final class DhtNode implements AutoCloseable {
+    private static final System.Logger LOG = System.getLogger(DhtNode.class.getName());
+    /** Parallel Q requests when one good answer is enough. */
+    private static final int RETRIEVE_PARALLEL = 3;
+
+    private final Messenger messenger;
+    private final Scheduler scheduler;
+    private final DhtConfig config;
+    private final ProtocolParams params;
+    private final Random random;
+    private final Supplier<NodeRecord> nodeRecord;
+    private final I2PDestination self;
+    private final RoutingTable table;
+    private final LocalStorage storage;
+    private final Map<String, Scheduler.Cancellable> timers = new HashMap<>();
+    private volatile boolean closed;
+    private boolean replicating;
+    private boolean refreshing;
+
+    /** Outcome of a store: acknowledgements (status 0 or 7) against what is needed (spec 9.2). */
+    public record StoreResult(Bytes32 key, int acks, int needed, int nodes) {
+        public boolean ok() {
+            return acks >= needed;
+        }
+    }
+
+    /**
+     * @param nodeRecord this node's record for {@code O} requests; may return
+     *        {@code null} until relaying exists (M7), which answers status 2
+     */
+    public DhtNode(Messenger messenger, Scheduler scheduler, PacketStore store, DhtConfig config,
+            ProtocolParams params, Random random, Supplier<NodeRecord> nodeRecord) {
+        this.messenger = messenger;
+        this.scheduler = scheduler;
+        this.config = config;
+        this.params = params;
+        this.random = random;
+        this.nodeRecord = nodeRecord;
+        this.self = messenger.localDestination();
+        this.table = new RoutingTable(self, config, scheduler.now());
+        this.storage = new LocalStorage(store, config);
+        messenger.setRequestHandler(this::handle);
+    }
+
+    public I2PDestination localDestination() {
+        return self;
+    }
+
+    public RoutingTable routingTable() {
+        return table;
+    }
+
+    public LocalStorage storage() {
+        return storage;
+    }
+
+    public DhtConfig config() {
+        return config;
+    }
+
+    // ---- requests from other nodes
+
+    Reply handle(I2PDestination from, CommPacket req) {
+        long now = scheduler.now();
+        table.seen(from, now);
+        if (req instanceof StoreRequest s) {
+            return Reply.of(storage.store(s.data(), now));
+        }
+        if (req instanceof RetrieveRequest q) {
+            return storage.retrieve(q.dataType(), q.key());
+        }
+        if (req instanceof DeletionQuery y) {
+            return storage.deletionQuery(y.key());
+        }
+        if (req instanceof EmailDeleteRequest d) {
+            return Reply.of(storage.deleteEmail(d.key(), d.da(), now));
+        }
+        if (req instanceof IndexDeleteRequest x) {
+            return Reply.of(storage.deleteIndexEntries(x.mailbox(), x.items(), now));
+        }
+        if (req instanceof FindCloseNodes f) {
+            return Reply.of(peerList(table.closest(f.key(), config.k() + 1, now), from));
+        }
+        if (req instanceof PeerListRequest) {
+            return Reply.of(peerList(table.reachable(config.k() + 1, now), from));
+        }
+        if (req instanceof NodeRecordRequest) {
+            NodeRecord r = nodeRecord.get();
+            return r == null ? Reply.of(Status.NO_DATA) : Reply.of(r);
+        }
+        return null; // R, K, G: relaying is M7
+    }
+
+    private PeerList peerList(List<I2PDestination> ds, I2PDestination exclude) {
+        List<PeerList.Peer> out = new ArrayList<>();
+        for (I2PDestination d : ds) {
+            if (!d.equals(exclude) && out.size() < config.k()) {
+                out.add(new PeerList.Peer(d, Protocol.VERSION));
+            }
+        }
+        return new PeerList(out);
+    }
+
+    // ---- our own requests
+
+    /**
+     * Sends a request and records the outcome in the routing table: an answer
+     * marks the peer alive (status 9 only as seen), a timeout counts as a
+     * failure. Completes exceptionally if no answer comes.
+     */
+    CompletableFuture<Response> ask(I2PDestination to, Function<Bytes32, ? extends CommPacket> build) {
+        return messenger.request(to, build).whenComplete((r, e) -> {
+            long now = scheduler.now();
+            if (e == null) {
+                if (r.status() == Status.RATE_LIMITED) {
+                    table.seen(to, now);
+                } else {
+                    table.responded(to, now);
+                }
+            } else if (unwrap(e) instanceof RequestTimeoutException) {
+                table.noResponse(to, now);
+            }
+        });
+    }
+
+    /** As {@link #ask}, but completes with {@code null} instead of an exception. */
+    CompletableFuture<Response> askQuietly(I2PDestination to, Function<Bytes32, ? extends CommPacket> build) {
+        return ask(to, build).handle((r, e) -> e == null ? r : null);
+    }
+
+    private static Throwable unwrap(Throwable e) {
+        return e instanceof CompletionException && e.getCause() != null ? e.getCause() : e;
+    }
+
+    /** The {@code k} nodes closest to {@code key}, possibly including this one (spec 6.3). */
+    public CompletableFuture<List<I2PDestination>> findClosest(Bytes32 key) {
+        return new NodeLookup(key, self, table, this::ask, scheduler, config, params).run(List.of());
+    }
+
+    /**
+     * Joins the network (spec 6.4): asks each built-in node for peers with
+     * {@code A}, then looks up this node's own ID starting from them.
+     *
+     * @return the size of the routing table afterwards
+     */
+    public CompletableFuture<Integer> bootstrap(Collection<I2PDestination> builtins) {
+        Set<I2PDestination> seeds = new LinkedHashSet<>();
+        List<CompletableFuture<Void>> fs = new ArrayList<>();
+        for (I2PDestination b : builtins) {
+            if (b.equals(self)) {
+                continue;
+            }
+            seeds.add(b);
+            fs.add(askQuietly(b, PeerListRequest::new).thenAccept(r -> {
+                PeerList l = r == null ? null : as(r, PeerList.class);
+                if (l != null) {
+                    synchronized (seeds) {
+                        for (PeerList.Peer p : l.peers()) {
+                            seeds.add(p.destination());
+                        }
+                    }
+                }
+            }));
+        }
+        return CompletableFuture.allOf(fs.toArray(new CompletableFuture<?>[0])).thenCompose(v -> {
+            List<I2PDestination> s;
+            synchronized (seeds) {
+                s = new ArrayList<>(seeds);
+            }
+            return new NodeLookup(self.nodeId(), self, table, this::ask, scheduler, config, params).run(s);
+        }).thenApply(l -> table.size());
+    }
+
+    private <T extends DataPacket> T as(Response r, Class<T> type) {
+        if (r.status() != Status.SUCCESS) {
+            return null;
+        }
+        try {
+            DataPacket p = r.dataPacket(params);
+            return type.isInstance(p) ? type.cast(p) : null;
+        } catch (MalformedPacketException e) {
+            return null;
+        }
+    }
+
+    // ---- store, retrieve, delete for the mail layer
+
+    /** The DHT key a packet is stored under (spec 7). */
+    public static Bytes32 keyOf(DataPacket p) {
+        if (p instanceof EmailPacket e) {
+            return e.key();
+        }
+        if (p instanceof IndexPacket i) {
+            return i.mailbox();
+        }
+        if (p instanceof KeyBundle b) {
+            return b.bkey();
+        }
+        throw new IllegalArgumentException("not a storable packet");
+    }
+
+    /**
+     * Stores an E, an I with one entry, or a B on the {@code k} closest nodes
+     * (spec 9.2). Succeeds when {@code min(storeMinAck, nodes found)} nodes
+     * answered 0 or 7. Retrying a failed store is left to the caller.
+     */
+    public CompletableFuture<StoreResult> store(DataPacket packet) {
+        Bytes32 key = keyOf(packet);
+        StoreRequest check = new StoreRequest(Bytes32.ZERO, packet); // validates the packet type
+        return findClosest(key).thenCompose(nodes -> {
+            List<CompletableFuture<Status>> fs = new ArrayList<>();
+            for (I2PDestination n : nodes) {
+                if (n.equals(self)) {
+                    fs.add(CompletableFuture.completedFuture(storage.store(check.data(), scheduler.now())));
+                } else {
+                    fs.add(askQuietly(n, cid -> new StoreRequest(cid, packet))
+                            .thenApply(r -> r == null ? null : r.status()));
+                }
+            }
+            return all(fs).thenApply(statuses -> {
+                int acks = 0;
+                for (Status s : statuses) {
+                    if (s == Status.SUCCESS || s == Status.DUPLICATE) {
+                        acks++;
+                    }
+                }
+                return new StoreResult(key, acks, Math.min(config.storeMinAck(), nodes.size()), nodes.size());
+            });
+        });
+    }
+
+    /** Fetches an Email packet whose {@code KEY} checks out (spec 9.4). */
+    public CompletableFuture<Optional<EmailPacket>> retrieveEmail(Bytes32 key) {
+        return findClosest(key).thenCompose(nodes -> firstValid(nodes, DataPacket.TYPE_EMAIL, key, r -> {
+            EmailPacket e = as(r, EmailPacket.class);
+            if (e == null || !e.key().equals(key)) {
+                return null;
+            }
+            try {
+                e.verifyKey();
+                return e;
+            } catch (InvalidPacketException ex) {
+                return null;
+            }
+        }, () -> storage.email(key)));
+    }
+
+    /** Fetches the newest valid key bundle at {@code bkey} from all {@code k} closest nodes (spec 4.3). */
+    public CompletableFuture<Optional<KeyBundle>> retrieveBundle(Bytes32 bkey) {
+        return findClosest(bkey).thenCompose(nodes -> askAll(nodes, cid -> new RetrieveRequest(cid,
+                DataPacket.TYPE_BUNDLE, bkey)).thenApply(rs -> {
+                    List<KeyBundle> found = new ArrayList<>();
+                    for (Response r : rs) {
+                        KeyBundle b = r == null ? null : as(r, KeyBundle.class);
+                        if (b != null) {
+                            found.add(b);
+                        }
+                    }
+                    if (nodes.contains(self) && storage.bundle(bkey) != null) {
+                        found.add(storage.bundle(bkey));
+                    }
+                    KeyBundle best = null;
+                    for (KeyBundle b : found) {
+                        try {
+                            b.verifyForStorage(bkey, scheduler.now());
+                        } catch (InvalidPacketException e) {
+                            continue;
+                        }
+                        if (best == null || b.supersedes(best)) {
+                            best = b;
+                        }
+                    }
+                    return Optional.ofNullable(best);
+                }));
+    }
+
+    /**
+     * Fetches a mailbox's Index from all {@code k} closest nodes and merges
+     * the entries (each node returns its oldest 100, spec 7.3). Entries whose
+     * proof of work is invalid are dropped; whether it is enough is the
+     * caller's decision (spec 9.4).
+     */
+    public CompletableFuture<List<IndexPacket.Entry>> retrieveIndex(Bytes32 mbx) {
+        return findClosest(mbx).thenCompose(nodes -> askAll(nodes, cid -> new RetrieveRequest(cid,
+                DataPacket.TYPE_INDEX, mbx)).thenApply(rs -> {
+                    Map<Bytes32, IndexPacket.Entry> merged = new HashMap<>();
+                    List<IndexPacket.Entry> all = new ArrayList<>();
+                    for (Response r : rs) {
+                        IndexPacket p = r == null ? null : as(r, IndexPacket.class);
+                        if (p != null && p.mailbox().equals(mbx)) {
+                            all.addAll(p.entries());
+                        }
+                    }
+                    if (nodes.contains(self)) {
+                        all.addAll(storage.indexEntries(mbx));
+                    }
+                    for (IndexPacket.Entry e : all) {
+                        if (e.pow().verify(mbx, e.key())) {
+                            merged.merge(e.key(), e, (a, b) -> a.time() <= b.time() ? a : b);
+                        }
+                    }
+                    List<IndexPacket.Entry> out = new ArrayList<>(merged.values());
+                    out.sort(Comparator.comparingLong(IndexPacket.Entry::time));
+                    return out;
+                }));
+    }
+
+    /**
+     * Asks the closest nodes with {@code Y} whether {@code key} was deleted,
+     * and returns the record if its {@code DA} matches {@code dv} (spec 9.8).
+     */
+    public CompletableFuture<Optional<DeletionInfo.Entry>> queryDeletion(Bytes32 key, Bytes32 dv) {
+        Predicate<DeletionInfo.Entry> valid = e -> e.key().equals(key)
+                && EmailPacket.dvOf(e.da()).constantTimeEquals(dv);
+        return findClosest(key).thenCompose(nodes -> askAll(nodes, cid -> new DeletionQuery(cid, key))
+                .thenApply(rs -> {
+                    for (Response r : rs) {
+                        DeletionInfo t = r == null ? null : as(r, DeletionInfo.class);
+                        if (t != null) {
+                            for (DeletionInfo.Entry e : t.entries()) {
+                                if (valid.test(e)) {
+                                    return Optional.of(e);
+                                }
+                            }
+                        }
+                    }
+                    return Optional.empty();
+                }));
+    }
+
+    /**
+     * Sends {@code D} to the {@code k} nodes closest to {@code key} (spec 9.5).
+     *
+     * @return how many confirmed the deletion (status 0)
+     */
+    public CompletableFuture<Integer> deleteEmail(Bytes32 key, Bytes32 da) {
+        return findClosest(key).thenCompose(nodes -> {
+            List<CompletableFuture<Status>> fs = new ArrayList<>();
+            for (I2PDestination n : nodes) {
+                if (n.equals(self)) {
+                    fs.add(CompletableFuture.completedFuture(storage.deleteEmail(key, da, scheduler.now())));
+                } else {
+                    fs.add(askQuietly(n, cid -> new EmailDeleteRequest(cid, key, da))
+                            .thenApply(r -> r == null ? null : r.status()));
+                }
+            }
+            return all(fs).thenApply(DhtNode::successes);
+        });
+    }
+
+    /**
+     * Sends {@code X} to the {@code k} nodes closest to {@code mbx} (spec 9.5).
+     *
+     * @return how many confirmed the deletion (status 0)
+     */
+    public CompletableFuture<Integer> deleteIndexEntries(Bytes32 mbx, List<IndexDeleteRequest.Item> items) {
+        return findClosest(mbx).thenCompose(nodes -> {
+            List<CompletableFuture<Status>> fs = new ArrayList<>();
+            for (I2PDestination n : nodes) {
+                if (n.equals(self)) {
+                    fs.add(CompletableFuture.completedFuture(
+                            storage.deleteIndexEntries(mbx, items, scheduler.now())));
+                } else {
+                    fs.add(askQuietly(n, cid -> new IndexDeleteRequest(cid, mbx, items))
+                            .thenApply(r -> r == null ? null : r.status()));
+                }
+            }
+            return all(fs).thenApply(DhtNode::successes);
+        });
+    }
+
+    private static int successes(List<Status> statuses) {
+        int n = 0;
+        for (Status s : statuses) {
+            if (s == Status.SUCCESS) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    private CompletableFuture<List<Response>> askAll(List<I2PDestination> nodes,
+            Function<Bytes32, ? extends CommPacket> build) {
+        List<CompletableFuture<Response>> fs = new ArrayList<>();
+        for (I2PDestination n : nodes) {
+            if (!n.equals(self)) {
+                fs.add(askQuietly(n, build));
+            }
+        }
+        return all(fs);
+    }
+
+    /**
+     * Asks the nodes in order of distance, {@value #RETRIEVE_PARALLEL} at a
+     * time, and returns the first answer that {@code check} accepts. The local
+     * store is consulted first if this node is among them.
+     */
+    private <T> CompletableFuture<Optional<T>> firstValid(List<I2PDestination> nodes, byte type, Bytes32 key,
+            Function<Response, T> check, Supplier<T> local) {
+        if (nodes.contains(self)) {
+            T t = local.get();
+            if (t != null) {
+                return CompletableFuture.completedFuture(Optional.of(t));
+            }
+        }
+        List<I2PDestination> others = new ArrayList<>(nodes);
+        others.remove(self);
+        return firstValid(others, 0, type, key, check);
+    }
+
+    private <T> CompletableFuture<Optional<T>> firstValid(List<I2PDestination> nodes, int from, byte type,
+            Bytes32 key, Function<Response, T> check) {
+        if (from >= nodes.size()) {
+            return CompletableFuture.completedFuture(Optional.empty());
+        }
+        List<I2PDestination> batch = nodes.subList(from, Math.min(nodes.size(), from + RETRIEVE_PARALLEL));
+        return askAll(batch, cid -> new RetrieveRequest(cid, type, key)).thenCompose(rs -> {
+            for (Response r : rs) {
+                T t = r == null ? null : check.apply(r);
+                if (t != null) {
+                    return CompletableFuture.completedFuture(Optional.of(t));
+                }
+            }
+            return firstValid(nodes, from + batch.size(), type, key, check);
+        });
+    }
+
+    private static <T> CompletableFuture<List<T>> all(List<CompletableFuture<T>> fs) {
+        return CompletableFuture.allOf(fs.toArray(new CompletableFuture<?>[0])).thenApply(v -> {
+            List<T> out = new ArrayList<>();
+            for (CompletableFuture<T> f : fs) {
+                out.add(f.join());
+            }
+            return out;
+        });
+    }
+
+    // ---- maintenance
+
+    /**
+     * Starts maintenance: replication soon after start and then every
+     * {@code replicateInterval} (± jitter), bucket refresh checks every tenth
+     * of {@code bucketRefresh}, and expiry every hour.
+     */
+    public synchronized void start() {
+        long jitter = config.replicateJitter().toMillis();
+        long first = jitter == 0 ? 0 : (long) (random.nextDouble() * jitter);
+        schedule("replicate", first, this::replicateAndReschedule);
+        schedule("refresh", config.bucketRefresh().toMillis() / 10, this::refreshAndReschedule);
+        schedule("expire", 0, this::expireAndReschedule);
+    }
+
+    private synchronized void schedule(String kind, long delay, Runnable r) {
+        if (!closed) {
+            timers.put(kind, scheduler.schedule(delay, r));
+        }
+    }
+
+    private void replicateAndReschedule() {
+        replicateNow().whenComplete((r, e) -> {
+            if (e != null) {
+                LOG.log(System.Logger.Level.WARNING, "replication failed", e);
+            }
+            long base = config.replicateInterval().toMillis();
+            long jitter = config.replicateJitter().toMillis();
+            long delay = base + (jitter == 0 ? 0 : (long) ((random.nextDouble() * 2 - 1) * jitter));
+            schedule("replicate", delay, this::replicateAndReschedule);
+        });
+    }
+
+    /** Runs one replication pass now, unless one is running (then completes with {@code null}). */
+    public CompletableFuture<Replicator.Result> replicateNow() {
+        synchronized (this) {
+            if (replicating || closed) {
+                return CompletableFuture.completedFuture(null);
+            }
+            replicating = true;
+        }
+        return new Replicator(this, storage, table, scheduler, config, params).run().whenComplete((r, e) -> {
+            synchronized (this) {
+                replicating = false;
+            }
+        });
+    }
+
+    private void refreshAndReschedule() {
+        refreshNow().whenComplete((n, e) -> schedule("refresh", config.bucketRefresh().toMillis() / 10,
+                this::refreshAndReschedule));
+    }
+
+    /**
+     * Looks up a random key in every bucket and sibling section without a
+     * lookup in the last {@code bucketRefresh} (spec 6.3), one after another.
+     *
+     * @return the number of lookups made
+     */
+    public CompletableFuture<Integer> refreshNow() {
+        List<Bytes32> targets;
+        synchronized (this) {
+            if (refreshing || closed) {
+                return CompletableFuture.completedFuture(0);
+            }
+            refreshing = true;
+            targets = table.refreshTargets(scheduler.now(), config.bucketRefresh(), random);
+        }
+        CompletableFuture<Void> chain = CompletableFuture.completedFuture(null);
+        for (Bytes32 t : targets) {
+            chain = chain.thenCompose(v -> findClosest(t)).thenApply(l -> null);
+        }
+        return chain.handle((v, e) -> {
+            synchronized (this) {
+                refreshing = false;
+            }
+            return targets.size();
+        });
+    }
+
+    private void expireAndReschedule() {
+        storage.expire(scheduler.now());
+        schedule("expire", 3_600_000L, this::expireAndReschedule);
+    }
+
+    @Override
+    public synchronized void close() {
+        closed = true;
+        for (Scheduler.Cancellable t : timers.values()) {
+            t.cancel();
+        }
+        timers.clear();
+    }
+}
