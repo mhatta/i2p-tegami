@@ -1,0 +1,212 @@
+/*
+ * Copyright (C) 2026  Masayuki Hatta <mhatta@mhatta.org>
+ *
+ * This file is part of I2P-Tegami.
+ *
+ * I2P-Tegami is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * I2P-Tegami is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with I2P-Tegami.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package i2p.tegami.core;
+
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+
+import i2p.tegami.crypto.Address;
+import i2p.tegami.crypto.Base32;
+import i2p.tegami.protocol.Bytes32;
+
+/**
+ * The mail headers that may travel (spec 7.6).
+ *
+ * <p>Outgoing: only {@code From}, {@code To}, {@code Cc}, {@code Subject},
+ * {@code Date}, {@code Message-ID}, {@code In-Reply-To}, {@code References},
+ * {@code MIME-Version} and {@code Content-*} are kept; {@code Bcc} always
+ * goes. {@code Date} is cut to the minute and given in {@code +0000};
+ * {@code Message-ID} becomes {@code <Base32(MSID)@tegami>}.
+ *
+ * <p>Incoming: the same list is applied again, so a sender cannot plant
+ * other headers. For a signed mail the address in {@code From} is replaced
+ * by the address the signature proves; the display name stays but is not
+ * verified, which {@code X-Tegami-Signature} tells the mail program. For an
+ * unsigned mail {@code From} is removed.
+ *
+ * <p>Header lines are handled as bytes (ISO-8859-1 round-trips them), so
+ * non-ASCII headers pass unchanged; folded lines are unfolded.
+ */
+public final class HeaderFilter {
+    static final Set<String> ALLOWED = Set.of("from", "to", "cc", "subject", "date", "message-id", "in-reply-to",
+            "references", "mime-version");
+    /** Added on receipt only; never sent. */
+    public static final String SIGNATURE_HEADER = "X-Tegami-Signature";
+    private static final DateTimeFormatter OUT = DateTimeFormatter.ofPattern("EEE, d MMM yyyy HH:mm:ss '+0000'",
+            Locale.ENGLISH);
+
+    private HeaderFilter() {
+    }
+
+    /** A parsed message: unfolded header fields and the body bytes. */
+    record Message(List<String[]> fields, byte[] body) {
+        String get(String name) {
+            for (String[] f : fields) {
+                if (f[0].equalsIgnoreCase(name)) {
+                    return f[1];
+                }
+            }
+            return null;
+        }
+
+        byte[] encode() {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            for (String[] f : fields) {
+                out.writeBytes((f[0] + ": " + f[1] + "\r\n").getBytes(StandardCharsets.ISO_8859_1));
+            }
+            out.writeBytes("\r\n".getBytes(StandardCharsets.ISO_8859_1));
+            out.writeBytes(body);
+            return out.toByteArray();
+        }
+    }
+
+    static Message parse(byte[] raw) {
+        int split = -1;
+        int sepLen = 0;
+        for (int i = 0; i + 1 < raw.length; i++) {
+            if (raw[i] == '\n' && raw[i + 1] == '\n') {
+                split = i;
+                sepLen = 2;
+                break;
+            }
+            if (i + 3 < raw.length && raw[i] == '\r' && raw[i + 1] == '\n' && raw[i + 2] == '\r'
+                    && raw[i + 3] == '\n') {
+                split = i;
+                sepLen = 4;
+                break;
+            }
+        }
+        String head = new String(raw, 0, split < 0 ? raw.length : split, StandardCharsets.ISO_8859_1);
+        byte[] body = split < 0 ? new byte[0]
+                : java.util.Arrays.copyOfRange(raw, split + sepLen, raw.length);
+        List<String[]> fields = new ArrayList<>();
+        for (String line : head.split("\r?\n", -1)) {
+            if (line.isEmpty()) {
+                continue;
+            }
+            if ((line.charAt(0) == ' ' || line.charAt(0) == '\t') && !fields.isEmpty()) {
+                String[] last = fields.get(fields.size() - 1);
+                last[1] = last[1] + line;
+                continue;
+            }
+            int colon = line.indexOf(':');
+            if (colon <= 0) {
+                continue; // not a header field; dropped
+            }
+            fields.add(new String[] {line.substring(0, colon).trim(), line.substring(colon + 1).trim()});
+        }
+        return new Message(fields, body);
+    }
+
+    private static boolean allowed(String name) {
+        String n = name.toLowerCase(Locale.ROOT);
+        return ALLOWED.contains(n) || n.startsWith("content-");
+    }
+
+    private static List<String[]> keepAllowed(List<String[]> fields) {
+        List<String[]> out = new ArrayList<>();
+        for (String[] f : fields) {
+            if (allowed(f[0])) {
+                out.add(f);
+            }
+        }
+        return out;
+    }
+
+    /** Prepares a message for sending (spec 7.6). */
+    public static byte[] outgoing(byte[] raw, Bytes32 msid, long nowMillis) {
+        Message m = parse(raw);
+        List<String[]> fields = new ArrayList<>();
+        String date = null;
+        for (String[] f : keepAllowed(m.fields())) {
+            if (f[0].equalsIgnoreCase("date")) {
+                date = f[1];
+            } else if (!f[0].equalsIgnoreCase("message-id")) {
+                fields.add(f);
+            }
+        }
+        fields.add(new String[] {"Date", formatDate(date, nowMillis)});
+        fields.add(new String[] {"Message-ID", messageId(msid)});
+        return new Message(fields, m.body()).encode();
+    }
+
+    /** {@code <Base32(MSID)@tegami>} (spec 7.6). */
+    public static String messageId(Bytes32 msid) {
+        return "<" + Base32.encode(msid.bytes()) + "@" + Address.MAIL_DOMAIN + ">";
+    }
+
+    static String formatDate(String date, long nowMillis) {
+        ZonedDateTime t;
+        try {
+            t = date == null ? null : ZonedDateTime.parse(date, DateTimeFormatter.RFC_1123_DATE_TIME);
+        } catch (DateTimeParseException e) {
+            t = null;
+        }
+        Instant i = t == null ? Instant.ofEpochMilli(nowMillis) : t.toInstant();
+        return OUT.format(i.truncatedTo(ChronoUnit.MINUTES).atZone(ZoneOffset.UTC));
+    }
+
+    /**
+     * Prepares a received message for the mailbox (spec 7.6).
+     *
+     * @param signer the address proved by the signature, or {@code null} for anonymous mail
+     */
+    public static byte[] incoming(byte[] raw, Address signer) {
+        Message m = parse(raw);
+        List<String[]> fields = new ArrayList<>();
+        String from = null;
+        for (String[] f : keepAllowed(m.fields())) {
+            if (f[0].equalsIgnoreCase("from")) {
+                from = f[1];
+            } else {
+                fields.add(f);
+            }
+        }
+        if (signer != null) {
+            String name = displayName(from);
+            String addr = "<" + signer.toMailAddress() + ">";
+            fields.add(0, new String[] {"From", name.isEmpty() ? addr : name + " " + addr});
+            fields.add(new String[] {SIGNATURE_HEADER,
+                "valid; signer=" + signer.toMailAddress() + "; display name not verified"});
+        } else {
+            fields.add(new String[] {SIGNATURE_HEADER, "none; anonymous"});
+        }
+        return new Message(fields, m.body()).encode();
+    }
+
+    /** The display-name part of a From value, or "" (the address part is discarded). */
+    static String displayName(String from) {
+        if (from == null) {
+            return "";
+        }
+        int lt = from.indexOf('<');
+        return lt < 0 ? "" : from.substring(0, lt).trim();
+    }
+}

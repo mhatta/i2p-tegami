@@ -1,0 +1,184 @@
+/*
+ * Copyright (C) 2026  Masayuki Hatta <mhatta@mhatta.org>
+ *
+ * This file is part of I2P-Tegami.
+ *
+ * I2P-Tegami is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * I2P-Tegami is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with I2P-Tegami.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package i2p.tegami.core;
+
+import java.io.ByteArrayOutputStream;
+import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.zip.DataFormatException;
+import java.util.zip.Deflater;
+import java.util.zip.Inflater;
+
+import i2p.tegami.crypto.CompositeSignature;
+import i2p.tegami.protocol.Bytes32;
+import i2p.tegami.protocol.InvalidPacketException;
+import i2p.tegami.protocol.ProtocolParams;
+import i2p.tegami.protocol.data.Fragment;
+import i2p.tegami.protocol.data.MailHeader;
+
+/**
+ * From a message to fragments and back (spec 7.2). The message is
+ * compressed with Deflate when that makes it smaller ({@code CALG} 1, else
+ * 0), split so that fragment 0 carries the sender information, and each
+ * fragment is padded to the fixed size when it is sealed.
+ */
+final class MessageCodec {
+    /** Upper bound on an inflated message, against compression bombs. */
+    static final int MAX_MESSAGE = 64 << 20;
+
+    private MessageCodec() {
+    }
+
+    /**
+     * Splits a message into fragments, each with its own random {@code DA}.
+     *
+     * @param signer the sender's key for a signed mail, or {@code null} for anonymous
+     * @param pairSecret the private mailbox secret to offer, or {@code null}; only with a signer
+     * @param maxFragments the limit for this mailbox ({@code MAX_FRAGMENTS} or {@code PUB_MAX_FRAGMENTS})
+     */
+    static List<Fragment> encode(byte[] message, Bytes32 msid, Bytes32 recipient,
+            CompositeSignature.PrivateKey signer, Bytes32 pairSecret, long pairFrom, ProtocolParams params,
+            int maxFragments, SecureRandom random) throws MailException {
+        byte[] deflated = deflate(message);
+        int calg = deflated.length < message.length ? Fragment.CALG_DEFLATE : Fragment.CALG_NONE;
+        byte[] all = calg == Fragment.CALG_DEFLATE ? deflated : message;
+
+        int flags = signer == null ? 0
+                : MailHeader.FLAG_SIGNED | (pairSecret != null ? MailHeader.FLAG_PAIR : 0);
+        int size = params.fragmentSize();
+        int first = size - Fragment.FIXED_SIZE - MailHeader.sizeFor(flags);
+        int rest = size - Fragment.FIXED_SIZE;
+        long nfr = all.length <= first ? 1 : 1 + ((long) all.length - first + rest - 1) / rest;
+        if (nfr > maxFragments) {
+            throw new MailException("message needs " + nfr + " fragments, at most " + maxFragments
+                    + " allowed here");
+        }
+        Bytes32 hash = MailHeader.messageHash(calg, all);
+        MailHeader header = signer == null ? MailHeader.anonymous(recipient, all.length, hash)
+                : MailHeader.signed(signer, msid, (int) nfr, recipient, all.length, hash, pairSecret, pairFrom,
+                        random);
+        List<Fragment> out = new ArrayList<>();
+        int off = 0;
+        for (int i = 0; i < nfr; i++) {
+            int n = Math.min(i == 0 ? first : rest, all.length - off);
+            out.add(new Fragment(msid, Bytes32.random(random), i, (int) nfr, i == 0 ? header : null, calg,
+                    Arrays.copyOfRange(all, off, off + n)));
+            off += n;
+        }
+        return out;
+    }
+
+    /** A message put back together, with the sender information of fragment 0. */
+    record Assembled(byte[] message, MailHeader header) {
+    }
+
+    /**
+     * Puts the fragments of one message back together and checks it (spec
+     * 7.2): every fragment present, the same {@code NFR} and {@code CALG},
+     * {@code RCPT} is ours, {@code MSIZE} and {@code MHASH} match, and the
+     * signature is valid if there is one.
+     *
+     * @param fragments all {@code NFR} fragments, in any order
+     */
+    static Assembled assemble(List<Fragment> fragments, Bytes32 me) throws MailException {
+        if (fragments.isEmpty()) {
+            throw new MailException("no fragments");
+        }
+        int nfr = fragments.get(0).nfr();
+        Fragment[] byId = new Fragment[nfr];
+        for (Fragment f : fragments) {
+            if (f.nfr() != nfr || f.calg() != fragments.get(0).calg() || !f.msid().equals(fragments.get(0).msid())
+                    || byId[f.frid()] != null) {
+                throw new MailException("fragments do not belong together");
+            }
+            byId[f.frid()] = f;
+        }
+        MailHeader h = byId[0] == null ? null : byId[0].header();
+        if (h == null) {
+            throw new MailException("fragment 0 has no sender information");
+        }
+        if (!h.recipient().equals(me)) {
+            throw new MailException("addressed to someone else");
+        }
+        ByteArrayOutputStream all = new ByteArrayOutputStream();
+        for (Fragment f : byId) {
+            if (f == null) {
+                throw new MailException("fragment missing");
+            }
+            all.writeBytes(f.message());
+        }
+        byte[] msg = all.toByteArray();
+        int calg = byId[0].calg();
+        if (msg.length != h.messageSize() || !MailHeader.messageHash(calg, msg).equals(h.messageHash())) {
+            throw new MailException("MSIZE or MHASH does not match");
+        }
+        if (h.isSigned()) {
+            try {
+                h.verifySignature(byId[0].msid(), nfr);
+            } catch (InvalidPacketException e) {
+                throw new MailException("bad signature", e);
+            }
+        }
+        return new Assembled(calg == Fragment.CALG_DEFLATE ? inflate(msg) : msg, h);
+    }
+
+    static byte[] deflate(byte[] data) {
+        Deflater d = new Deflater(Deflater.BEST_COMPRESSION, true);
+        try {
+            d.setInput(data);
+            d.finish();
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            while (!d.finished()) {
+                out.write(buf, 0, d.deflate(buf));
+            }
+            return out.toByteArray();
+        } finally {
+            d.end();
+        }
+    }
+
+    /** Raw Deflate (RFC 1951), at most {@link #MAX_MESSAGE} bytes out. */
+    static byte[] inflate(byte[] data) throws MailException {
+        Inflater inf = new Inflater(true);
+        try {
+            inf.setInput(data);
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            while (!inf.finished()) {
+                int n = inf.inflate(buf);
+                if (n == 0 && (inf.needsInput() || inf.needsDictionary())) {
+                    throw new MailException("truncated Deflate data");
+                }
+                out.write(buf, 0, n);
+                if (out.size() > MAX_MESSAGE) {
+                    throw new MailException("message too large after decompression");
+                }
+            }
+            return out.toByteArray();
+        } catch (DataFormatException e) {
+            throw new MailException("bad Deflate data", e);
+        } finally {
+            inf.end();
+        }
+    }
+}
