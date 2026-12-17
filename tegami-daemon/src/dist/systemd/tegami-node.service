@@ -1,0 +1,46 @@
+# systemd unit for an I2P-Tegami node.
+#
+# Install the distribution in /opt/tegami-node, create the user and the
+# directories, and put the configuration in /etc/tegami/tegami.conf with
+# data.dir = /var/lib/tegami-node:
+#
+#   useradd --system --home /var/lib/tegami-node --shell /usr/sbin/nologin tegami
+#   install -d -o tegami -g tegami -m 0700 /var/lib/tegami-node
+#   systemctl enable --now tegami-node
+#
+# The node needs an I2P router (Java I2P or i2pd) with I2CP enabled.
+
+[Unit]
+Description=I2P-Tegami node
+Documentation=https://github.com/mhatta/i2p-tegami
+After=network-online.target i2p.service i2pd.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=tegami
+Group=tegami
+ExecStart=/opt/tegami-node/bin/tegami-node --config /etc/tegami/tegami.conf
+Restart=on-failure
+RestartSec=30
+Environment=JAVA_OPTS=-Xmx256m
+
+# Hardening: the node needs its data directory and the network, nothing else.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ReadWritePaths=/var/lib/tegami-node
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+# the JVM compiles code at run time, so it needs writable and executable memory
+MemoryDenyWriteExecute=no
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

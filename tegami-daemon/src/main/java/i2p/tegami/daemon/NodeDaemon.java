@@ -1,0 +1,245 @@
+/*
+ * Copyright (C) 2026  Masayuki Hatta <mhatta@mhatta.org>
+ *
+ * This file is part of I2P-Tegami.
+ *
+ * I2P-Tegami is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * I2P-Tegami is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with I2P-Tegami.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package i2p.tegami.daemon;
+
+import java.io.IOException;
+import java.io.Reader;
+import java.io.StringReader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.Set;
+import java.util.function.Supplier;
+
+import i2p.tegami.dht.BuiltinNodes;
+import i2p.tegami.dht.DhtConfig;
+import i2p.tegami.dht.DhtNode;
+import i2p.tegami.dht.FilePacketStore;
+import i2p.tegami.dht.Peer;
+import i2p.tegami.protocol.I2PDestination;
+import i2p.tegami.protocol.ProtocolParams;
+import i2p.tegami.transport.Messenger;
+import i2p.tegami.transport.RateLimits;
+import i2p.tegami.transport.RealScheduler;
+import i2p.tegami.transport.Scheduler;
+import i2p.tegami.transport.Transport;
+import i2p.tegami.transport.TransportException;
+import i2p.tegami.transport.i2cp.I2cpTransport;
+
+/**
+ * A headless DHT node, as run by built-in nodes (implementation plan, M5).
+ *
+ * <pre>
+ * data.dir/node.key          the I2P destination's private keys (mode 0600)
+ * data.dir/destination.txt   this node's destination, for a built-in nodes list
+ * data.dir/dht/              the DHT store ({@link FilePacketStore})
+ * data.dir/peers.txt         peers seen, to rejoin after a restart
+ * </pre>
+ *
+ * On start the node joins through the built-in nodes and the peers it saved
+ * last time; Bote kept such a peers file as well. The peer list is saved
+ * every 10 minutes and on shutdown.
+ */
+public final class NodeDaemon implements AutoCloseable {
+    private static final System.Logger LOG = System.getLogger(NodeDaemon.class.getName());
+    static final String VERSION = NodeDaemon.class.getPackage().getImplementationVersion() == null ? "dev"
+            : NodeDaemon.class.getPackage().getImplementationVersion();
+    static final long SAVE_PEERS_MS = 10 * 60_000L;
+
+    private final NodeConfig config;
+    private final Scheduler scheduler;
+    private final Transport transport;
+    private final Messenger messenger;
+    private final DhtNode dht;
+    private final AdminServer admin;
+    private final long started;
+    private final Scheduler.Cancellable[] saver = new Scheduler.Cancellable[1];
+    private volatile boolean closed;
+
+    NodeDaemon(NodeConfig config, Scheduler scheduler, Transport transport, ProtocolParams params)
+            throws IOException {
+        this.config = config;
+        this.scheduler = scheduler;
+        this.transport = transport;
+        this.started = scheduler.now();
+        Files.createDirectories(config.dataDir());
+        Files.writeString(config.dataDir().resolve("destination.txt"),
+                BuiltinNodes.encode(transport.localDestination()) + "\n", StandardCharsets.US_ASCII);
+        this.messenger = new Messenger(transport, scheduler, params, new SecureRandom(), RateLimits.DEFAULT,
+                Messenger.DEFAULT_TIMEOUT, Messenger.DEFAULT_MAX_PENDING);
+        this.dht = new DhtNode(messenger, scheduler, FilePacketStore.open(config.dataDir().resolve("dht"), params),
+                DhtConfig.DEFAULT, params, new Random(new SecureRandom().nextLong()), () -> null);
+        this.admin = config.adminPort() == 0 ? null : new AdminServer(config.adminPort(), routes());
+    }
+
+    /** Opens the I2CP session and starts the node. */
+    public static NodeDaemon start(NodeConfig config) throws IOException, TransportException {
+        Files.createDirectories(config.dataDir());
+        Transport t = I2cpTransport.open(config.i2cp(), config.dataDir().resolve("node.key"));
+        NodeDaemon d = new NodeDaemon(config, new RealScheduler(4), t, ProtocolParams.DEFAULT);
+        d.run();
+        return d;
+    }
+
+    /** Joins the network and starts maintenance. */
+    void run() throws IOException {
+        List<I2PDestination> seeds = seeds();
+        LOG.log(System.Logger.Level.INFO, "joining through " + seeds.size() + " known nodes");
+        dht.bootstrap(seeds).whenComplete((n, e) -> LOG.log(System.Logger.Level.INFO,
+                e == null ? "joined; routing table has " + n + " peers" : "joining failed: " + e));
+        dht.start();
+        scheduleSave();
+    }
+
+    /** The built-in nodes and the peers saved last time, without this node. */
+    List<I2PDestination> seeds() throws IOException {
+        Set<I2PDestination> out = new LinkedHashSet<>();
+        if (Files.exists(config.builtinNodes())) {
+            try (Reader r = Files.newBufferedReader(config.builtinNodes(), StandardCharsets.US_ASCII)) {
+                out.addAll(BuiltinNodes.read(r));
+            }
+        } else {
+            LOG.log(System.Logger.Level.WARNING, "no built-in nodes file at " + config.builtinNodes());
+        }
+        Path peers = config.dataDir().resolve("peers.txt");
+        if (Files.exists(peers)) {
+            try {
+                out.addAll(BuiltinNodes.read(new StringReader(Files.readString(peers, StandardCharsets.US_ASCII))));
+            } catch (IOException e) {
+                LOG.log(System.Logger.Level.WARNING, "ignoring unreadable " + peers + ": " + e.getMessage());
+            }
+        }
+        out.remove(transport.localDestination());
+        return new ArrayList<>(out);
+    }
+
+    private void scheduleSave() {
+        saver[0] = scheduler.schedule(SAVE_PEERS_MS, () -> {
+            savePeers();
+            if (!closed) {
+                scheduleSave();
+            }
+        });
+    }
+
+    /** Writes the peers of the routing table, most recently seen first. */
+    void savePeers() {
+        StringBuilder b = new StringBuilder("# peers seen by this node; rewritten every 10 minutes\n");
+        for (I2PDestination d : dht.routingTable().reachable(Integer.MAX_VALUE, scheduler.now())) {
+            b.append(BuiltinNodes.encode(d)).append('\n');
+        }
+        Path f = config.dataDir().resolve("peers.txt");
+        try {
+            Path tmp = f.resolveSibling("peers.txt.tmp");
+            Files.writeString(tmp, b, StandardCharsets.US_ASCII);
+            Files.move(tmp, f, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException e) {
+            LOG.log(System.Logger.Level.WARNING, "cannot save peers: " + e.getMessage());
+        }
+    }
+
+    public DhtNode dht() {
+        return dht;
+    }
+
+    public I2PDestination destination() {
+        return transport.localDestination();
+    }
+
+    int adminPort() {
+        return admin == null ? 0 : admin.port();
+    }
+
+    private Map<String, Supplier<String>> routes() {
+        Map<String, Supplier<String>> r = new LinkedHashMap<>();
+        r.put("/status", () -> Json.of(status()));
+        r.put("/peers", () -> Json.of(peers()));
+        return r;
+    }
+
+    Map<String, Object> status() {
+        Map<String, Object> s = new LinkedHashMap<>();
+        s.put("version", VERSION);
+        s.put("destination", transport.localDestination().b32());
+        s.put("uptimeSeconds", (scheduler.now() - started) / 1000);
+        s.put("routingTable", dht.routingTable().size());
+        int[] c = dht.storage().counts();
+        Map<String, Object> st = new LinkedHashMap<>();
+        st.put("emailPackets", c[0]);
+        st.put("indexEntries", c[1]);
+        st.put("keyBundles", c[2]);
+        st.put("deletionRecords", c[3]);
+        s.put("storage", st);
+        Messenger.Stats m = messenger.stats();
+        Map<String, Object> ms = new LinkedHashMap<>();
+        ms.put("sent", m.sent());
+        ms.put("received", m.received());
+        ms.put("malformed", m.malformed());
+        ms.put("unmatched", m.unmatched());
+        ms.put("timeouts", m.timeouts());
+        ms.put("rateLimited", m.rateLimited());
+        ms.put("pending", m.pending());
+        s.put("messages", ms);
+        return s;
+    }
+
+    List<Object> peers() {
+        List<Object> out = new ArrayList<>();
+        long now = scheduler.now();
+        for (Peer p : dht.routingTable().peers()) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("destination", p.destination().b32());
+            m.put("lastSeenSecondsAgo", (now - p.lastSeen()) / 1000);
+            m.put("failures", p.failures());
+            m.put("locked", p.isLocked(now));
+            out.add(m);
+        }
+        return out;
+    }
+
+    @Override
+    public void close() {
+        if (closed) {
+            return;
+        }
+        closed = true;
+        if (saver[0] != null) {
+            saver[0].cancel();
+        }
+        savePeers();
+        if (admin != null) {
+            admin.close();
+        }
+        dht.close();
+        messenger.close();
+        transport.close();
+        if (scheduler instanceof RealScheduler r) {
+            r.close();
+        }
+    }
+}
