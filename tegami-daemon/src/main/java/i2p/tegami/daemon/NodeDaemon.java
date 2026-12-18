@@ -84,7 +84,11 @@ public final class NodeDaemon implements AutoCloseable {
     private final Scheduler.Cancellable[] rejoiner = new Scheduler.Cancellable[1];
     private volatile boolean closed;
 
-    NodeDaemon(NodeConfig config, Scheduler scheduler, Transport transport, ProtocolParams params)
+    /**
+     * A node on an open transport; {@link #run} starts it. {@link #close}
+     * closes the transport, and the scheduler if it is a {@link RealScheduler}.
+     */
+    public NodeDaemon(NodeConfig config, Scheduler scheduler, Transport transport, ProtocolParams params)
             throws IOException {
         this.config = config;
         this.scheduler = scheduler;
@@ -115,7 +119,7 @@ public final class NodeDaemon implements AutoCloseable {
      * yet integrated, a lost first contact; m5.md): while the routing table
      * stays empty, the node tries again every two minutes.
      */
-    void run() throws IOException {
+    public void run() throws IOException {
         join();
         dht.start();
         scheduleSave();

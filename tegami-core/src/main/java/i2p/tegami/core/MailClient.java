@@ -488,6 +488,38 @@ public final class MailClient implements AutoCloseable {
         return out;
     }
 
+    /**
+     * The IDs of the messages saved for {@code id}, without reading them; in
+     * no particular order.
+     */
+    public synchronized List<Bytes32> messageIds(Identity id) throws IOException {
+        List<Bytes32> out = new ArrayList<>();
+        String prefix = "mail/" + owner(id) + "_";
+        for (String n : store.list("mail")) {
+            if (n.startsWith(prefix)) {
+                try {
+                    out.add(Bytes32.fromHex(n.substring(prefix.length())));
+                } catch (IllegalArgumentException e) {
+                    LOG.log(System.Logger.Level.WARNING, "ignoring " + n);
+                }
+            }
+        }
+        return out;
+    }
+
+    /** One saved message, or {@code null} if there is none with that ID. */
+    public synchronized ReceivedMessage message(Identity id, Bytes32 msid) throws IOException {
+        String name = "mail/" + owner(id) + "_" + msid.toHex();
+        if (!store.exists(name)) {
+            return null;
+        }
+        try {
+            return ReceivedMessage.decode(store.read(name));
+        } catch (DecryptionException | MalformedPacketException e) {
+            throw new IOException("cannot read " + name, e);
+        }
+    }
+
     /** Removes a message from the device. */
     public synchronized void deleteMessage(Identity id, Bytes32 msid) throws IOException {
         store.delete("mail/" + owner(id) + "_" + msid.toHex());

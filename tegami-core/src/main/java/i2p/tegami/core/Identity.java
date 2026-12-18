@@ -124,7 +124,8 @@ public final class Identity {
         this.pow = pow;
     }
 
-    long published() {
+    /** When the bundle was last published (Unix ms), 0 if never. */
+    public long published() {
         return published;
     }
 

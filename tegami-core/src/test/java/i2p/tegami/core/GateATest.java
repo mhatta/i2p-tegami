@@ -157,6 +157,13 @@ class GateATest {
         Identity b2 = bob2.identities().get(0);
         assertEquals(b.address(), b2.address());
         assertEquals(3, bob2.messages(b2).size());
+        List<Bytes32> ids = bob2.messageIds(b2);
+        assertEquals(3, ids.size());
+        for (ReceivedMessage m : bob2.messages(b2)) {
+            assertTrue(ids.contains(m.msid()));
+            assertArrayEquals(m.message(), bob2.message(b2, m.msid()).message());
+        }
+        assertNull(bob2.message(b2, Bytes32.random(new java.security.SecureRandom())));
         assertNotNull(bob2.contact(b2, a.address()).theirPair);
         byte[] onDisk = java.nio.file.Files.readAllBytes(tmp.resolve("bob").resolve(LocalStore.STATE));
         assertFalse(new String(onDisk, StandardCharsets.ISO_8859_1).contains("Bob"));
