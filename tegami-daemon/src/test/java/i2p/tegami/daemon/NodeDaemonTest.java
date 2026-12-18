@@ -105,6 +105,28 @@ class NodeDaemonTest {
         n1.close();
     }
 
+    /** A first join that fails (here: the link is down) is tried again while the node has no peers. */
+    @Test
+    void joinIsRetriedWhileAlone() throws Exception {
+        VirtualScheduler s = new VirtualScheduler(1_797_400_000_000L);
+        SimNetwork net = new SimNetwork(s, NetworkConditions.PERFECT, 2);
+        NodeDaemon n1 = new NodeDaemon(config("admin.port = 0\ndata.dir = n1\n", tmp), s, net.addNode(),
+                ProtocolParams.DEFAULT);
+        n1.run();
+        Files.writeString(tmp.resolve("builtin-nodes.txt"), BuiltinNodes.encode(n1.destination()) + "\n");
+        NodeDaemon n2 = new NodeDaemon(config("admin.port = 0\ndata.dir = n2\n", tmp), s, net.addNode(),
+                ProtocolParams.DEFAULT);
+        net.cut(n1.destination(), n2.destination());
+        n2.run();
+        s.advance(NodeDaemon.REJOIN_MS - 1000);
+        assertEquals(0, n2.dht().routingTable().size(), "the first join failed");
+        net.heal(n1.destination(), n2.destination());
+        s.advance(NodeDaemon.REJOIN_MS);
+        assertTrue(n2.dht().routingTable().contains(n1.destination()), "joined on a later try");
+        n2.close();
+        n1.close();
+    }
+
     @Test
     void adminServerAnswersGetOnLoopbackOnly() throws Exception {
         try (AdminServer a = new AdminServer(0, Map.of("/status", () -> Json.of(Map.of("ok", true))))) {

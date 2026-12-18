@@ -70,6 +70,8 @@ public final class NodeDaemon implements AutoCloseable {
     static final String VERSION = NodeDaemon.class.getPackage().getImplementationVersion() == null ? "dev"
             : NodeDaemon.class.getPackage().getImplementationVersion();
     static final long SAVE_PEERS_MS = 10 * 60_000L;
+    /** While the routing table is empty, the node tries to join again this often. */
+    static final long REJOIN_MS = 2 * 60_000L;
 
     private final NodeConfig config;
     private final Scheduler scheduler;
@@ -79,6 +81,7 @@ public final class NodeDaemon implements AutoCloseable {
     private final AdminServer admin;
     private final long started;
     private final Scheduler.Cancellable[] saver = new Scheduler.Cancellable[1];
+    private final Scheduler.Cancellable[] rejoiner = new Scheduler.Cancellable[1];
     private volatile boolean closed;
 
     NodeDaemon(NodeConfig config, Scheduler scheduler, Transport transport, ProtocolParams params)
@@ -107,14 +110,39 @@ public final class NodeDaemon implements AutoCloseable {
         return d;
     }
 
-    /** Joins the network and starts maintenance. */
+    /**
+     * Joins the network and starts maintenance. A join can fail (a router not
+     * yet integrated, a lost first contact; m5.md): while the routing table
+     * stays empty, the node tries again every two minutes.
+     */
     void run() throws IOException {
+        join();
+        dht.start();
+        scheduleSave();
+        scheduleRejoin();
+    }
+
+    private void join() throws IOException {
         List<I2PDestination> seeds = seeds();
         LOG.log(System.Logger.Level.INFO, "joining through " + seeds.size() + " known nodes");
         dht.bootstrap(seeds).whenComplete((n, e) -> LOG.log(System.Logger.Level.INFO,
                 e == null ? "joined; routing table has " + n + " peers" : "joining failed: " + e));
-        dht.start();
-        scheduleSave();
+    }
+
+    private void scheduleRejoin() {
+        rejoiner[0] = scheduler.schedule(REJOIN_MS, () -> {
+            if (closed) {
+                return;
+            }
+            if (dht.routingTable().size() == 0) {
+                try {
+                    join();
+                } catch (IOException e) {
+                    LOG.log(System.Logger.Level.WARNING, "cannot read the known nodes: " + e.getMessage());
+                }
+            }
+            scheduleRejoin();
+        });
     }
 
     /** The built-in nodes and the peers saved last time, without this node. */
@@ -231,6 +259,9 @@ public final class NodeDaemon implements AutoCloseable {
         closed = true;
         if (saver[0] != null) {
             saver[0].cancel();
+        }
+        if (rejoiner[0] != null) {
+            rejoiner[0].cancel();
         }
         savePeers();
         if (admin != null) {
