@@ -8,8 +8,9 @@ users themselves, so there is no mail server to seize or shut down. Unlike
 Bote, Tegami requires post-quantum cryptography and is not wire-compatible
 with Bote.
 
-**Status: early development (milestone M5).** Nothing here is usable for
-real mail yet.
+**Status: early development (milestone M6).** The I2P router plugin sends
+and receives mail, but there are no production built-in nodes yet and the
+protocol has not been reviewed; do not rely on it.
 
 ## Design in brief
 
@@ -36,10 +37,12 @@ repository; this code is its reference implementation.
 | `tegami-dht` | S/Kademlia DHT: routing table, lookups, storage-node rules, replication, deletion | M3 |
 | `tegami-core` | Mail layer: identities and key rotation, sending, receiving, private mailboxes, encrypted local storage | M4 |
 | `tegami-daemon` | Headless node (`tegami-node`) and the measurement tool (`tegami-measure`) | M5 |
+| `tegami-plugin` | I2P router plugin: JSON API and web interface in the router console | M6 |
 | `tegami-testvectors` | Generator for the specification's test vectors | M0, M1 |
 
-Later milestones add the I2P plugin, an SMTP/IMAP gateway and an Android
-app. To run a node, see docs/milestones/m5.md.
+Later milestones add relays, an SMTP/IMAP gateway and an Android app. To run
+a node, see docs/milestones/m5.md; to build, sign and install the plugin,
+docs/milestones/m6.md.
 
 ## Building
 
