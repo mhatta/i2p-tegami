@@ -186,6 +186,16 @@ class DhtNodeTest {
             long took = sim.scheduler.now() - t0;
             assertEquals(sim.trueClosest(key, 20), found);
             assertTrue(took < 30_000, "lookup took " + took + " ms");
+
+            t0 = sim.scheduler.now();
+            assertTrue(sim.await(from.dht().retrieveIndex(key)).isEmpty());
+            took = sim.scheduler.now() - t0;
+            assertTrue(took < 30_000, "index retrieval took " + took + " ms");
+
+            t0 = sim.scheduler.now();
+            assertTrue(sim.await(from.dht().retrieveEmail(key)).isEmpty());
+            took = sim.scheduler.now() - t0;
+            assertTrue(took < 60_000, "email retrieval took " + took + " ms");
         }
     }
 

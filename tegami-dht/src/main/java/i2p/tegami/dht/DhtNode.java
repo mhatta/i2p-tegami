@@ -507,6 +507,12 @@ public final class DhtNode implements AutoCloseable {
         return n;
     }
 
+    /**
+     * Asks every node and collects the answers that arrive within
+     * {@code findTimeout}, or all of them if they come sooner; a node that has
+     * not answered by then counts as {@code null}. The requests themselves keep
+     * the full request timeout, so the routing table judges the peers as usual.
+     */
     private CompletableFuture<List<Response>> askAll(List<I2PDestination> nodes,
             Function<Bytes32, ? extends CommPacket> build) {
         List<CompletableFuture<Response>> fs = new ArrayList<>();
@@ -515,13 +521,27 @@ public final class DhtNode implements AutoCloseable {
                 fs.add(askQuietly(n, build));
             }
         }
-        return all(fs);
+        CompletableFuture<Void> due = new CompletableFuture<>();
+        Scheduler.Cancellable t = scheduler.schedule(config.findTimeout().toMillis(), () -> due.complete(null));
+        CompletableFuture.allOf(fs.toArray(new CompletableFuture<?>[0])).thenRun(() -> {
+            t.cancel();
+            due.complete(null);
+        });
+        return due.thenApply(v -> {
+            List<Response> out = new ArrayList<>();
+            for (CompletableFuture<Response> f : fs) {
+                out.add(f.getNow(null));
+            }
+            return out;
+        });
     }
 
     /**
      * Asks the nodes in order of distance, {@value #RETRIEVE_PARALLEL} at a
-     * time, and returns the first answer that {@code check} accepts. The local
-     * store is consulted first if this node is among them.
+     * time, and returns the first answer that {@code check} accepts as soon as
+     * it arrives. The next batch is asked when the current one has answered or
+     * {@code findTimeout} has passed. The local store is consulted first if
+     * this node is among them.
      */
     private <T> CompletableFuture<Optional<T>> firstValid(List<I2PDestination> nodes, byte type, Bytes32 key,
             Function<Response, T> check, Supplier<T> local) {
@@ -542,15 +562,37 @@ public final class DhtNode implements AutoCloseable {
             return CompletableFuture.completedFuture(Optional.empty());
         }
         List<I2PDestination> batch = nodes.subList(from, Math.min(nodes.size(), from + RETRIEVE_PARALLEL));
-        return askAll(batch, cid -> new RetrieveRequest(cid, type, key)).thenCompose(rs -> {
-            for (Response r : rs) {
+        CompletableFuture<Optional<T>> found = new CompletableFuture<>();
+        List<CompletableFuture<Response>> fs = new ArrayList<>();
+        for (I2PDestination n : batch) {
+            CompletableFuture<Response> f = askQuietly(n, cid -> new RetrieveRequest(cid, type, key));
+            f.thenAccept(r -> {
                 T t = r == null ? null : check.apply(r);
                 if (t != null) {
-                    return CompletableFuture.completedFuture(Optional.of(t));
+                    found.complete(Optional.of(t));
                 }
-            }
-            return firstValid(nodes, from + batch.size(), type, key, check);
+            });
+            fs.add(f);
+        }
+        CompletableFuture<Void> next = new CompletableFuture<>();
+        Scheduler.Cancellable t = scheduler.schedule(config.findTimeout().toMillis(), () -> next.complete(null));
+        CompletableFuture.allOf(fs.toArray(new CompletableFuture<?>[0])).thenRun(() -> {
+            t.cancel();
+            next.complete(null);
         });
+        next.thenRun(() -> {
+            if (!found.isDone()) {
+                firstValid(nodes, from + batch.size(), type, key, check).whenComplete((v, e) -> {
+                    if (e != null) {
+                        found.completeExceptionally(e);
+                    } else if (v.isPresent() || !found.isDone()) {
+                        found.complete(v);
+                    }
+                });
+            }
+        });
+        found.whenComplete((v, e) -> t.cancel());
+        return found;
     }
 
     private static <T> CompletableFuture<List<T>> all(List<CompletableFuture<T>> fs) {
