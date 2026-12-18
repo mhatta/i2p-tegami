@@ -1,0 +1,171 @@
+/*
+ * Copyright (C) 2026  Masayuki Hatta <mhatta@mhatta.org>
+ *
+ * This file is part of I2P-Tegami.
+ *
+ * I2P-Tegami is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * I2P-Tegami is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with I2P-Tegami.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+
+package i2p.tegami.plugin.boot;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.MalformedURLException;
+import java.net.URL;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Properties;
+import java.util.function.Function;
+
+import javax.servlet.ServletContext;
+import javax.servlet.ServletContextEvent;
+import javax.servlet.ServletContextListener;
+
+import net.i2p.I2PAppContext;
+
+/**
+ * Starts the engine when the router starts the plugin's webapp, and stops it
+ * when the webapp stops (plugin stop, update, removal, router shutdown).
+ *
+ * <pre>
+ * $CONFIG/plugins/tegami/lib/*.jar             the engine (see {@link EngineLoader})
+ * $CONFIG/plugins/tegami/builtin-nodes.txt     built-in nodes, replaced by each update
+ * $CONFIG/tegami/                              data, kept when the plugin is removed
+ * </pre>
+ *
+ * The context parameters {@code tegami.pluginDir} and {@code tegami.dataDir}
+ * override the two directories, for tests.
+ */
+public final class BootListener implements ServletContextListener {
+    static final String ENGINE = "i2p.tegami.engine";
+    static final String ENGINE_CLASS = "i2p.tegami.plugin.Engine";
+
+    /** The engine as the webapp sees it: JDK types only. */
+    static final class Handle {
+        final Function<Object[], Object[]> api;
+        final AutoCloseable engine;
+        final EngineLoader loader;
+
+        Handle(Function<Object[], Object[]> api, AutoCloseable engine, EngineLoader loader) {
+            this.api = api;
+            this.engine = engine;
+            this.loader = loader;
+        }
+    }
+
+    @Override
+    public void contextInitialized(ServletContextEvent event) {
+        ServletContext sc = event.getServletContext();
+        I2PAppContext ctx = I2PAppContext.getGlobalContext();
+        File pluginDir = dir(sc, "tegami.pluginDir", new File(new File(ctx.getConfigDir(), "plugins"), "tegami"));
+        File dataDir = dir(sc, "tegami.dataDir", new File(ctx.getConfigDir(), "tegami"));
+        try {
+            sc.setAttribute(ENGINE, start(pluginDir, dataDir, sendRate(ctx)));
+        } catch (Exception e) {
+            sc.log("I2P-Tegami: cannot start the engine", e);
+            sc.setAttribute(ENGINE + ".error", String.valueOf(e));
+        }
+    }
+
+    private static File dir(ServletContext sc, String param, File dflt) {
+        String v = sc.getInitParameter(param);
+        return v == null || v.isEmpty() ? dflt : new File(v);
+    }
+
+    /**
+     * Half of the router's outbound bandwidth, at least 8 KiB/s: Tegami must
+     * not fill the router's share (m5.md, the mixed run).
+     */
+    static long sendRate(I2PAppContext ctx) {
+        int kbps = ctx.getProperty("i2np.bandwidth.outboundKBytesPerSecond", 60);
+        return Math.max(8, kbps / 2) * 1024L;
+    }
+
+    @SuppressWarnings("unchecked")
+    static Handle start(File pluginDir, File dataDir, long sendRate) throws Exception {
+        File lib = new File(pluginDir, "lib");
+        File[] jars = lib.listFiles((d, n) -> n.endsWith(".jar"));
+        if (jars == null || jars.length == 0) {
+            throw new IOException("no jars in " + lib);
+        }
+        Arrays.sort(jars);
+        List<URL> urls = new ArrayList<>();
+        for (File j : jars) {
+            try {
+                urls.add(j.toURI().toURL());
+            } catch (MalformedURLException e) {
+                throw new IOException(e);
+            }
+        }
+        EngineLoader loader = new EngineLoader(urls.toArray(new URL[0]), BootListener.class.getClassLoader());
+        Map<String, String> config = new HashMap<>();
+        config.put("dataDir", dataDir.getAbsolutePath());
+        config.put("builtinNodes", new File(pluginDir, "builtin-nodes.txt").getAbsolutePath());
+        config.put("sendRate", Long.toString(sendRate));
+        config.put("version", version(pluginDir));
+        Thread t = Thread.currentThread();
+        ClassLoader before = t.getContextClassLoader();
+        t.setContextClassLoader(loader);
+        try {
+            Object engine = loader.loadClass(ENGINE_CLASS).getConstructor(Map.class).newInstance(config);
+            return new Handle((Function<Object[], Object[]>) engine, (AutoCloseable) engine, loader);
+        } catch (Exception | LinkageError e) {
+            loader.close();
+            throw e;
+        } finally {
+            t.setContextClassLoader(before);
+        }
+    }
+
+    private static String version(File pluginDir) {
+        Properties p = new Properties();
+        try (InputStream in = new FileInputStream(new File(pluginDir, "plugin.config"))) {
+            p.load(in);
+        } catch (IOException e) {
+            return "dev";
+        }
+        return p.getProperty("version", "dev");
+    }
+
+    @Override
+    public void contextDestroyed(ServletContextEvent event) {
+        ServletContext sc = event.getServletContext();
+        Object h = sc.getAttribute(ENGINE);
+        sc.removeAttribute(ENGINE);
+        if (h instanceof Handle handle) {
+            stop(handle, sc);
+        }
+    }
+
+    static void stop(Handle h, ServletContext sc) {
+        try {
+            h.engine.close();
+        } catch (Exception e) {
+            if (sc != null) {
+                sc.log("I2P-Tegami: error while stopping", e);
+            }
+        }
+        try {
+            h.loader.close();
+        } catch (IOException e) {
+            // nothing more to do
+        }
+    }
+}

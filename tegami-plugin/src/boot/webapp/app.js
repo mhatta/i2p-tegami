@@ -1,0 +1,432 @@
+// I2P-Tegami web interface. Copyright (C) 2026 Masayuki Hatta. GPL-3.0-or-later.
+//
+// Plain DOM, no libraries. Text from mail is only ever set with textContent;
+// attachments are downloaded, never displayed.
+'use strict';
+
+const $ = (id) => document.getElementById(id);
+const state = { token: null, status: null, identities: [], identity: null, contacts: [], current: null };
+
+// ---- API
+
+async function api(method, path, body) {
+  const headers = {};
+  if (state.token) headers['X-Tegami-Token'] = state.token;
+  const opts = { method, headers, credentials: 'same-origin' };
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+    opts.body = JSON.stringify(body);
+  }
+  const r = await fetch('api' + path, opts);
+  const type = r.headers.get('Content-Type') || '';
+  if (!type.startsWith('application/json')) {
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return r.blob();
+  }
+  const j = await r.json();
+  if (!r.ok) {
+    const e = new Error(j.error || ('HTTP ' + r.status));
+    e.status = r.status;
+    throw e;
+  }
+  return j;
+}
+
+const q = (o) => '?' + new URLSearchParams(o).toString();
+
+function el(tag, props, ...children) {
+  const e = document.createElement(tag);
+  if (props) {
+    for (const [k, v] of Object.entries(props)) {
+      if (k === 'class') e.className = v;
+      else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+      else e[k] = v;
+    }
+  }
+  for (const c of children) {
+    if (c !== null && c !== undefined) e.append(c instanceof Node ? c : String(c));
+  }
+  return e;
+}
+
+function when(ms) {
+  if (!ms) return '';
+  const d = new Date(ms);
+  const now = new Date();
+  return d.toDateString() === now.toDateString()
+    ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    : d.toLocaleDateString() + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+function short(addr) {
+  return addr ? addr.slice(0, 12) + '…' + addr.slice(-6) : '';
+}
+
+function nameOf(addr) {
+  const c = state.contacts.find((x) => x.address === addr);
+  return c ? c.name : null;
+}
+
+function showError(form, e) {
+  form.querySelector('.error').textContent = e ? (e.message || String(e)) : '';
+}
+
+function notice(text) {
+  $('notice').textContent = text || '';
+  $('notice').hidden = !text;
+}
+
+// ---- screens
+
+function screen(id) {
+  for (const s of ['loading', 'setup', 'unlock', 'app']) $(s).hidden = s !== id;
+  $('lock').hidden = id !== 'app';
+}
+
+function view(name) {
+  for (const v of document.querySelectorAll('.view')) v.hidden = v.id !== 'v-' + name;
+  for (const a of document.querySelectorAll('.side a')) a.classList.toggle('active', a.dataset.view === name);
+}
+
+async function refreshStatus() {
+  const s = await api('GET', '/status');
+  state.token = s.token;
+  state.status = s;
+  const n = $('node');
+  n.className = 'pill';
+  if (s.node.state === 'running') {
+    n.textContent = 'I2P: ' + s.node.peers + (s.node.peers === 1 ? ' peer' : ' peers');
+    n.classList.add(s.node.peers > 0 ? 'ok' : 'warn');
+    n.title = 'This node: ' + s.node.destination;
+  } else if (s.node.state === 'failed') {
+    n.textContent = 'I2P: not connected';
+    n.classList.add('bad');
+    n.title = s.node.error || '';
+  } else {
+    n.textContent = 'I2P: connecting…';
+    n.classList.add('warn');
+  }
+  return s;
+}
+
+async function start() {
+  let s;
+  try {
+    s = await refreshStatus();
+  } catch (e) {
+    $('loading').textContent = 'Tegami is not running: ' + e.message;
+    return;
+  }
+  if (!s.mail.initialized) screen('setup');
+  else if (!s.mail.unlocked) screen('unlock');
+  else await openApp();
+}
+
+async function openApp() {
+  screen('app');
+  if (!state.status.mail.ready) {
+    notice('Connecting to I2P… mail works once the node is running.');
+    setTimeout(async () => {
+      await refreshStatus();
+      if (state.status.mail.unlocked) openApp(); else screen('unlock');
+    }, 5000);
+    return;
+  }
+  notice('');
+  await loadIdentities();
+  await loadContacts();
+  if (state.identities.length === 0) {
+    view('identities');
+    renderIdentities();
+    notice('Make an identity first: it is the address you send and receive mail with.');
+  } else {
+    await showInbox();
+  }
+}
+
+// ---- identities
+
+async function loadIdentities() {
+  state.identities = await api('GET', '/identities');
+  if (!state.identities.some((i) => i.address === state.identity)) {
+    state.identity = state.identities.length ? state.identities[0].address : null;
+  }
+  const sel = $('identity');
+  sel.replaceChildren(...state.identities.map((i) =>
+    el('option', { value: i.address, selected: i.address === state.identity }, i.name)));
+  const from = $('c-from');
+  from.replaceChildren(...state.identities.map((i) =>
+    el('option', { value: i.address, selected: i.address === state.identity }, i.name)),
+  el('option', { value: '' }, 'Anonymous'));
+}
+
+function renderIdentities() {
+  $('identity-list').replaceChildren(...state.identities.map((i) => el('div', { class: 'ident-card' },
+    el('strong', null, i.name),
+    el('div', { class: 'addr' }, i.mailAddress),
+    el('div', { class: 'bar' },
+      el('button', { class: 'quiet', onclick: () => navigator.clipboard.writeText(i.mailAddress) }, 'Copy address'),
+      el('span', { class: 'muted' }, i.published ? 'Key bundle published ' + when(i.published) : 'Key bundle not published yet'),
+      el('span', { class: 'spacer' }),
+      el('button', { class: 'quiet', onclick: async () => {
+        await api('POST', '/identities/publish', { identity: i.address });
+        notice('Publishing the key bundle of ' + i.name + ' again.');
+      } }, 'Publish again')))));
+}
+
+// ---- contacts
+
+async function loadContacts() {
+  state.contacts = await api('GET', '/contacts');
+  $('contact-list').replaceChildren(...state.contacts.map((c) =>
+    el('option', { value: c.address + '@tegami' }, c.name)));
+}
+
+function renderContacts() {
+  $('contact-rows').replaceChildren(...state.contacts.map((c) => el('tr', null,
+    el('td', null, c.name),
+    el('td', { class: 'addr', title: c.address }, c.address),
+    el('td', null, el('button', { class: 'quiet', onclick: () => compose({ to: c.address + '@tegami' }) }, 'Write'),
+      ' ', el('button', { class: 'danger', onclick: async () => {
+        if (!confirm('Remove ' + c.name + '?')) return;
+        state.contacts = await api('POST', '/contacts/delete', { address: c.address });
+        await loadContacts();
+        renderContacts();
+      } }, 'Remove')))));
+}
+
+// ---- inbox and messages
+
+async function showInbox() {
+  view('inbox');
+  if (!state.identity) return;
+  const list = await api('GET', '/messages' + q({ identity: state.identity }));
+  const unread = list.filter((m) => !m.seen).length;
+  $('unread').textContent = unread ? '(' + unread + ')' : '';
+  $('inbox-empty').hidden = list.length > 0;
+  $('inbox-rows').replaceChildren(...list.map((m) => {
+    const from = m.signer ? (nameOf(m.signer) || m.from || short(m.signer)) : 'Anonymous';
+    return el('tr', { class: 'click' + (m.seen ? '' : ' unread'), onclick: () => openMessage(m.id) },
+      el('td', { title: m.signer || '' }, from),
+      el('td', null, (m.subject || '(no subject)') + (m.attachments ? '  📎' : '')),
+      el('td', null, when(m.received)));
+  }));
+}
+
+async function openMessage(id) {
+  const m = await api('GET', '/message' + q({ identity: state.identity, id }));
+  state.current = m;
+  view('message');
+  $('m-subject').textContent = m.subject || '(no subject)';
+  $('m-from').textContent = m.signer ? (m.from || '') : 'Anonymous (not signed)';
+  $('m-signer').textContent = m.signer ? (nameOf(m.signer) ? nameOf(m.signer) + ' — ' : '') + m.signer : '—';
+  $('m-to').textContent = m.to || '';
+  $('m-date').textContent = m.date || when(m.received);
+  $('m-text').textContent = m.text;
+  $('m-atts').replaceChildren(...m.attachments.map((a) => el('li', null,
+    el('button', { class: 'quiet', onclick: () => download('/attachment' + q({ identity: state.identity, id, index: a.index }), a.name) },
+      '⬇ ' + a.name + ' (' + size(a.size) + ')'))));
+  $('reply').disabled = !m.signer;
+  $('add-sender').hidden = !m.signer || !!nameOf(m.signer);
+  api('POST', '/message/seen', { identity: state.identity, id, seen: true }).catch(() => {});
+}
+
+function size(n) {
+  return n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KiB' : (n / 1048576).toFixed(1) + ' MiB';
+}
+
+async function download(path, name) {
+  const blob = await api('GET', path);
+  const url = URL.createObjectURL(blob);
+  const a = el('a', { href: url, download: name || 'attachment' });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+// ---- sent
+
+async function showSent() {
+  view('sent');
+  const list = await api('GET', '/sent');
+  $('sent-empty').hidden = list.length > 0;
+  $('sent-rows').replaceChildren(...list.map((s) => el('tr', null,
+    el('td', { title: s.to }, nameOf(s.to) || short(s.to)),
+    el('td', null, s.subject || '(no subject)'),
+    el('td', null, when(s.time)),
+    el('td', { class: 'status-' + s.status, title: s.error || '' }, s.status + (s.error ? ': ' + s.error : '')),
+    el('td', null, s.status === 'failed'
+      ? el('button', { class: 'quiet', onclick: async () => { await api('POST', '/sent/retry', { id: s.id }); showSent(); } }, 'Send again')
+      : null, ' ',
+    el('button', { class: 'danger', onclick: async () => {
+      if (!confirm('Delete this copy?')) return;
+      await api('POST', '/sent/delete', { id: s.id });
+      showSent();
+    } }, 'Delete')))));
+}
+
+// ---- compose
+
+function compose(prefill) {
+  const f = $('compose-form');
+  f.reset();
+  showError(f);
+  $('c-from').value = state.identity || '';
+  $('c-signed').checked = !!state.identity;
+  $('c-signed').disabled = !state.identity;
+  if (prefill) {
+    for (const [k, v] of Object.entries(prefill)) f.elements[k].value = v;
+  }
+  view('compose');
+}
+
+function readFile(file) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result.slice(r.result.indexOf(',') + 1));
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(file);
+  });
+}
+
+async function send(e) {
+  e.preventDefault();
+  const f = e.target;
+  showError(f);
+  const button = f.querySelector('button[type=submit]');
+  button.disabled = true;
+  try {
+    const attachments = [];
+    for (const file of f.elements.files.files) {
+      attachments.push({ name: file.name, type: file.type || 'application/octet-stream', data: await readFile(file) });
+    }
+    const identity = f.elements.identity.value || null;
+    await api('POST', '/send', {
+      identity, to: f.elements.to.value.trim(), subject: f.elements.subject.value, text: f.elements.text.value,
+      signed: !!identity && f.elements.signed.checked, attachments,
+    });
+    await showSent();
+  } catch (err) {
+    showError(f, err);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+// ---- wiring
+
+function wire() {
+  $('setup-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    showError(f);
+    if (f.elements.password.value !== f.elements.again.value) { showError(f, 'The passwords differ.'); return; }
+    try {
+      await api('POST', '/setup', { password: f.elements.password.value });
+      f.reset();
+      await refreshStatus();
+      await openApp();
+    } catch (err) { showError(f, err); }
+  });
+  $('unlock-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    showError(f);
+    try {
+      await api('POST', '/unlock', { password: f.elements.password.value });
+      f.reset();
+      await refreshStatus();
+      await openApp();
+    } catch (err) { showError(f, err); }
+  });
+  $('lock').addEventListener('click', async () => {
+    await api('POST', '/lock');
+    state.current = null;
+    screen('unlock');
+  });
+  $('identity').addEventListener('change', (e) => { state.identity = e.target.value; showInbox(); });
+  $('compose-btn').addEventListener('click', () => compose());
+  $('c-cancel').addEventListener('click', () => showInbox());
+  $('c-from').addEventListener('change', (e) => { $('c-signed').checked = !!e.target.value; $('c-signed').disabled = !e.target.value; });
+  $('compose-form').addEventListener('submit', send);
+  $('check-btn').addEventListener('click', async () => {
+    await api('POST', '/check');
+    notice('Checking for new mail…');
+    const wait = async () => {
+      const s = await refreshStatus();
+      if (s.mail.checking) { setTimeout(wait, 3000); return; }
+      notice('');
+      showInbox();
+    };
+    setTimeout(wait, 2000);
+  });
+  $('back').addEventListener('click', () => showInbox());
+  $('delete').addEventListener('click', async () => {
+    if (!confirm('Delete this mail from this computer?')) return;
+    await api('POST', '/message/delete', { identity: state.identity, id: state.current.id });
+    showInbox();
+  });
+  $('reply').addEventListener('click', () => {
+    const m = state.current;
+    const quoted = (m.text || '').split('\n').map((l) => '> ' + l).join('\n');
+    compose({
+      to: m.signer + '@tegami',
+      subject: /^re:/i.test(m.subject || '') ? m.subject : 'Re: ' + (m.subject || ''),
+      text: '\n\n' + quoted,
+    });
+  });
+  $('add-sender').addEventListener('click', async () => {
+    const m = state.current;
+    const name = prompt('Name for ' + m.signer, (m.from || '').replace(/<.*>/, '').replace(/"/g, '').trim());
+    if (name === null) return;
+    await api('POST', '/contacts', { name, address: m.signer });
+    await loadContacts();
+    $('add-sender').hidden = true;
+  });
+  $('contact-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    showError(f);
+    try {
+      await api('POST', '/contacts', { name: f.elements.name.value, address: f.elements.address.value });
+      f.reset();
+      await loadContacts();
+      renderContacts();
+    } catch (err) { showError(f, err); }
+  });
+  $('identity-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    showError(f);
+    try {
+      const i = await api('POST', '/identities', { name: f.elements.name.value });
+      f.reset();
+      state.identity = i.address;
+      await loadIdentities();
+      renderIdentities();
+      notice('');
+    } catch (err) { showError(f, err); }
+  });
+  for (const a of document.querySelectorAll('.side a')) {
+    a.addEventListener('click', (e) => {
+      e.preventDefault();
+      const v = a.dataset.view;
+      if (v === 'inbox') showInbox();
+      else if (v === 'sent') showSent();
+      else if (v === 'contacts') { view('contacts'); renderContacts(); }
+      else if (v === 'identities') { view('identities'); renderIdentities(); }
+    });
+  }
+  // keep the node status and the inbox fresh
+  setInterval(async () => {
+    try {
+      const s = await refreshStatus();
+      if (!$('app').hidden && !s.mail.unlocked) screen('unlock');
+      if (!$('v-inbox').hidden && s.mail.ready && state.identity) showInbox();
+    } catch (e) { /* router restarting */ }
+  }, 30000);
+}
+
+wire();
+start();

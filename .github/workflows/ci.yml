@@ -28,7 +28,8 @@ jobs:
           path: '**/build/reports/tests/'
 
   reproducible:
-    # Builds the jars twice from clean trees and fails if any byte differs.
+    # Builds the jars, distributions and the plugin twice from clean trees and
+    # fails if any byte differs.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -42,12 +43,12 @@ jobs:
       - name: First build
         run: |
           ./gradlew --no-daemon --no-build-cache --no-configuration-cache assemble
-          find . -path '*/build/libs/*.jar' -print0 | sort -z | xargs -0 sha256sum > /tmp/first.sha256
+          find . \( -path '*/build/libs/*.jar' -o -path '*/build/distributions/*' \) -type f -print0 | sort -z | xargs -0 sha256sum > /tmp/first.sha256
       - name: Second build
         run: |
           ./gradlew --no-daemon clean
           ./gradlew --no-daemon --no-build-cache --no-configuration-cache assemble
-          find . -path '*/build/libs/*.jar' -print0 | sort -z | xargs -0 sha256sum > /tmp/second.sha256
+          find . \( -path '*/build/libs/*.jar' -o -path '*/build/distributions/*' \) -type f -print0 | sort -z | xargs -0 sha256sum > /tmp/second.sha256
       - name: Compare
         run: |
           cat /tmp/first.sha256

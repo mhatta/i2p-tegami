@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<!-- I2P-Tegami web interface. Copyright (C) 2026 Masayuki Hatta. GPL-3.0-or-later. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tegami</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <h1><img src="icon.svg" alt="" width="22" height="22"> Tegami</h1>
+  <span id="node" class="pill">…</span>
+  <span class="spacer"></span>
+  <button id="lock" class="quiet" hidden>Lock</button>
+</header>
+
+<main>
+  <section id="loading" class="center"><p>Loading…</p></section>
+
+  <section id="setup" class="center card" hidden>
+    <h2>Welcome to Tegami</h2>
+    <p>Choose a password. It protects your mail and keys on this computer; nobody can
+      recover it for you.</p>
+    <form id="setup-form">
+      <label>Password <input type="password" name="password" minlength="8" required autocomplete="new-password"></label>
+      <label>Again <input type="password" name="again" minlength="8" required autocomplete="new-password"></label>
+      <button type="submit">Create</button>
+      <p class="error" role="alert"></p>
+    </form>
+  </section>
+
+  <section id="unlock" class="center card" hidden>
+    <h2>Unlock</h2>
+    <form id="unlock-form">
+      <label>Password <input type="password" name="password" required autocomplete="current-password"></label>
+      <button type="submit">Unlock</button>
+      <p class="error" role="alert"></p>
+    </form>
+  </section>
+
+  <section id="app" hidden>
+    <nav class="side">
+      <label class="ident">Identity
+        <select id="identity"></select>
+      </label>
+      <button id="compose-btn">Write</button>
+      <button id="check-btn" class="quiet">Check now</button>
+      <ul>
+        <li><a href="#inbox" data-view="inbox">Inbox <span id="unread"></span></a></li>
+        <li><a href="#sent" data-view="sent">Sent</a></li>
+        <li><a href="#contacts" data-view="contacts">Contacts</a></li>
+        <li><a href="#identities" data-view="identities">Identities</a></li>
+      </ul>
+    </nav>
+    <div class="content">
+      <p id="notice" class="notice" hidden></p>
+
+      <div id="v-inbox" class="view">
+        <h2>Inbox</h2>
+        <table class="list"><thead><tr><th>From</th><th>Subject</th><th>Received</th></tr></thead>
+          <tbody id="inbox-rows"></tbody></table>
+        <p id="inbox-empty" class="muted" hidden>No mail.</p>
+      </div>
+
+      <div id="v-message" class="view" hidden>
+        <div class="bar">
+          <button id="back" class="quiet">← Back</button>
+          <span class="spacer"></span>
+          <button id="reply">Reply</button>
+          <button id="add-sender" class="quiet">Add sender to contacts</button>
+          <button id="delete" class="danger">Delete</button>
+        </div>
+        <h2 id="m-subject"></h2>
+        <dl class="headers">
+          <dt>From</dt><dd id="m-from"></dd>
+          <dt>Signed by</dt><dd id="m-signer"></dd>
+          <dt>To</dt><dd id="m-to"></dd>
+          <dt>Date</dt><dd id="m-date"></dd>
+        </dl>
+        <ul id="m-atts" class="atts"></ul>
+        <pre id="m-text" class="body"></pre>
+      </div>
+
+      <div id="v-sent" class="view" hidden>
+        <h2>Sent</h2>
+        <table class="list"><thead><tr><th>To</th><th>Subject</th><th>Time</th><th>Status</th><th></th></tr></thead>
+          <tbody id="sent-rows"></tbody></table>
+        <p id="sent-empty" class="muted" hidden>Nothing sent yet.</p>
+      </div>
+
+      <div id="v-compose" class="view" hidden>
+        <h2>Write</h2>
+        <form id="compose-form">
+          <label>From <select name="identity" id="c-from"></select></label>
+          <label class="check"><input type="checkbox" name="signed" id="c-signed" checked>
+            Sign (the recipient sees it is from you, and can reply privately)</label>
+          <label>To <input name="to" list="contact-list" required placeholder="tg1…@tegami" autocomplete="off"></label>
+          <datalist id="contact-list"></datalist>
+          <label>Subject <input name="subject" maxlength="500"></label>
+          <label>Message <textarea name="text" rows="14"></textarea></label>
+          <label>Attachments <input type="file" name="files" multiple></label>
+          <div class="bar"><button type="submit">Send</button><span class="spacer"></span>
+            <button type="button" id="c-cancel" class="quiet">Cancel</button></div>
+          <p class="error" role="alert"></p>
+        </form>
+      </div>
+
+      <div id="v-contacts" class="view" hidden>
+        <h2>Contacts</h2>
+        <table class="list"><thead><tr><th>Name</th><th>Address</th><th></th></tr></thead>
+          <tbody id="contact-rows"></tbody></table>
+        <form id="contact-form" class="inline">
+          <input name="name" placeholder="Name" maxlength="64">
+          <input name="address" placeholder="tg1…" required size="40">
+          <button type="submit">Add</button>
+          <p class="error" role="alert"></p>
+        </form>
+      </div>
+
+      <div id="v-identities" class="view" hidden>
+        <h2>Identities</h2>
+        <p class="muted">An identity is an address you receive mail at. Give your address to the people
+          who should write to you.</p>
+        <div id="identity-list"></div>
+        <form id="identity-form" class="inline">
+          <input name="name" placeholder="Name" maxlength="64" required>
+          <button type="submit">New identity</button>
+          <p class="error" role="alert"></p>
+        </form>
+      </div>
+    </div>
+  </section>
+</main>
+</body>
+</html>

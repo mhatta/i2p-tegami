@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- I2P-Tegami console webapp. The servlet serves the web interface and the
+     JSON API; the listener starts and stops the engine with the webapp. -->
+<web-app xmlns="http://xmlns.jcp.org/xml/ns/javaee"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://xmlns.jcp.org/xml/ns/javaee http://xmlns.jcp.org/xml/ns/javaee/web-app_3_1.xsd"
+         version="3.1">
+  <display-name>I2P-Tegami</display-name>
+  <listener>
+    <listener-class>i2p.tegami.plugin.boot.BootListener</listener-class>
+  </listener>
+  <servlet>
+    <servlet-name>tegami</servlet-name>
+    <servlet-class>i2p.tegami.plugin.boot.BootServlet</servlet-class>
+  </servlet>
+  <servlet-mapping>
+    <servlet-name>tegami</servlet-name>
+    <url-pattern>/*</url-pattern>
+  </servlet-mapping>
+</web-app>

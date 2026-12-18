@@ -1,0 +1,265 @@
+/*
+ * Copyright (C) 2026  Masayuki Hatta <mhatta@mhatta.org>
+ *
+ * This file is part of I2P-Tegami.
+ *
+ * I2P-Tegami is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * I2P-Tegami is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with I2P-Tegami.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+
+package i2p.tegami.plugin;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.SecureRandom;
+import java.time.Duration;
+import java.util.Base64;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import i2p.tegami.core.MailConfig;
+import i2p.tegami.crypto.store.KdfParameters;
+import i2p.tegami.protocol.ProtocolParams;
+import i2p.tegami.transport.VirtualScheduler;
+import i2p.tegami.transport.sim.NetworkConditions;
+import i2p.tegami.transport.sim.SimNetwork;
+
+/** The API end to end: two plugins on a simulated network write to each other. */
+class EngineTest {
+    static final SecureRandom R = new SecureRandom();
+    final VirtualScheduler s = new VirtualScheduler(1_797_400_000_000L);
+    final SimNetwork net = new SimNetwork(s, NetworkConditions.I2P_LIKE, 11);
+    @TempDir
+    Path tmp;
+    Engine a;
+    Engine b;
+
+    static KdfParameters cheap() {
+        byte[] salt = new byte[KdfParameters.SALT_SIZE];
+        R.nextBytes(salt);
+        return new KdfParameters(8, 1, 1, salt);
+    }
+
+    Engine engine(String name, String builtins) throws Exception {
+        Path nodes = tmp.resolve(name + "-builtins.txt");
+        Files.writeString(nodes, builtins);
+        return new Engine(tmp.resolve(name), nodes, s, net.addNode(), ProtocolParams.DEFAULT, MailConfig.DEFAULT,
+                EngineTest::cheap, Duration.ofMinutes(5), 0);
+    }
+
+    @AfterEach
+    void close() {
+        if (a != null) {
+            a.close();
+        }
+        if (b != null) {
+            b.close();
+        }
+    }
+
+    /** One API call; returns {status, parsed JSON or raw bytes, file name}. */
+    static Object[] call(Engine e, String method, String path, String query, Object body, boolean token) {
+        String t = null;
+        if (token) {
+            t = (String) json(e.apply(new Object[] {"GET", "/status", null, null, null})).get("token");
+        }
+        byte[] b = body == null ? null : Json.write(body).getBytes(StandardCharsets.UTF_8);
+        Object[] r = e.apply(new Object[] {method, path, query, b, t});
+        Object v = r[1].toString().startsWith("application/json")
+                ? parse((byte[]) r[2]) : r[2];
+        return new Object[] {r[0], v, r[3]};
+    }
+
+    static Object parse(byte[] b) {
+        try {
+            return Json.parse(new String(b, StandardCharsets.UTF_8));
+        } catch (Json.ParseException ex) {
+            throw new AssertionError(ex);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    static Map<String, Object> json(Object[] r) {
+        return (Map<String, Object>) parse((byte[]) r[2]);
+    }
+
+    /** A successful call's JSON. */
+    static Object ok(Engine e, String method, String path, String query, Object body) {
+        Object[] r = call(e, method, path, query, body, true);
+        assertEquals(200, r[0], () -> "" + r[1]);
+        return r[1];
+    }
+
+    @SuppressWarnings("unchecked")
+    static Map<String, Object> map(Object o) {
+        return (Map<String, Object>) o;
+    }
+
+    @SuppressWarnings("unchecked")
+    static List<Map<String, Object>> list(Object o) {
+        return (List<Map<String, Object>>) o;
+    }
+
+    static Map<String, Object> body(Object... kv) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        for (int i = 0; i < kv.length; i += 2) {
+            m.put((String) kv[i], kv[i + 1]);
+        }
+        return m;
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test
+    void twoPluginsWriteToEachOther() throws Exception {
+        a = engine("a", "");
+        String destA = Files.readString(tmp.resolve("a/node/destination.txt"));
+        b = engine("b", destA);
+        assertTrue(s.runUntil(() -> peers(a) > 0 && peers(b) > 0, 600_000), "the two nodes found each other");
+
+        // first run: no store yet
+        Map<String, Object> st = map(call(a, "GET", "/status", null, null, false)[1]);
+        assertEquals("running", map(st.get("node")).get("state"));
+        assertEquals(false, map(st.get("mail")).get("initialized"));
+        assertEquals(400, call(a, "POST", "/setup", null, body("password", "short"), true)[0]);
+        ok(a, "POST", "/setup", null, body("password", "correct horse"));
+        ok(b, "POST", "/setup", null, body("password", "battery staple"));
+        assertEquals(409, call(a, "POST", "/setup", null, body("password", "correct horse"), true)[0]);
+
+        Map<String, Object> alice = map(ok(a, "POST", "/identities", null, body("name", "Alice")));
+        Map<String, Object> bob = map(ok(b, "POST", "/identities", null, body("name", "Bob")));
+        String aliceAddr = (String) alice.get("address");
+        String bobAddr = (String) bob.get("address");
+        assertEquals(aliceAddr + "@tegami", alice.get("mailAddress"));
+        assertTrue(s.runUntil(() -> published(a) && published(b), 3_600_000), "bundles published");
+
+        // Alice writes to Bob, signed, with an attachment
+        byte[] file = new byte[20_000];
+        R.nextBytes(file);
+        String sentId = (String) map(ok(a, "POST", "/send", null, body("identity", aliceAddr,
+                "to", bobAddr + "@tegami", "subject", "手紙", "text", "Hello Bob\nこんにちは", "signed", true,
+                "attachments", List.of(body("name", "data.bin", "type", "application/octet-stream",
+                        "data", Base64.getEncoder().encodeToString(file)))))).get("id");
+        assertEquals("sending", list(ok(a, "GET", "/sent", null, null)).get(0).get("status"),
+                () -> "" + ok(a, "GET", "/sent", null, null));
+        assertTrue(s.runUntil(() -> "sent".equals(list(ok(a, "GET", "/sent", null, null)).get(0).get("status")),
+                3_600_000), () -> "" + ok(a, "GET", "/sent", null, null));
+        Map<String, Object> copy = map(ok(a, "GET", "/sent/message", "id=" + sentId, null));
+        assertEquals("手紙", copy.get("subject"));
+        assertEquals(1, ((List<Object>) copy.get("attachments")).size());
+
+        // Bob checks and reads it
+        ok(b, "POST", "/check", null, body());
+        String q = "identity=" + bobAddr;
+        assertTrue(s.runUntil(() -> !list(ok(b, "GET", "/messages", q, null)).isEmpty(), 3_600_000));
+        Map<String, Object> sum = list(ok(b, "GET", "/messages", q, null)).get(0);
+        assertEquals(aliceAddr, sum.get("signer"));
+        assertEquals("手紙", sum.get("subject"));
+        assertEquals(false, sum.get("seen"));
+        assertEquals(1L, sum.get("attachments"));
+        String id = (String) sum.get("id");
+        Map<String, Object> m = map(ok(b, "GET", "/message", q + "&id=" + id, null));
+        assertEquals("Hello Bob\nこんにちは", m.get("text"));
+        assertTrue(((String) m.get("from")).contains("Alice"));
+        Object[] att = call(b, "GET", "/attachment", q + "&id=" + id + "&index=0", null, true);
+        assertEquals(200, att[0]);
+        assertArrayEquals(file, (byte[]) att[1]);
+        assertEquals("data.bin", att[2]);
+        ok(b, "POST", "/message/seen", null, body("identity", bobAddr, "id", id, "seen", true));
+        assertEquals(true, list(ok(b, "GET", "/messages", q, null)).get(0).get("seen"));
+
+        // Bob keeps Alice as a contact and answers; the reply goes to the private mailbox
+        ok(b, "POST", "/contacts", null, body("name", "Alice", "address", aliceAddr));
+        assertEquals("Alice", list(ok(b, "GET", "/contacts", null, null)).get(0).get("name"));
+        ok(b, "POST", "/send", null, body("identity", bobAddr, "to", aliceAddr, "subject", "Re: 手紙",
+                "text", "Thanks", "signed", true));
+        assertTrue(s.runUntil(() -> "sent".equals(list(ok(b, "GET", "/sent", null, null)).get(0).get("status")),
+                3_600_000));
+        assertEquals(true, list(ok(b, "GET", "/sent", null, null)).get(0).get("privateMailbox"));
+        ok(a, "POST", "/check", null, body());
+        String qa = "identity=" + aliceAddr;
+        assertTrue(s.runUntil(() -> !list(ok(a, "GET", "/messages", qa, null)).isEmpty(), 3_600_000));
+        assertEquals(bobAddr, list(ok(a, "GET", "/messages", qa, null)).get(0).get("signer"));
+
+        // deleting, locking
+        ok(b, "POST", "/message/delete", null, body("identity", bobAddr, "id", id));
+        assertTrue(list(ok(b, "GET", "/messages", q, null)).isEmpty());
+        ok(b, "POST", "/lock", null, body());
+        assertEquals(423, call(b, "GET", "/messages", q, null, true)[0]);
+        assertEquals(403, call(b, "POST", "/unlock", null, body("password", "wrong password"), true)[0]);
+        ok(b, "POST", "/unlock", null, body("password", "battery staple"));
+        assertEquals("Alice", list(ok(b, "GET", "/contacts", null, null)).get(0).get("name"), "kept encrypted");
+    }
+
+    private static long peers(Engine e) {
+        Object p = map(map(call(e, "GET", "/status", null, null, false)[1]).get("node")).get("peers");
+        return p == null ? 0 : ((Number) p).longValue();
+    }
+
+    private static boolean published(Engine e) {
+        List<Map<String, Object>> ids = list(ok(e, "GET", "/identities", null, null));
+        return !ids.isEmpty() && ((Number) ids.get(0).get("published")).longValue() > 0;
+    }
+
+    @Test
+    void failedSendCanBeRetried() throws Exception {
+        a = engine("a", "");
+        ok(a, "POST", "/setup", null, body("password", "correct horse"));
+        String alice = (String) map(ok(a, "POST", "/identities", null, body("name", "Alice"))).get("address");
+        // a valid address that nobody has published: there is no bundle to encrypt to
+        byte[] ah = new byte[32];
+        R.nextBytes(ah);
+        String nobody = i2p.tegami.crypto.Address.fromHash(ah).toString();
+        ok(a, "POST", "/send", null, body("identity", alice, "to", nobody, "text", "x"));
+        assertTrue(s.runUntil(() -> "failed".equals(list(ok(a, "GET", "/sent", null, null)).get(0).get("status")),
+                3_600_000));
+        String id = (String) list(ok(a, "GET", "/sent", null, null)).get(0).get("id");
+        assertEquals("no key bundle found for " + nobody, list(ok(a, "GET", "/sent", null, null)).get(0).get("error"));
+        s.advance(60_000);
+        long retried = s.now();
+        assertEquals(id, map(ok(a, "POST", "/sent/retry", null, body("id", id))).get("id"));
+        Map<String, Object> rec = list(ok(a, "GET", "/sent", null, null)).get(0);
+        assertEquals(retried, ((Number) rec.get("time")).longValue(), "sent again, as the same record");
+        assertEquals(1, list(ok(a, "GET", "/sent", null, null)).size());
+    }
+
+    @Test
+    void theApiWantsTheToken() throws Exception {
+        a = engine("a", "");
+        assertEquals(200, call(a, "GET", "/status", null, null, false)[0]);
+        assertEquals(403, call(a, "POST", "/setup", null, body("password", "correct horse"), false)[0]);
+        assertEquals(403, call(a, "GET", "/identities", null, null, false)[0]);
+        Object[] wrong = a.apply(new Object[] {"GET", "/contacts", null, null, "0".repeat(32)});
+        assertEquals(403, wrong[0]);
+        assertEquals(423, call(a, "GET", "/contacts", null, null, true)[0], "locked before setup");
+        assertEquals(404, call(a, "GET", "/nothing", null, null, true)[0]);
+        assertEquals(400, call(a, "POST", "/unlock", null, "not an object", true)[0]);
+        ok(a, "POST", "/setup", null, body("password", "correct horse"));
+        assertEquals(400, call(a, "POST", "/contacts", null, body("name", "x", "address", "nonsense"), true)[0]);
+        assertEquals(400, call(a, "GET", "/sent/message", "id=../../state", null, true)[0]);
+        assertNull(map(call(a, "GET", "/status", null, null, false)[1]).get("error"));
+        assertFalse(json(a.apply(new Object[] {"GET", "/status", null, null, null})).containsKey("password"));
+    }
+}

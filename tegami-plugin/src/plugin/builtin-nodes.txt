@@ -1,0 +1,6 @@
+# I2P-Tegami built-in nodes (spec 6.4): one I2P destination per line, in
+# I2P's Base64. The plugin joins the DHT through these and through the peers
+# it saved last time (data/peers.txt).
+#
+# Empty until the production built-in nodes run (docs/milestones/m5.md).
+# Until then, put a node's data.dir/destination.txt here to test.
