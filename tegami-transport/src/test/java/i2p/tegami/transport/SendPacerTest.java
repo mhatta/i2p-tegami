@@ -67,6 +67,27 @@ class SendPacerTest {
         assertTrue(Math.abs(rate - 32_000) < 1_000, "rate " + rate);
     }
 
+    /** Requests to one peer wait for their turn here instead of being refused there. */
+    @Test
+    void requestsStayWithinThePeersLimit() {
+        VirtualScheduler s = new VirtualScheduler(1_797_400_000_000L);
+        SimNetwork net = new SimNetwork(s, NetworkConditions.I2P_LIKE, 6);
+        SecureRandom r = new SecureRandom();
+        Messenger a = new Messenger(net.addNode(), s, ProtocolParams.DEFAULT, r, RateLimits.DEFAULT);
+        Messenger b = new Messenger(net.addNode(), s, ProtocolParams.DEFAULT, r, RateLimits.DEFAULT);
+        b.setRequestHandler((from, req) -> i2p.tegami.transport.Reply.of(i2p.tegami.protocol.comm.Status.SUCCESS));
+        List<CompletableFuture<Response>> fs = new ArrayList<>();
+        for (int i = 0; i < 300; i++) {
+            fs.add(a.request(b.localDestination(), PeerListRequest::new));
+        }
+        assertTrue(s.runUntil(() -> fs.stream().allMatch(CompletableFuture::isDone), 600_000));
+        assertEquals(0, b.stats().rateLimited(), "nothing refused");
+        long answered = fs.stream().filter(f -> !f.isCompletedExceptionally()).count();
+        assertTrue(answered >= 300 * 0.85, "answered " + answered + " (I2P_LIKE loses 5 % each way)");
+        // 30 at once, then 1.8 a second
+        assertTrue(s.now() - 1_797_400_000_000L >= (300 - 30) / 1.8 * 1000, "took " + (s.now() - 1_797_400_000_000L));
+    }
+
     /** A request's timeout starts when it leaves, not when it was queued. */
     @Test
     void messengerPacesAndTimesFromSending() {

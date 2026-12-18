@@ -48,8 +48,10 @@ import i2p.tegami.protocol.comm.UnsupportedVersionException;
  * <li>A request with no response within the timeout (30 s by default) fails
  *     with {@link RequestTimeoutException}.</li>
  * <li>Outgoing datagrams, requests and responses alike, can be kept under a
- *     byte rate ({@link #setSendRate}). A request's timeout starts when it is
- *     actually sent.</li>
+ *     byte rate ({@link #setSendRate}). Requests to each peer are kept within
+ *     the peer's rate limit, assumed to be this node's own
+ *     ({@link PeerPacer}). A request's timeout starts when it is actually
+ *     sent.</li>
  * <li>Incoming requests pass a per-sender {@link RateLimiter}; refused ones are
  *     answered with status 9. Requests with an unknown {@code VER} are answered
  *     with status 8 (SHOULD). Malformed datagrams are dropped.</li>
@@ -74,6 +76,7 @@ public final class Messenger implements AutoCloseable {
     private volatile RequestHandler handler;
     private volatile boolean closed;
     private volatile SendPacer pacer = SendPacer.unlimited();
+    private final PeerPacer peers;
 
     private final AtomicLong sent = new AtomicLong();
     private final AtomicLong received = new AtomicLong();
@@ -119,6 +122,7 @@ public final class Messenger implements AutoCloseable {
         this.params = params;
         this.random = random;
         this.limiter = new RateLimiter(limits);
+        this.peers = new PeerPacer(limits);
         this.timeout = timeout;
         this.maxPending = maxPending;
         transport.setHandler((from, payload) -> scheduler.execute(() -> onDatagram(from, payload)));
@@ -173,8 +177,18 @@ public final class Messenger implements AutoCloseable {
         Pending w = new Pending(to, p.type(), f);
         pending.put(cid, w);
         byte[] bytes = p.encode();
-        paced(bytes.length, () -> sendRequest(cid, w, bytes));
+        afterTurn(to, () -> paced(bytes.length, () -> sendRequest(cid, w, bytes)));
         return f;
+    }
+
+    /** Runs {@code r} when a request to {@code to} is within the peer's rate limit. */
+    private void afterTurn(I2PDestination to, Runnable r) {
+        long wait = peers.reserve(to, scheduler.now());
+        if (wait == 0) {
+            r.run();
+        } else {
+            scheduler.schedule(wait, r);
+        }
     }
 
     private void sendRequest(Bytes32 cid, Pending w, byte[] bytes) {
@@ -204,20 +218,14 @@ public final class Messenger implements AutoCloseable {
 
     /**
      * Sends a packet that expects no response ({@code D}, {@code X}, {@code R}, {@code K}).
-     * If the send rate makes it wait, a later send error is only logged.
+     * If a rate makes it wait, a later send error is only logged.
      */
     public void send(I2PDestination to, CommPacket packet) throws TransportException {
         if (closed) {
             throw new TransportException("messenger closed");
         }
         byte[] bytes = packet.encode();
-        long wait = pacer.reserve(bytes.length, scheduler.now());
-        if (wait == 0) {
-            transport.send(to, bytes);
-            sent.incrementAndGet();
-            return;
-        }
-        scheduler.schedule(wait, () -> {
+        Runnable task = () -> {
             if (closed) {
                 return;
             }
@@ -227,7 +235,20 @@ public final class Messenger implements AutoCloseable {
             } catch (TransportException e) {
                 LOG.log(System.Logger.Level.DEBUG, "could not send packet", e);
             }
-        });
+        };
+        long now = scheduler.now();
+        long peerWait = peers.reserve(to, now);
+        if (peerWait > 0) {
+            scheduler.schedule(peerWait, () -> paced(bytes.length, task));
+            return;
+        }
+        long byteWait = pacer.reserve(bytes.length, now);
+        if (byteWait > 0) {
+            scheduler.schedule(byteWait, task);
+            return;
+        }
+        transport.send(to, bytes);
+        sent.incrementAndGet();
     }
 
     /** A fresh correlation ID from the cryptographic random source (spec 5.7). */
