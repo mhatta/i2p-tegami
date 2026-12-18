@@ -15,9 +15,12 @@ on:
 permissions:
   contents: read
 
+# Not JAZZER_*: Jazzer reads every JAZZER_<OPTION> variable as an option, and
+# JAZZER_VERSION=v0.24.0 made it fail with "Invalid value for boolean option
+# version".
 env:
-  JAZZER_VERSION: v0.24.0
-  JAZZER_SHA256: 48ad208580993ba3f1f4347e68c0f17db2db6adcc5553afbbbdfb3fbd4f44ae6
+  FUZZ_JAZZER_RELEASE: v0.24.0
+  FUZZ_JAZZER_SHA256: 48ad208580993ba3f1f4347e68c0f17db2db6adcc5553afbbbdfb3fbd4f44ae6
 
 jobs:
   fuzz:
@@ -37,8 +40,8 @@ jobs:
       - name: Fetch Jazzer
         run: |
           curl -sSfL -o jazzer.tar.gz \
-            "https://github.com/CodeIntelligenceTesting/jazzer/releases/download/${JAZZER_VERSION}/jazzer-linux.tar.gz"
-          echo "${JAZZER_SHA256}  jazzer.tar.gz" | sha256sum -c -
+            "https://github.com/CodeIntelligenceTesting/jazzer/releases/download/${FUZZ_JAZZER_RELEASE}/jazzer-linux.tar.gz"
+          echo "${FUZZ_JAZZER_SHA256}  jazzer.tar.gz" | sha256sum -c -
           mkdir jazzer && tar -xzf jazzer.tar.gz -C jazzer
       - name: Fuzz ${{ matrix.target }}
         run: tools/fuzz/run-jazzer.sh jazzer "${{ github.event.inputs.seconds || '3600' }}" ${{ matrix.target }}

@@ -10,6 +10,12 @@
 # tegami-protocol/build/fuzz-findings/<target>/.
 set -eu
 
+# Jazzer takes any JAZZER_<OPTION> environment variable as an option; drop
+# the ones we inherit so that only the flags below apply.
+for v in $(env | sed -n 's/^\(JAZZER_[A-Za-z0-9_]*\)=.*/\1/p'); do
+    unset "$v"
+done
+
 JAZZER_DIR=$1
 SECONDS_PER_TARGET=${2:-3600}
 if [ $# -ge 2 ]; then shift 2; else shift 1; fi
