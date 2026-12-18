@@ -46,21 +46,28 @@ import i2p.tegami.protocol.Protocol;
  * @param maxDeletions deletion records kept by this node
  * @param retention how long items and deletion records are kept (spec: 100 days)
  * @param maxLookupQueries upper bound of requests sent by one lookup
+ * @param findTimeout how long a lookup waits for an answer to {@code F}
+ *        before it asks the next node instead; a later answer is still used
+ *        while the lookup runs (M5 measurement: 10 seconds)
  */
 public record DhtConfig(int k, int alpha, int siblings, Duration lookupTimeout, Duration bucketRefresh,
         Duration replicateInterval, Duration replicateJitter, Duration replicatePause, int maxFailures,
         int storeMinAck, int powFloor, int maxIndexEntries, int maxEmails, int maxBundles, int maxDeletions,
-        Duration retention, int maxLookupQueries) {
+        Duration retention, int maxLookupQueries, Duration findTimeout) {
 
     public static final DhtConfig DEFAULT = new DhtConfig(Protocol.K, 10, 100, Duration.ofMinutes(5),
             Duration.ofHours(1), Duration.ofHours(1), Duration.ofMinutes(5), Duration.ofSeconds(1), 3, 3, 0,
-            10_000, 100_000, 100_000, 1_000_000, Protocol.RETENTION, 500);
+            10_000, 100_000, 100_000, 1_000_000, Protocol.RETENTION, 500,
+            Duration.ofSeconds(10));
 
     public DhtConfig {
         if (k < 1 || k > Protocol.K || alpha < 1 || siblings < k || maxFailures < 1 || storeMinAck < 1
                 || powFloor < 0 || maxIndexEntries < 1 || maxIndexEntries > 0xFFFF || maxEmails < 0
                 || maxBundles < 0 || maxDeletions < 0 || maxLookupQueries < 1) {
             throw new IllegalArgumentException("bad DHT parameters");
+        }
+        if (findTimeout.isNegative() || findTimeout.isZero() || findTimeout.compareTo(lookupTimeout) > 0) {
+            throw new IllegalArgumentException("findTimeout must be positive and within the lookup timeout");
         }
         if (replicateJitter.compareTo(replicateInterval) >= 0) {
             throw new IllegalArgumentException("jitter must be shorter than the interval");
@@ -70,18 +77,18 @@ public record DhtConfig(int k, int alpha, int siblings, Duration lookupTimeout, 
     public DhtConfig withReplicateInterval(Duration interval, Duration jitter) {
         return new DhtConfig(k, alpha, siblings, lookupTimeout, bucketRefresh, interval, jitter, replicatePause,
                 maxFailures, storeMinAck, powFloor, maxIndexEntries, maxEmails, maxBundles, maxDeletions, retention,
-                maxLookupQueries);
+                maxLookupQueries, findTimeout);
     }
 
     public DhtConfig withLimits(int maxIndexEntries, int maxEmails, int maxBundles, int maxDeletions) {
         return new DhtConfig(k, alpha, siblings, lookupTimeout, bucketRefresh, replicateInterval, replicateJitter,
                 replicatePause, maxFailures, storeMinAck, powFloor, maxIndexEntries, maxEmails, maxBundles,
-                maxDeletions, retention, maxLookupQueries);
+                maxDeletions, retention, maxLookupQueries, findTimeout);
     }
 
     public DhtConfig withPowFloor(int floor) {
         return new DhtConfig(k, alpha, siblings, lookupTimeout, bucketRefresh, replicateInterval, replicateJitter,
                 replicatePause, maxFailures, storeMinAck, floor, maxIndexEntries, maxEmails, maxBundles, maxDeletions,
-                retention, maxLookupQueries);
+                retention, maxLookupQueries, findTimeout);
     }
 }

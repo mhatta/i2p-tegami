@@ -21,6 +21,7 @@ package i2p.tegami.dht;
 
 import static i2p.tegami.dht.TestPackets.R;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -75,7 +76,12 @@ class DhtNodeTest {
     void storeRetrieveDeleteEmail() {
         List<SimDht.Node> ns = network(30);
         TestPackets.Mail m = TestPackets.mail();
-        DhtNode.StoreResult r = sim.await(ns.get(3).dht().store(m.packet()));
+        DhtNode.StoreProgress p = ns.get(3).dht().storeTracked(m.packet());
+        DhtNode.StoreResult early = sim.await(p.enough());
+        assertTrue(early.ok());
+        assertEquals(3, early.acks(), "the result comes at STORE_MIN_ACK");
+        assertFalse(p.all().isDone(), "the other requests are still under way");
+        DhtNode.StoreResult r = sim.await(p.all());
         assertTrue(r.ok());
         assertEquals(20, r.nodes());
         assertEquals(20, r.acks());
@@ -163,6 +169,24 @@ class DhtNodeTest {
         assertEquals(1, r.needed());
         assertTrue(r.ok(), "a lone node keeps it itself");
         assertNull(sim.await(alone.dht().retrieveEmail(Bytes32.random(R))).orElse(null));
+    }
+
+    /** M5: a node that has left costs a lookup {@code findTimeout}, not the full request timeout. */
+    @Test
+    void silentNodesDoNotHoldUpALookup() {
+        List<SimDht.Node> ns = network(40);
+        for (int i = 10; i < 40; i += 2) {
+            sim.leave(ns.get(i));
+        }
+        SimDht.Node from = ns.get(1);
+        for (int i = 0; i < 5; i++) {
+            Bytes32 key = Bytes32.random(R);
+            long t0 = sim.scheduler.now();
+            List<I2PDestination> found = sim.await(from.dht().findClosest(key));
+            long took = sim.scheduler.now() - t0;
+            assertEquals(sim.trueClosest(key, 20), found);
+            assertTrue(took < 30_000, "lookup took " + took + " ms");
+        }
     }
 
     @Test

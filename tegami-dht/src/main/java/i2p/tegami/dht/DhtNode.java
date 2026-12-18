@@ -109,6 +109,14 @@ public final class DhtNode implements AutoCloseable {
     }
 
     /**
+     * A store in progress: {@code enough} completes as soon as the store has
+     * succeeded or can no longer succeed, {@code all} once every node has
+     * answered or timed out.
+     */
+    public record StoreProgress(CompletableFuture<StoreResult> enough, CompletableFuture<StoreResult> all) {
+    }
+
+    /**
      * @param nodeRecord this node's record for {@code O} requests; may return
      *        {@code null} until relaying exists (M7), which answers status 2
      */
@@ -223,7 +231,9 @@ public final class DhtNode implements AutoCloseable {
 
     /**
      * Joins the network (spec 6.4): asks each built-in node for peers with
-     * {@code A}, then looks up this node's own ID starting from them.
+     * {@code A}, then looks up this node's own ID starting from them. The
+     * lookup starts when every built-in node has answered, or after
+     * {@code findTimeout}; the built-in nodes are seeds either way.
      *
      * @return the size of the routing table afterwards
      */
@@ -246,7 +256,13 @@ public final class DhtNode implements AutoCloseable {
                 }
             }));
         }
-        return CompletableFuture.allOf(fs.toArray(new CompletableFuture<?>[0])).thenCompose(v -> {
+        CompletableFuture<Void> wait = new CompletableFuture<>();
+        Scheduler.Cancellable t = scheduler.schedule(config.findTimeout().toMillis(), () -> wait.complete(null));
+        CompletableFuture.allOf(fs.toArray(new CompletableFuture<?>[0])).thenRun(() -> {
+            t.cancel();
+            wait.complete(null);
+        });
+        return wait.thenCompose(v -> {
             List<I2PDestination> s;
             synchronized (seeds) {
                 s = new ArrayList<>(seeds);
@@ -286,31 +302,59 @@ public final class DhtNode implements AutoCloseable {
     /**
      * Stores an E, an I with one entry, or a B on the {@code k} closest nodes
      * (spec 9.2). Succeeds when {@code min(storeMinAck, nodes found)} nodes
-     * answered 0 or 7. Retrying a failed store is left to the caller.
+     * answered 0 or 7; the result comes as soon as that is reached, and the
+     * requests to the other nodes go on (see {@link #storeTracked}). Retrying
+     * a failed store is left to the caller.
      */
     public CompletableFuture<StoreResult> store(DataPacket packet) {
+        return storeTracked(packet).enough();
+    }
+
+    /** As {@link #store}, and also tells when every one of the {@code k} nodes has answered. */
+    public StoreProgress storeTracked(DataPacket packet) {
         Bytes32 key = keyOf(packet);
         StoreRequest check = new StoreRequest(Bytes32.ZERO, packet); // validates the packet type
-        return findClosest(key).thenCompose(nodes -> {
-            List<CompletableFuture<Status>> fs = new ArrayList<>();
-            for (I2PDestination n : nodes) {
-                if (n.equals(self)) {
-                    fs.add(CompletableFuture.completedFuture(storage.store(check.data(), scheduler.now())));
-                } else {
-                    fs.add(askQuietly(n, cid -> new StoreRequest(cid, packet))
-                            .thenApply(r -> r == null ? null : r.status()));
-                }
+        CompletableFuture<StoreResult> enough = new CompletableFuture<>();
+        CompletableFuture<StoreResult> all = new CompletableFuture<>();
+        findClosest(key).whenComplete((nodes, e) -> {
+            if (e != null) {
+                enough.completeExceptionally(e);
+                all.completeExceptionally(e);
+                return;
             }
-            return all(fs).thenApply(statuses -> {
-                int acks = 0;
-                for (Status s : statuses) {
-                    if (s == Status.SUCCESS || s == Status.DUPLICATE) {
-                        acks++;
+            int needed = Math.min(config.storeMinAck(), nodes.size());
+            int[] counts = new int[2]; // acks, answers (including timeouts)
+            Function<Status, Void> tally = st -> {
+                StoreResult snapshot = null;
+                boolean last;
+                synchronized (counts) {
+                    if (st == Status.SUCCESS || st == Status.DUPLICATE) {
+                        counts[0]++;
+                    }
+                    counts[1]++;
+                    last = counts[1] == nodes.size();
+                    if (counts[0] >= needed || nodes.size() - counts[1] < needed - counts[0] || last) {
+                        snapshot = new StoreResult(key, counts[0], needed, nodes.size());
                     }
                 }
-                return new StoreResult(key, acks, Math.min(config.storeMinAck(), nodes.size()), nodes.size());
-            });
+                if (snapshot != null) {
+                    enough.complete(snapshot);
+                    if (last) {
+                        all.complete(snapshot);
+                    }
+                }
+                return null;
+            };
+            for (I2PDestination n : nodes) {
+                if (n.equals(self)) {
+                    tally.apply(storage.store(check.data(), scheduler.now()));
+                } else {
+                    askQuietly(n, cid -> new StoreRequest(cid, packet))
+                            .thenAccept(r -> tally.apply(r == null ? null : r.status()));
+                }
+            }
         });
+        return new StoreProgress(enough, all);
     }
 
     /** Fetches an Email packet whose {@code KEY} checks out (spec 9.4). */

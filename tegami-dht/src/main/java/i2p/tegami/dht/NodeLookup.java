@@ -22,9 +22,11 @@ package i2p.tegami.dht;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
@@ -51,6 +53,11 @@ import i2p.tegami.transport.Scheduler;
  * answer is not asked again in the same lookup; with i2pd routers some first
  * contacts are lost (docs/milestones/m2.md), and asking another node is the
  * right response to that.
+ *
+ * <p>A request unanswered after {@code findTimeout} stops holding one of the
+ * {@code alpha} slots, so a lookup does not wait the full request timeout
+ * for each silent node; most of them have left. If its answer comes later
+ * while the lookup still runs, it is used as usual.
  */
 final class NodeLookup {
     private final Bytes32 key;
@@ -64,6 +71,9 @@ final class NodeLookup {
     private final TreeSet<I2PDestination> responded;
     private final Set<I2PDestination> pending = new HashSet<>();
     private final Set<I2PDestination> failed = new HashSet<>();
+    /** Asked, not answered within {@code findTimeout}, and no longer holding a slot. */
+    private final Set<I2PDestination> slow = new HashSet<>();
+    private final Map<I2PDestination, Scheduler.Cancellable> slowTimers = new HashMap<>();
     private final CompletableFuture<List<I2PDestination>> result = new CompletableFuture<>();
     private Scheduler.Cancellable timer;
     private int queries;
@@ -113,6 +123,7 @@ final class NodeLookup {
             I2PDestination d = candidates.pollFirst();
             pending.add(d);
             queries++;
+            slowTimers.put(d, scheduler.schedule(config.findTimeout().toMillis(), () -> onSlow(d)));
             asker.ask(d, cid -> new FindCloseNodes(cid, key)).whenComplete((r, e) -> onResult(d, r, e));
         }
         if (!done && pending.isEmpty()) {
@@ -120,8 +131,25 @@ final class NodeLookup {
         }
     }
 
+    private synchronized void onSlow(I2PDestination d) {
+        slowTimers.remove(d);
+        if (done || !pending.remove(d)) {
+            return;
+        }
+        slow.add(d);
+        step();
+    }
+
     private synchronized void onResult(I2PDestination from, Response r, Throwable e) {
-        if (done || !pending.remove(from)) {
+        if (done) {
+            return;
+        }
+        if (pending.remove(from)) {
+            Scheduler.Cancellable t = slowTimers.remove(from);
+            if (t != null) {
+                t.cancel();
+            }
+        } else if (!slow.remove(from)) {
             return;
         }
         PeerList list = e == null ? peerList(r) : null;
@@ -131,7 +159,8 @@ final class NodeLookup {
             responded.add(from);
             for (PeerList.Peer p : list.peers()) {
                 I2PDestination d = p.destination();
-                if (!d.equals(self) && !responded.contains(d) && !pending.contains(d) && !failed.contains(d)) {
+                if (!d.equals(self) && !responded.contains(d) && !pending.contains(d) && !failed.contains(d)
+                        && !slow.contains(d)) {
                     candidates.add(d);
                 }
             }
@@ -192,6 +221,10 @@ final class NodeLookup {
         if (timer != null) {
             timer.cancel();
         }
+        for (Scheduler.Cancellable t : slowTimers.values()) {
+            t.cancel();
+        }
+        slowTimers.clear();
         List<I2PDestination> out = new ArrayList<>();
         for (I2PDestination d : responded) {
             if (out.size() == config.k()) {

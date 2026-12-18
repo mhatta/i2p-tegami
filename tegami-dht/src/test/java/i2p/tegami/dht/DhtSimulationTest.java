@@ -183,7 +183,7 @@ class DhtSimulationTest {
     void replicationKeepsTheOriginalTime() {
         DhtConfig slow = new DhtConfig(20, 10, 100, Duration.ofMinutes(5), Duration.ofHours(24), Duration.ofHours(6),
                 Duration.ofMinutes(30), Duration.ofSeconds(1), 3, 3, 0, 10_000, 100_000, 100_000, 1_000_000,
-                Duration.ofDays(100), 500);
+                Duration.ofDays(100), 500, Duration.ofSeconds(10));
         network(NetworkConditions.I2P_LIKE, 13, slow, 10);
         long t0 = sim.scheduler.now();
         TestPackets.Mail m = TestPackets.mail();
