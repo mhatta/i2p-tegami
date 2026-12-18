@@ -47,6 +47,9 @@ import i2p.tegami.protocol.comm.UnsupportedVersionException;
  *     the node the request went to; anything else is dropped (MUST).</li>
  * <li>A request with no response within the timeout (30 s by default) fails
  *     with {@link RequestTimeoutException}.</li>
+ * <li>Outgoing datagrams, requests and responses alike, can be kept under a
+ *     byte rate ({@link #setSendRate}). A request's timeout starts when it is
+ *     actually sent.</li>
  * <li>Incoming requests pass a per-sender {@link RateLimiter}; refused ones are
  *     answered with status 9. Requests with an unknown {@code VER} are answered
  *     with status 8 (SHOULD). Malformed datagrams are dropped.</li>
@@ -70,6 +73,7 @@ public final class Messenger implements AutoCloseable {
     private final Map<Bytes32, Pending> pending = new ConcurrentHashMap<>();
     private volatile RequestHandler handler;
     private volatile boolean closed;
+    private volatile SendPacer pacer = SendPacer.unlimited();
 
     private final AtomicLong sent = new AtomicLong();
     private final AtomicLong received = new AtomicLong();
@@ -78,8 +82,24 @@ public final class Messenger implements AutoCloseable {
     private final AtomicLong timeouts = new AtomicLong();
     private final AtomicLong rateLimited = new AtomicLong();
 
-    private record Pending(I2PDestination peer, byte type, CompletableFuture<Response> future,
-            Scheduler.Cancellable timer) {
+    private static final class Pending {
+        final I2PDestination peer;
+        final byte type;
+        final CompletableFuture<Response> future;
+        volatile Scheduler.Cancellable timer;
+
+        Pending(I2PDestination peer, byte type, CompletableFuture<Response> future) {
+            this.peer = peer;
+            this.type = type;
+            this.future = future;
+        }
+
+        void cancelTimer() {
+            Scheduler.Cancellable t = timer;
+            if (t != null) {
+                t.cancel();
+            }
+        }
     }
 
     /** Counters, for monitoring and tests. */
@@ -106,6 +126,18 @@ public final class Messenger implements AutoCloseable {
 
     public I2PDestination localDestination() {
         return transport.localDestination();
+    }
+
+    /**
+     * Keeps outgoing datagrams under {@code bytesPerSecond} (payload bytes;
+     * the router adds its own overhead). 0, the default, means no limit.
+     */
+    public void setSendRate(long bytesPerSecond) {
+        this.pacer = new SendPacer(bytesPerSecond);
+    }
+
+    public long sendRate() {
+        return pacer.bytesPerSecond();
     }
 
     /** Sets the handler for incoming requests. Without one, requests are ignored. */
@@ -138,26 +170,64 @@ public final class Messenger implements AutoCloseable {
         if (p instanceof Response) {
             throw new IllegalArgumentException("a response is not a request");
         }
-        Scheduler.Cancellable timer = scheduler.schedule(timeout.toMillis(), () -> expire(cid));
-        pending.put(cid, new Pending(to, p.type(), f, timer));
-        try {
-            transport.send(to, p.encode());
-            sent.incrementAndGet();
-        } catch (TransportException e) {
-            pending.remove(cid);
-            timer.cancel();
-            f.completeExceptionally(e);
-        }
+        Pending w = new Pending(to, p.type(), f);
+        pending.put(cid, w);
+        byte[] bytes = p.encode();
+        paced(bytes.length, () -> sendRequest(cid, w, bytes));
         return f;
     }
 
-    /** Sends a packet that expects no response ({@code D}, {@code X}, {@code R}, {@code K}). */
+    private void sendRequest(Bytes32 cid, Pending w, byte[] bytes) {
+        if (pending.get(cid) != w) {
+            return; // closed while waiting for its turn
+        }
+        w.timer = scheduler.schedule(timeout.toMillis(), () -> expire(cid));
+        try {
+            transport.send(w.peer, bytes);
+            sent.incrementAndGet();
+        } catch (TransportException e) {
+            pending.remove(cid);
+            w.cancelTimer();
+            w.future.completeExceptionally(e);
+        }
+    }
+
+    /** Runs {@code send} now if the send rate allows, otherwise when it does. */
+    private void paced(int bytes, Runnable send) {
+        long wait = pacer.reserve(bytes, scheduler.now());
+        if (wait == 0) {
+            send.run();
+        } else {
+            scheduler.schedule(wait, send);
+        }
+    }
+
+    /**
+     * Sends a packet that expects no response ({@code D}, {@code X}, {@code R}, {@code K}).
+     * If the send rate makes it wait, a later send error is only logged.
+     */
     public void send(I2PDestination to, CommPacket packet) throws TransportException {
         if (closed) {
             throw new TransportException("messenger closed");
         }
-        transport.send(to, packet.encode());
-        sent.incrementAndGet();
+        byte[] bytes = packet.encode();
+        long wait = pacer.reserve(bytes.length, scheduler.now());
+        if (wait == 0) {
+            transport.send(to, bytes);
+            sent.incrementAndGet();
+            return;
+        }
+        scheduler.schedule(wait, () -> {
+            if (closed) {
+                return;
+            }
+            try {
+                transport.send(to, bytes);
+                sent.incrementAndGet();
+            } catch (TransportException e) {
+                LOG.log(System.Logger.Level.DEBUG, "could not send packet", e);
+            }
+        });
     }
 
     /** A fresh correlation ID from the cryptographic random source (spec 5.7). */
@@ -209,7 +279,7 @@ public final class Messenger implements AutoCloseable {
                 unmatched.incrementAndGet();
                 return;
             }
-            w.timer.cancel();
+            w.cancelTimer();
             w.future.complete(r);
             return;
         }
@@ -276,12 +346,18 @@ public final class Messenger implements AutoCloseable {
     }
 
     private void reply(I2PDestination to, Response r) {
-        try {
-            transport.send(to, r.encode());
-            sent.incrementAndGet();
-        } catch (TransportException e) {
-            LOG.log(System.Logger.Level.DEBUG, "could not send response", e);
-        }
+        byte[] bytes = r.encode();
+        paced(bytes.length, () -> {
+            if (closed) {
+                return;
+            }
+            try {
+                transport.send(to, bytes);
+                sent.incrementAndGet();
+            } catch (TransportException e) {
+                LOG.log(System.Logger.Level.DEBUG, "could not send response", e);
+            }
+        });
     }
 
     public Stats stats() {
@@ -296,7 +372,7 @@ public final class Messenger implements AutoCloseable {
         for (Bytes32 cid : pending.keySet()) {
             Pending p = pending.remove(cid);
             if (p != null) {
-                p.timer.cancel();
+                p.cancelTimer();
                 p.future.completeExceptionally(new TransportException("messenger closed"));
             }
         }

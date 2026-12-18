@@ -40,9 +40,10 @@ import i2p.tegami.transport.i2cp.I2cpConfig;
  * data.dir = data
  * builtin.nodes = builtin-nodes.txt
  * admin.port = 7660                  (0 = off; always 127.0.0.1)
+ * send.rate = 0                      (KiB/s of outgoing datagrams; 0 = no limit)
  * </pre>
  */
-public record NodeConfig(I2cpConfig i2cp, Path dataDir, Path builtinNodes, int adminPort) {
+public record NodeConfig(I2cpConfig i2cp, Path dataDir, Path builtinNodes, int adminPort, int sendRateKiB) {
     static final String OPTION_PREFIX = "i2cp.option.";
 
     public static NodeConfig load(Path file) throws IOException {
@@ -70,7 +71,11 @@ public record NodeConfig(I2cpConfig i2cp, Path dataDir, Path builtinNodes, int a
             if (admin < 0 || admin > 65535) {
                 throw new IllegalArgumentException("admin.port out of range: " + admin);
             }
-            return new NodeConfig(i2cp, data, builtins, admin);
+            int rate = Integer.parseInt(p.getProperty("send.rate", "0").strip());
+            if (rate < 0) {
+                throw new IllegalArgumentException("send.rate must not be negative: " + rate);
+            }
+            return new NodeConfig(i2cp, data, builtins, admin, rate);
         } catch (IllegalArgumentException e) {
             throw new IOException("bad configuration: " + e.getMessage(), e);
         }

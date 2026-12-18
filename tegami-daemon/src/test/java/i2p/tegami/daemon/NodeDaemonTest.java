@@ -59,18 +59,21 @@ class NodeDaemonTest {
     @Test
     void configurationFile() throws Exception {
         NodeConfig c = config("i2cp = 10.0.0.5:27654\ni2cp.option.inbound.length = 2\ndata.dir = /var/lib/x\n"
-                + "builtin.nodes = nodes.txt\nadmin.port = 0\n", tmp);
+                + "builtin.nodes = nodes.txt\nadmin.port = 0\nsend.rate = 16\n", tmp);
         assertEquals("10.0.0.5", c.i2cp().host());
         assertEquals(27654, c.i2cp().port());
         assertEquals(Map.of("inbound.length", "2"), c.i2cp().options());
         assertEquals(Path.of("/var/lib/x"), c.dataDir());
         assertEquals(tmp.resolve("nodes.txt"), c.builtinNodes(), "relative to the file");
         assertEquals(0, c.adminPort());
+        assertEquals(16, c.sendRateKiB());
         NodeConfig d = config("", tmp);
+        assertEquals(0, d.sendRateKiB(), "no limit by default");
         assertEquals(7654, d.i2cp().port());
         assertEquals(tmp.resolve("data"), d.dataDir());
         assertThrows(IOException.class, () -> config("i2cp = nonsense\n", tmp));
         assertThrows(IOException.class, () -> config("admin.port = 70000\n", tmp));
+        assertThrows(IOException.class, () -> config("send.rate = -1\n", tmp));
     }
 
     @Test

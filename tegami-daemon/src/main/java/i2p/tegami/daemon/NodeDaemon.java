@@ -92,6 +92,7 @@ public final class NodeDaemon implements AutoCloseable {
                 BuiltinNodes.encode(transport.localDestination()) + "\n", StandardCharsets.US_ASCII);
         this.messenger = new Messenger(transport, scheduler, params, new SecureRandom(), RateLimits.DEFAULT,
                 Messenger.DEFAULT_TIMEOUT, Messenger.DEFAULT_MAX_PENDING);
+        messenger.setSendRate(config.sendRateKiB() * 1024L);
         this.dht = new DhtNode(messenger, scheduler, FilePacketStore.open(config.dataDir().resolve("dht"), params),
                 DhtConfig.DEFAULT, params, new Random(new SecureRandom().nextLong()), () -> null);
         this.admin = config.adminPort() == 0 ? null : new AdminServer(config.adminPort(), routes());
