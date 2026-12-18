@@ -25,6 +25,14 @@ on:
       nodes:
         description: 'DHT test nodes'
         default: '8'
+      what:
+        description: 'all: every measurement; mail: only mail between two plugins'
+        type: choice
+        options: [all, mail]
+        default: all
+      mail_kb:
+        description: 'Attachment for the mail measurement, KiB (MAX_FRAGMENTS: 20480); 0 skips it'
+        default: '20480'
 
 permissions:
   contents: read
@@ -32,7 +40,7 @@ permissions:
 jobs:
   measure:
     runs-on: ubuntu-latest
-    timeout-minutes: 340
+    timeout-minutes: 355
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -58,18 +66,31 @@ jobs:
           dev/wait-i2cp.sh "$TO" 600
           sleep $(( ${{ inputs.integrate_minutes }} * 60 ))
       - name: Proof of work
+        if: inputs.what == 'all'
         run: tegami-daemon/build/install/tegami-node/bin/tegami-measure pow --out report.md
       - name: Store requests by EMAIL_SIZE
+        if: inputs.what == 'all'
         timeout-minutes: 150
         run: >
           tegami-daemon/build/install/tegami-node/bin/tegami-measure datagram
           --from "$FROM" --to "$TO" --count ${{ inputs.datagrams }} --interval-ms 300 --wait-s 180
           --out report.md
       - name: DHT with nodes leaving
+        if: inputs.what == 'all'
         timeout-minutes: 120
         run: >
           tegami-daemon/build/install/tegami-node/bin/tegami-measure dht
           --i2cp "$FROM,$TO" --nodes ${{ inputs.nodes }} --items 30 --kill 3 --out report.md
+      - name: Mail between two plugins (MAX_FRAGMENTS)
+        # Alice on the sending router, Bob on the receiving one; Bob writes first
+        # so that the big mail goes to a private mailbox (EngineI2cpTest).
+        if: inputs.mail_kb != '0'
+        timeout-minutes: ${{ inputs.what == 'mail' && 320 || 200 }}
+        run: |
+          budget=$(( ${{ inputs.what == 'mail' && 300 || 180 }} * 60 ))
+          TEGAMI_I2CP="$FROM" TEGAMI_I2CP_B="$TO" TEGAMI_MAIL_KB=${{ inputs.mail_kb }} \
+          TEGAMI_BUDGET_S=$budget TEGAMI_REPORT="$PWD/report.md" \
+            ./gradlew --no-daemon :tegami-plugin:test --tests '*EngineI2cpTest*'
       - name: Report
         if: always()
         run: |
