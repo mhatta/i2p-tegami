@@ -459,7 +459,8 @@ public final class DhtNode implements AutoCloseable {
     /**
      * Sends {@code D} to the {@code k} nodes closest to {@code key} (spec 9.5).
      *
-     * @return how many confirmed the deletion (status 0)
+     * @return how many confirmed the deletion (status 0) within {@code findTimeout}; the
+     *         other requests go on
      */
     public CompletableFuture<Integer> deleteEmail(Bytes32 key, Bytes32 da) {
         return findClosest(key).thenCompose(nodes -> {
@@ -472,14 +473,15 @@ public final class DhtNode implements AutoCloseable {
                             .thenApply(r -> r == null ? null : r.status()));
                 }
             }
-            return all(fs).thenApply(DhtNode::successes);
+            return within(fs).thenApply(DhtNode::successes);
         });
     }
 
     /**
      * Sends {@code X} to the {@code k} nodes closest to {@code mbx} (spec 9.5).
      *
-     * @return how many confirmed the deletion (status 0)
+     * @return how many confirmed the deletion (status 0) within {@code findTimeout}; the
+     *         other requests go on
      */
     public CompletableFuture<Integer> deleteIndexEntries(Bytes32 mbx, List<IndexDeleteRequest.Item> items) {
         return findClosest(mbx).thenCompose(nodes -> {
@@ -493,7 +495,7 @@ public final class DhtNode implements AutoCloseable {
                             .thenApply(r -> r == null ? null : r.status()));
                 }
             }
-            return all(fs).thenApply(DhtNode::successes);
+            return within(fs).thenApply(DhtNode::successes);
         });
     }
 
@@ -595,11 +597,22 @@ public final class DhtNode implements AutoCloseable {
         return found;
     }
 
-    private static <T> CompletableFuture<List<T>> all(List<CompletableFuture<T>> fs) {
-        return CompletableFuture.allOf(fs.toArray(new CompletableFuture<?>[0])).thenApply(v -> {
+    /**
+     * The results that are in within {@code findTimeout}, or all of them if
+     * they come sooner; a missing one is {@code null}. The requests keep their
+     * full timeout.
+     */
+    private <T> CompletableFuture<List<T>> within(List<CompletableFuture<T>> fs) {
+        CompletableFuture<Void> due = new CompletableFuture<>();
+        Scheduler.Cancellable t = scheduler.schedule(config.findTimeout().toMillis(), () -> due.complete(null));
+        CompletableFuture.allOf(fs.toArray(new CompletableFuture<?>[0])).whenComplete((v, e) -> {
+            t.cancel();
+            due.complete(null);
+        });
+        return due.thenApply(v -> {
             List<T> out = new ArrayList<>();
             for (CompletableFuture<T> f : fs) {
-                out.add(f.join());
+                out.add(f.isDone() && !f.isCompletedExceptionally() ? f.join() : null);
             }
             return out;
         });
