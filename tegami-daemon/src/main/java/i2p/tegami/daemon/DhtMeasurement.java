@@ -55,6 +55,9 @@ import i2p.tegami.transport.i2cp.I2cpConfig;
  * nodes. Then: store {@code items} Email packets from random nodes, stop
  * {@code kill} nodes, run one replication pass on the rest, and fetch every
  * item from a node that joins only now.
+ *
+ * <p>Requests and timeouts are counted per step, so timeouts caused by the
+ * stopped nodes (replication, retrieval) can be told from the others.
  */
 final class DhtMeasurement {
     private static final ProtocolParams P = ProtocolParams.DEFAULT;
@@ -70,6 +73,31 @@ final class DhtMeasurement {
         }
     }
 
+    /** Requests sent, timed out and rate-limited by all nodes so far, the stopped ones included. */
+    private record Counts(long sent, long timeouts, long limited) {
+        static Counts of(List<Node> everyone) {
+            long sent = 0;
+            long timeouts = 0;
+            long limited = 0;
+            for (Node x : everyone) {
+                Messenger.Stats st = x.messenger().stats();
+                sent += st.sent();
+                timeouts += st.timeouts();
+                limited += st.rateLimited();
+            }
+            return new Counts(sent, timeouts, limited);
+        }
+
+        Counts minus(Counts o) {
+            return new Counts(sent - o.sent, timeouts - o.timeouts, limited - o.limited);
+        }
+
+        List<Object> row(String step) {
+            return List.of(step, Long.toString(sent), timeouts + " (" + Report.percent(timeouts, sent) + ")",
+                    Long.toString(limited));
+        }
+    }
+
     static <T> T await(CompletableFuture<T> f, long minutes) throws Exception {
         return f.get(minutes, TimeUnit.MINUTES);
     }
@@ -80,11 +108,14 @@ final class DhtMeasurement {
         Path dir = Files.createTempDirectory("tegami-measure");
         RealScheduler s = new RealScheduler(8);
         List<Node> nodes = new ArrayList<>();
+        List<Node> everyone = new ArrayList<>();
         List<Long> joins = new ArrayList<>();
         try {
             for (int i = 0; i < n; i++) {
                 nodes.add(open(routers.get(i % routers.size()), dir, "node" + i, s, r));
             }
+            everyone.addAll(nodes);
+            Counts c0 = Counts.of(everyone);
             I2PDestination first = nodes.get(0).dht().localDestination();
             for (int i = 1; i < n; i++) {
                 long t = System.currentTimeMillis();
@@ -95,10 +126,12 @@ final class DhtMeasurement {
                 joins.add(System.currentTimeMillis() - t);
             }
             await(nodes.get(0).dht().bootstrap(List.of(nodes.get(1).dht().localDestination())), 10);
+            Counts c1 = Counts.of(everyone);
 
             byte[] kem = XWing.generateKeyPair(r).publicKey();
             List<Bytes32> keys = new ArrayList<>();
             List<Long> storeTimes = new ArrayList<>();
+            List<Long> storeAllTimes = new ArrayList<>();
             List<Long> acks = new ArrayList<>();
             int ok = 0;
             for (int i = 0; i < items; i++) {
@@ -107,11 +140,14 @@ final class DhtMeasurement {
                 EmailPacket e = EmailPacket.seal(f, kem, P, r);
                 keys.add(e.key());
                 long t = System.currentTimeMillis();
-                DhtNode.StoreResult res = await(nodes.get(pick.nextInt(n)).dht().store(e), 30);
+                DhtNode.StoreProgress progress = nodes.get(pick.nextInt(n)).dht().storeTracked(e);
+                DhtNode.StoreResult res = await(progress.enough(), 30);
                 storeTimes.add(System.currentTimeMillis() - t);
-                acks.add((long) res.acks());
                 ok += res.ok() ? 1 : 0;
+                acks.add((long) await(progress.all(), 30).acks());
+                storeAllTimes.add(System.currentTimeMillis() - t);
             }
+            Counts c2 = Counts.of(everyone);
 
             List<Node> alive = new ArrayList<>(nodes.subList(1, n));
             Collections.shuffle(alive, pick);
@@ -126,9 +162,11 @@ final class DhtMeasurement {
             }
             await(CompletableFuture.allOf(passes.toArray(new CompletableFuture<?>[0])), 120);
             long replication = System.currentTimeMillis() - t0;
+            Counts c3 = Counts.of(everyone);
 
             Node reader = open(routers.get(0), dir, "reader", s, r);
             nodes.add(reader);
+            everyone.add(reader);
             await(reader.dht().bootstrap(List.of(first)), 10);
             int found = 0;
             List<Long> fetchTimes = new ArrayList<>();
@@ -138,16 +176,7 @@ final class DhtMeasurement {
                 fetchTimes.add(System.currentTimeMillis() - t);
                 found += got.isPresent() ? 1 : 0;
             }
-
-            long sent = 0;
-            long timeouts = 0;
-            long limited = 0;
-            for (Node x : nodes) {
-                Messenger.Stats st = x.messenger().stats();
-                sent += st.sent();
-                timeouts += st.timeouts();
-                limited += st.rateLimited();
-            }
+            Counts c4 = Counts.of(everyone);
             out.heading("DHT over I2P: storing, losing nodes, retrieving");
             out.line(n + " nodes on " + routers.size() + " router(s), " + items + " Email packets; then "
                     + kill + " nodes stopped, one replication pass, and a new node fetches everything.");
@@ -158,6 +187,9 @@ final class DhtMeasurement {
                     List.of("store (STORE_MIN_ACK = 3)", ok + " of " + items + " succeeded",
                             Report.seconds(Report.percentile(storeTimes, 50)),
                             Report.seconds(Report.percentile(storeTimes, 95))),
+                    List.of("store, until all k nodes answered", "",
+                            Report.seconds(Report.percentile(storeAllTimes, 50)),
+                            Report.seconds(Report.percentile(storeAllTimes, 95))),
                     List.of("acknowledgements per store", "min " + Report.percentile(acks, 0) + ", max "
                             + Report.percentile(acks, 100), Report.percentile(acks, 50), Report.percentile(acks, 5)
                             + " (5th)"),
@@ -165,11 +197,19 @@ final class DhtMeasurement {
                     List.of("retrieve after the losses", found + " of " + items + " found (" + (items - found)
                             + " lost)", Report.seconds(Report.percentile(fetchTimes, 50)),
                             Report.seconds(Report.percentile(fetchTimes, 95)))));
-            out.line("Requests sent " + sent + ", of which " + timeouts + " timed out ("
-                    + Report.percent(timeouts, sent) + ") and " + limited + " were rate-limited.");
+            out.line("");
+            out.line("Requests per step (a timeout is the full request timeout, "
+                    + Messenger.DEFAULT_TIMEOUT.toSeconds() + " s; the nodes were stopped after the store step):");
+            out.line("");
+            out.table(List.of("step", "requests", "timed out", "rate-limited"), List.of(
+                    c1.minus(c0).row("join"),
+                    c2.minus(c1).row("store"),
+                    c3.minus(c2).row("replication"),
+                    c4.minus(c3).row("retrieve"),
+                    c4.minus(c0).row("total")));
             out.line("Target (implementation plan): nothing lost.");
         } finally {
-            for (Node x : nodes) {
+            for (Node x : nodes) { // the stopped ones are closed already
                 x.close();
             }
             s.close();
