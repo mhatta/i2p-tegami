@@ -125,6 +125,32 @@ class DhtNodeTest {
         assertEquals(4, sim.await(ns.get(20).dht().retrieveIndex(mbx)).size());
     }
 
+    /**
+     * Right after start every round trip can take longer than findTimeout
+     * (fresh tunnels, lease sets not yet known). A lookup or retrieval that
+     * gave up on everyone then would store only locally and find nothing.
+     */
+    @Test
+    void slowRoundTripsAreWaitedForWhenNobodyAnswers() {
+        SimDht slow = new SimDht(new NetworkConditions(6_000, 8_000, 0), 9, DhtConfig.DEFAULT);
+        SimDht.Node first = slow.add();
+        for (int i = 1; i < 5; i++) {
+            slow.join(List.of(first.destination()));
+        }
+        List<SimDht.Node> ns = slow.nodes;
+        slow.await(first.dht().bootstrap(List.of(ns.get(1).destination())));
+        CompositeSignature.PrivateKey id = CompositeSignature.generate(R);
+        KeyBundle b = TestPackets.bundle(id, slow.scheduler.now());
+        DhtNode.StoreResult r = slow.await(ns.get(1).dht().store(b));
+        assertTrue(r.ok());
+        assertEquals(5, r.nodes(), "every node found, though each answer takes 12 to 16 s: " + r);
+        assertTrue(r.acks() >= 3, r.toString());
+        // a node that joins now does not hold it, and must get it from the slow others
+        SimDht.Node reader = slow.join(List.of(first.destination()));
+        assertEquals(null, reader.dht().storage().bundle(b.bkey()));
+        assertTrue(slow.await(reader.dht().retrieveBundle(b.bkey())).isPresent());
+    }
+
     @Test
     void newestBundleWins() {
         List<SimDht.Node> ns = network(25);

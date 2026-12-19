@@ -102,9 +102,30 @@ public final class DhtNode implements AutoCloseable {
     private boolean refreshing;
 
     /** Outcome of a store: acknowledgements (status 0 or 7) against what is needed (spec 9.2). */
-    public record StoreResult(Bytes32 key, int acks, int needed, int nodes) {
+    public record StoreResult(Bytes32 key, int acks, int needed, int nodes, Map<String, Integer> answers) {
+        public StoreResult(Bytes32 key, int acks, int needed, int nodes) {
+            this(key, acks, needed, nodes, Map.of());
+        }
+
         public boolean ok() {
             return acks >= needed;
+        }
+
+        /** For logs: "2 of 3 acks from 4 nodes (SUCCESS 2, STORAGE_FULL 1, no answer 1)". */
+        @Override
+        public String toString() {
+            StringBuilder b = new StringBuilder();
+            b.append(acks).append(" of ").append(needed).append(" acks from ").append(nodes).append(" nodes");
+            if (!answers.isEmpty()) {
+                b.append(" (");
+                boolean first = true;
+                for (Map.Entry<String, Integer> e : answers.entrySet()) {
+                    b.append(first ? "" : ", ").append(e.getKey()).append(' ').append(e.getValue());
+                    first = false;
+                }
+                b.append(')');
+            }
+            return b.toString();
         }
     }
 
@@ -324,6 +345,7 @@ public final class DhtNode implements AutoCloseable {
             }
             int needed = Math.min(config.storeMinAck(), nodes.size());
             int[] counts = new int[2]; // acks, answers (including timeouts)
+            Map<String, Integer> answers = new java.util.TreeMap<>();
             Function<Status, Void> tally = st -> {
                 StoreResult snapshot = null;
                 boolean last;
@@ -332,9 +354,10 @@ public final class DhtNode implements AutoCloseable {
                         counts[0]++;
                     }
                     counts[1]++;
+                    answers.merge(st == null ? "no answer" : st.name(), 1, Integer::sum);
                     last = counts[1] == nodes.size();
                     if (counts[0] >= needed || nodes.size() - counts[1] < needed - counts[0] || last) {
-                        snapshot = new StoreResult(key, counts[0], needed, nodes.size());
+                        snapshot = new StoreResult(key, counts[0], needed, nodes.size(), Map.copyOf(answers));
                     }
                 }
                 if (snapshot != null) {
@@ -512,8 +535,11 @@ public final class DhtNode implements AutoCloseable {
     /**
      * Asks every node and collects the answers that arrive within
      * {@code findTimeout}, or all of them if they come sooner; a node that has
-     * not answered by then counts as {@code null}. The requests themselves keep
-     * the full request timeout, so the routing table judges the peers as usual.
+     * not answered by then counts as {@code null}. If nobody has answered by
+     * then, it waits for the first answer (or for every request to end):
+     * right after start every round trip can be slow, and giving up would
+     * report a key bundle or Index entries as missing. The requests keep the
+     * full request timeout, so the routing table judges the peers as usual.
      */
     private CompletableFuture<List<Response>> askAll(List<I2PDestination> nodes,
             Function<Bytes32, ? extends CommPacket> build) {
@@ -523,19 +549,55 @@ public final class DhtNode implements AutoCloseable {
                 fs.add(askQuietly(n, build));
             }
         }
-        CompletableFuture<Void> due = new CompletableFuture<>();
-        Scheduler.Cancellable t = scheduler.schedule(config.findTimeout().toMillis(), () -> due.complete(null));
-        CompletableFuture.allOf(fs.toArray(new CompletableFuture<?>[0])).thenRun(() -> {
-            t.cancel();
-            due.complete(null);
-        });
-        return due.thenApply(v -> {
+        return untilAnswered(fs).thenApply(v -> {
             List<Response> out = new ArrayList<>();
             for (CompletableFuture<Response> f : fs) {
                 out.add(f.getNow(null));
             }
             return out;
         });
+    }
+
+    /**
+     * Completes when all of {@code fs} are done; or after {@code findTimeout}
+     * if one of them has a non-null result by then; or else
+     * {@code findTimeout} after the first one has.
+     */
+    private <T> CompletableFuture<Void> untilAnswered(List<CompletableFuture<T>> fs) {
+        CompletableFuture<Void> due = new CompletableFuture<>();
+        boolean[] late = {false};
+        Scheduler.Cancellable t = scheduler.schedule(config.findTimeout().toMillis(), () -> {
+            synchronized (late) {
+                late[0] = true;
+            }
+            for (CompletableFuture<T> f : fs) {
+                if (f.getNow(null) != null) {
+                    due.complete(null);
+                    return;
+                }
+            }
+        });
+        boolean[] grace = {false};
+        for (CompletableFuture<T> f : fs) {
+            f.thenAccept(v -> {
+                boolean start;
+                synchronized (late) {
+                    start = v != null && late[0] && !grace[0];
+                    if (start) {
+                        grace[0] = true;
+                    }
+                }
+                if (start) {
+                    // the first answer came late: give the others as long again
+                    scheduler.schedule(config.findTimeout().toMillis(), () -> due.complete(null));
+                }
+            });
+        }
+        CompletableFuture.allOf(fs.toArray(new CompletableFuture<?>[0])).whenComplete((v, e) -> {
+            t.cancel();
+            due.complete(null);
+        });
+        return due;
     }
 
     /**
@@ -587,8 +649,12 @@ public final class DhtNode implements AutoCloseable {
                 firstValid(nodes, from + batch.size(), type, key, check).whenComplete((v, e) -> {
                     if (e != null) {
                         found.completeExceptionally(e);
-                    } else if (v.isPresent() || !found.isDone()) {
+                    } else if (v.isPresent()) {
                         found.complete(v);
+                    } else {
+                        // nothing further on: a slow answer from this batch may still come
+                        CompletableFuture.allOf(fs.toArray(new CompletableFuture<?>[0]))
+                                .whenComplete((x, y) -> found.complete(Optional.empty()));
                     }
                 });
             }

@@ -244,8 +244,11 @@ public final class MailClient implements AutoCloseable {
             }
             if (attempt + 1 >= config.storeAttempts()) {
                 return CompletableFuture.failedFuture(new MailException("store failed after "
-                        + config.storeAttempts() + " attempts (" + r.acks() + " of " + r.needed() + " acks)"));
+                        + config.storeAttempts() + " attempts (last: " + r + ")"));
             }
+            LOG.log(System.Logger.Level.WARNING, "storing " + p.getClass().getSimpleName() + " "
+                    + r.key().toHex().substring(0, 12) + " failed (" + r + "); trying again in "
+                    + (config.retryDelay().toMillis() << attempt) / 1000 + " s");
             return delay(config.retryDelay().toMillis() << attempt).thenCompose(v -> storeWithRetry(p, attempt + 1));
         });
     }

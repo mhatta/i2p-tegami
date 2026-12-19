@@ -57,7 +57,11 @@ import i2p.tegami.transport.Scheduler;
  * <p>A request unanswered after {@code findTimeout} stops holding one of the
  * {@code alpha} slots, so a lookup does not wait the full request timeout
  * for each silent node; most of them have left. If its answer comes later
- * while the lookup still runs, it is used as usual.
+ * while the lookup still runs, it is used as usual. But while no node at all
+ * has answered, the lookup waits for the slow ones: right after start, before
+ * lease sets are known, every round trip can take longer than
+ * {@code findTimeout}, and giving up then would find nobody. Once the first of
+ * them answers, the others get one more {@code findTimeout}.
  */
 final class NodeLookup {
     private final Bytes32 key;
@@ -74,6 +78,10 @@ final class NodeLookup {
     /** Asked, not answered within {@code findTimeout}, and no longer holding a slot. */
     private final Set<I2PDestination> slow = new HashSet<>();
     private final Map<I2PDestination, Scheduler.Cancellable> slowTimers = new HashMap<>();
+    /** Whether any node has answered with a peer list. */
+    private boolean heard;
+    /** Until when slow requests are still waited for after a late first answer. */
+    private long graceUntil = Long.MIN_VALUE;
     private final CompletableFuture<List<I2PDestination>> result = new CompletableFuture<>();
     private Scheduler.Cancellable timer;
     private int queries;
@@ -126,9 +134,18 @@ final class NodeLookup {
             slowTimers.put(d, scheduler.schedule(config.findTimeout().toMillis(), () -> onSlow(d)));
             asker.ask(d, cid -> new FindCloseNodes(cid, key)).whenComplete((r, e) -> onResult(d, r, e));
         }
-        if (!done && pending.isEmpty()) {
+        if (!done && pending.isEmpty() && !waitingForSlow()) {
             finish();
         }
+    }
+
+    /** Slow requests that are still waited for: nobody has answered, or the first answer came late. */
+    private boolean waitingForSlow() {
+        return !slow.isEmpty() && (!heard || scheduler.now() < graceUntil);
+    }
+
+    private synchronized void afterGrace() {
+        step();
     }
 
     private synchronized void onSlow(I2PDestination d) {
@@ -157,6 +174,12 @@ final class NodeLookup {
             failed.add(from);
         } else {
             responded.add(from);
+            if (!heard && !slow.isEmpty()) {
+                long grace = config.findTimeout().toMillis();
+                graceUntil = scheduler.now() + grace;
+                scheduler.schedule(grace, this::afterGrace);
+            }
+            heard = true;
             for (PeerList.Peer p : list.peers()) {
                 I2PDestination d = p.destination();
                 if (!d.equals(self) && !responded.contains(d) && !pending.contains(d) && !failed.contains(d)
@@ -187,7 +210,7 @@ final class NodeLookup {
      */
     private boolean isDone() {
         if (pending.isEmpty() && (candidates.isEmpty() || queries >= config.maxLookupQueries())) {
-            return true;
+            return !waitingForSlow();
         }
         if (responded.size() < config.k()) {
             return false;
