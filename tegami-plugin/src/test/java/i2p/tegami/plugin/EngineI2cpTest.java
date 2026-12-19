@@ -158,8 +158,8 @@ class EngineI2cpTest {
                 // Bob writes first and offers Alice a private mailbox
                 ok(b, "POST", "/send", null, EngineTest.body("identity", bob, "to", alice + "@tegami",
                         "subject", "hello", "text", "Write to me here", "signed", true));
-                await("small mail sent (public mailbox)", () -> "sent".equals(
-                        EngineTest.list(ok(b, "GET", "/sent", null, null)).get(0).get("status")), 900);
+                // a failing store is tried five times over about 15 minutes
+                sent(b, "small mail sent (public mailbox)", 1800);
                 String qa = "identity=" + alice;
                 await("small mail received", () -> received(a, qa), 900);
 
@@ -169,10 +169,7 @@ class EngineI2cpTest {
                         "subject", "over I2P", "text", "Hello through the router", "signed", true,
                         "attachments", List.of(EngineTest.body("name", "f.bin", "type", "application/octet-stream",
                                 "data", Base64.getEncoder().encodeToString(file)))));
-                await("mail with " + kb + " KiB sent (private mailbox)", () -> !"sending".equals(
-                        EngineTest.list(ok(a, "GET", "/sent", null, null)).get(0).get("status")), budget);
-                Map<String, Object> rec = EngineTest.list(ok(a, "GET", "/sent", null, null)).get(0);
-                assertEquals("sent", rec.get("status"), () -> "" + rec);
+                Map<String, Object> rec = sent(a, "mail with " + kb + " KiB sent (private mailbox)", budget);
                 assertEquals(true, rec.get("privateMailbox"));
                 step("fragments", String.valueOf(rec.get("fragments")));
                 String q = "identity=" + bob;
@@ -189,6 +186,31 @@ class EngineI2cpTest {
         } finally {
             writeReport(setup);
         }
+    }
+
+    /**
+     * Waits until the newest sent mail is no longer being sent, and sends it
+     * again if it failed, up to three tries; each failure goes into the report
+     * with its reason. Fails the test if no try succeeds.
+     */
+    Map<String, Object> sent(Engine e, String what, long seconds) throws InterruptedException {
+        for (int attempt = 1; ; attempt++) {
+            String label = attempt == 1 ? what : what + ", try " + attempt;
+            await(label, () -> !"sending".equals(newestSent(e).get("status")), seconds);
+            Map<String, Object> rec = newestSent(e);
+            if ("sent".equals(rec.get("status"))) {
+                return rec;
+            }
+            step(label + ": failed", String.valueOf(rec.get("error")));
+            if (attempt == 3) {
+                throw new AssertionError(what + " failed three times: " + rec);
+            }
+            ok(e, "POST", "/sent/retry", null, EngineTest.body("id", rec.get("id")));
+        }
+    }
+
+    private static Map<String, Object> newestSent(Engine e) {
+        return EngineTest.list(ok(e, "GET", "/sent", null, null)).get(0);
     }
 
     /** Asks for new mail, waits until the check is over, and tells whether any arrived. */

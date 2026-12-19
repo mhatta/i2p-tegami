@@ -561,6 +561,7 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
                 if (e != null) {
                     Throwable c = e instanceof java.util.concurrent.CompletionException && e.getCause() != null
                             ? e.getCause() : e;
+                    LOG.log(System.Logger.Level.WARNING, "sending " + id + " to " + rcpt + " failed: " + c.getMessage());
                     rec.put("error", c.getMessage());
                 } else {
                     rec.put("fragments", r.fragments());

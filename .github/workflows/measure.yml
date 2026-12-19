@@ -100,5 +100,9 @@ jobs:
         if: always()
         with:
           name: measurement-${{ inputs.routers }}-${{ github.run_id }}
-          path: report.md
+          # the test results carry the plugins' log (standard error)
+          path: |
+            report.md
+            tegami-plugin/build/test-results/
+            tegami-plugin/build/reports/tests/
           if-no-files-found: ignore
