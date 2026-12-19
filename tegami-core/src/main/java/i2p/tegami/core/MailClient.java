@@ -34,6 +34,7 @@ import i2p.tegami.crypto.Address;
 import i2p.tegami.crypto.DecryptionException;
 import i2p.tegami.dht.DhtNode;
 import i2p.tegami.protocol.Bytes32;
+import i2p.tegami.protocol.I2PDestination;
 import i2p.tegami.protocol.InvalidPacketException;
 import i2p.tegami.protocol.Mailboxes;
 import i2p.tegami.protocol.MalformedPacketException;
@@ -362,14 +363,55 @@ public final class MailClient implements AutoCloseable {
                 return CompletableFuture.completedFuture(null);
             }
             boolean[] progress = {false};
-            CompletableFuture<Void> chain = CompletableFuture.completedFuture(null);
-            for (IndexPacket.Entry e : todo) {
-                chain = chain.thenCompose(v -> fetch(id, mbx, e, got)).thenAccept(ok -> progress[0] |= ok);
+            Deletions del = new Deletions();
+            List<CompletableFuture<Void>> lanes = new ArrayList<>();
+            for (int lane = 0; lane < PARALLEL_FRAGMENTS; lane++) {
+                CompletableFuture<Void> chain = CompletableFuture.completedFuture(null);
+                for (int i = lane; i < todo.size(); i += PARALLEL_FRAGMENTS) {
+                    IndexPacket.Entry e = todo.get(i);
+                    chain = chain.thenCompose(v -> fetch(id, e, got, del)).thenAccept(ok -> {
+                        synchronized (progress) {
+                            progress[0] |= ok;
+                        }
+                    });
+                }
+                lanes.add(chain);
             }
-            return chain.thenCompose(v -> progress[0] && round + 1 < config.maxIndexRounds()
-                    ? readMailbox(id, mbx, pub, round + 1, got)
-                    : CompletableFuture.completedFuture(null));
+            return CompletableFuture.allOf(lanes.toArray(new CompletableFuture<?>[0]))
+                    .thenCompose(v -> del.send(mbx))
+                    .thenCompose(v -> progress[0] && round + 1 < config.maxIndexRounds()
+                            ? readMailbox(id, mbx, pub, round + 1, got)
+                            : CompletableFuture.completedFuture(null));
         });
+    }
+
+    /**
+     * The deletions of one round (spec 9.5): {@code D} for each Email packet
+     * as it is saved, on the nodes its retrieval found, and the Index
+     * entries in one {@code X} per {@link IndexDeleteRequest#MAX_ITEMS} at
+     * the end. Sending one {@code X} per fragment cost a lookup and a request
+     * each, and a peer allows only a few requests a second.
+     */
+    private final class Deletions {
+        private final List<IndexDeleteRequest.Item> items = new ArrayList<>();
+        private final List<CompletableFuture<?>> pending = new ArrayList<>();
+
+        synchronized void add(Bytes32 key, Bytes32 da, List<I2PDestination> nodes) {
+            items.add(new IndexDeleteRequest.Item(key, da));
+            pending.add(dht.deleteEmail(key, da, nodes));
+        }
+
+        CompletableFuture<Void> send(Bytes32 mbx) {
+            List<CompletableFuture<?>> all;
+            synchronized (this) {
+                all = new ArrayList<>(pending);
+                for (int i = 0; i < items.size(); i += IndexDeleteRequest.MAX_ITEMS) {
+                    all.add(dht.deleteIndexEntries(mbx,
+                            List.copyOf(items.subList(i, Math.min(items.size(), i + IndexDeleteRequest.MAX_ITEMS)))));
+                }
+            }
+            return CompletableFuture.allOf(all.toArray(new CompletableFuture<?>[0]));
+        }
     }
 
     /**
@@ -377,13 +419,13 @@ public final class MailClient implements AutoCloseable {
      *
      * @return whether the entry was dealt with (opened or found not to be ours)
      */
-    private CompletableFuture<Boolean> fetch(Identity id, Bytes32 mbx, IndexPacket.Entry entry,
-            List<ReceivedMessage> got) {
-        return dht.retrieveEmail(entry.key()).thenCompose(found -> {
-            if (found.isEmpty()) {
+    private CompletableFuture<Boolean> fetch(Identity id, IndexPacket.Entry entry, List<ReceivedMessage> got,
+            Deletions del) {
+        return dht.retrieveEmailAt(entry.key()).thenCompose(located -> {
+            if (located.value().isEmpty()) {
                 return CompletableFuture.completedFuture(false); // perhaps later
             }
-            EmailPacket e = found.get();
+            EmailPacket e = located.value().get();
             Fragment f;
             synchronized (this) {
                 MailState.Account acc = account(id);
@@ -408,14 +450,9 @@ public final class MailClient implements AutoCloseable {
                 save();
             }
             // spec 9.5: saved on the device, so delete from the DHT
-            Bytes32 da = f.da();
-            CompletableFuture<Integer> d = dht.deleteEmail(entry.key(), da);
-            CompletableFuture<Integer> x = dht.deleteIndexEntries(mbx,
-                    List.of(new IndexDeleteRequest.Item(entry.key(), da)));
-            return CompletableFuture.allOf(d, x).thenApply(v -> {
-                assemble(id, f.msid(), got);
-                return true;
-            });
+            del.add(entry.key(), f.da(), located.nodes());
+            assemble(id, f.msid(), f.nfr(), got);
+            return CompletableFuture.completedFuture(true);
         });
     }
 
@@ -427,8 +464,12 @@ public final class MailClient implements AutoCloseable {
         return "pending/" + owner(id) + "_" + msid.toHex() + "_" + frid;
     }
 
-    /** Puts a message together if all its fragments are saved (spec 7.2, 9.4). */
-    private synchronized void assemble(Identity id, Bytes32 msid, List<ReceivedMessage> got) {
+    /**
+     * Puts a message together if all its {@code nfr} fragments are saved
+     * (spec 7.2, 9.4). The fragments are read only then: reading them all
+     * after each one made a long mail quadratic.
+     */
+    private synchronized void assemble(Identity id, Bytes32 msid, int nfr, List<ReceivedMessage> got) {
         String prefix = "pending/" + owner(id) + "_" + msid.toHex() + "_";
         List<Fragment> fs = new ArrayList<>();
         List<String> names = new ArrayList<>();
@@ -436,10 +477,15 @@ public final class MailClient implements AutoCloseable {
             for (String n : store.list("pending")) {
                 if (n.startsWith(prefix)) {
                     names.add(n);
-                    fs.add(Fragment.decode(store.read(n), params));
                 }
             }
-            if (fs.isEmpty() || fs.size() < fs.get(0).nfr()) {
+            if (names.size() < nfr) {
+                return;
+            }
+            for (String n : names) {
+                fs.add(Fragment.decode(store.read(n), params));
+            }
+            if (fs.size() < fs.get(0).nfr()) {
                 return;
             }
             MessageCodec.Assembled a;

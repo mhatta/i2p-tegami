@@ -382,6 +382,19 @@ public final class DhtNode implements AutoCloseable {
 
     /** Fetches an Email packet whose {@code KEY} checks out (spec 9.4). */
     public CompletableFuture<Optional<EmailPacket>> retrieveEmail(Bytes32 key) {
+        return retrieveEmailAt(key).thenApply(Located::value);
+    }
+
+    /** A retrieval's result and the nodes it found, for a deletion that follows. */
+    public record Located<T>(Optional<T> value, List<I2PDestination> nodes) {
+    }
+
+    /**
+     * As {@link #retrieveEmail}, and also returns the {@code k} closest nodes,
+     * so that {@link #deleteEmail(Bytes32, Bytes32, List)} needs no second
+     * lookup.
+     */
+    public CompletableFuture<Located<EmailPacket>> retrieveEmailAt(Bytes32 key) {
         return findClosest(key).thenCompose(nodes -> firstValid(nodes, DataPacket.TYPE_EMAIL, key, r -> {
             EmailPacket e = as(r, EmailPacket.class);
             if (e == null || !e.key().equals(key)) {
@@ -393,7 +406,7 @@ public final class DhtNode implements AutoCloseable {
             } catch (InvalidPacketException ex) {
                 return null;
             }
-        }, () -> storage.email(key)));
+        }, () -> storage.email(key)).thenApply(v -> new Located<>(v, nodes)));
     }
 
     /** Fetches the newest valid key bundle at {@code bkey} from all {@code k} closest nodes (spec 4.3). */
@@ -486,18 +499,21 @@ public final class DhtNode implements AutoCloseable {
      *         other requests go on
      */
     public CompletableFuture<Integer> deleteEmail(Bytes32 key, Bytes32 da) {
-        return findClosest(key).thenCompose(nodes -> {
-            List<CompletableFuture<Status>> fs = new ArrayList<>();
-            for (I2PDestination n : nodes) {
-                if (n.equals(self)) {
-                    fs.add(CompletableFuture.completedFuture(storage.deleteEmail(key, da, scheduler.now())));
-                } else {
-                    fs.add(askQuietly(n, cid -> new EmailDeleteRequest(cid, key, da))
-                            .thenApply(r -> r == null ? null : r.status()));
-                }
+        return findClosest(key).thenCompose(nodes -> deleteEmail(key, da, nodes));
+    }
+
+    /** As {@link #deleteEmail(Bytes32, Bytes32)}, on nodes a retrieval has just found. */
+    public CompletableFuture<Integer> deleteEmail(Bytes32 key, Bytes32 da, List<I2PDestination> nodes) {
+        List<CompletableFuture<Status>> fs = new ArrayList<>();
+        for (I2PDestination n : nodes) {
+            if (n.equals(self)) {
+                fs.add(CompletableFuture.completedFuture(storage.deleteEmail(key, da, scheduler.now())));
+            } else {
+                fs.add(askQuietly(n, cid -> new EmailDeleteRequest(cid, key, da))
+                        .thenApply(r -> r == null ? null : r.status()));
             }
-            return within(fs).thenApply(DhtNode::successes);
-        });
+        }
+        return within(fs).thenApply(DhtNode::successes);
     }
 
     /**

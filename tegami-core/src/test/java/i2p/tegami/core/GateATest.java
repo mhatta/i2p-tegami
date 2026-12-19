@@ -142,6 +142,8 @@ class GateATest {
         System.out.println("gate A: " + r4.fragments() + " fragments stored in " + net.lastWait / 1000
                 + " s of virtual time");
         got = net.await(bob.poll(b));
+        System.out.println("gate A: " + r4.fragments() + " fragments received in " + net.lastWait / 1000
+                + " s of virtual time");
         assertEquals(1, got.size());
         assertArrayEquals(big, attachmentOf(got.get(0)));
 
