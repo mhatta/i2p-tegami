@@ -72,6 +72,8 @@ public final class NodeDaemon implements AutoCloseable {
     static final long SAVE_PEERS_MS = 10 * 60_000L;
     /** While the routing table is empty, the node tries to join again this often. */
     static final long REJOIN_MS = 2 * 60_000L;
+    /** How often the node logs its routing table and request counts. */
+    static final long STATS_MS = 5 * 60_000L;
 
     private final NodeConfig config;
     private final Scheduler scheduler;
@@ -82,6 +84,8 @@ public final class NodeDaemon implements AutoCloseable {
     private final long started;
     private final Scheduler.Cancellable[] saver = new Scheduler.Cancellable[1];
     private final Scheduler.Cancellable[] rejoiner = new Scheduler.Cancellable[1];
+    private final Scheduler.Cancellable[] stats = new Scheduler.Cancellable[1];
+    private Messenger.Stats lastStats;
     private volatile boolean closed;
 
     /**
@@ -124,6 +128,26 @@ public final class NodeDaemon implements AutoCloseable {
         dht.start();
         scheduleSave();
         scheduleRejoin();
+        scheduleStats();
+    }
+
+    /** Logs the routing table and the requests of the last interval, to see a node's health in its log. */
+    private void scheduleStats() {
+        stats[0] = scheduler.schedule(STATS_MS, () -> {
+            if (closed) {
+                return;
+            }
+            Messenger.Stats now = messenger.stats();
+            Messenger.Stats was = lastStats;
+            lastStats = now;
+            long sent = now.sent() - (was == null ? 0 : was.sent());
+            long timeouts = now.timeouts() - (was == null ? 0 : was.timeouts());
+            long limited = now.rateLimited() - (was == null ? 0 : was.rateLimited());
+            LOG.log(System.Logger.Level.INFO, "routing table " + dht.routingTable().size() + " peers; last "
+                    + STATS_MS / 60_000 + " min: " + sent + " requests and answers sent, " + timeouts
+                    + " timed out, " + limited + " refused by our rate limit");
+            scheduleStats();
+        });
     }
 
     private void join() throws IOException {
@@ -266,6 +290,9 @@ public final class NodeDaemon implements AutoCloseable {
         }
         if (rejoiner[0] != null) {
             rejoiner[0].cancel();
+        }
+        if (stats[0] != null) {
+            stats[0].cancel();
         }
         savePeers();
         if (admin != null) {
