@@ -60,14 +60,16 @@ val pluginConfig by tasks.registering {
     val signer = providers.gradleProperty("tegami.signer").orElse("mhatta@mail.i2p")
     val updateUrl = providers.gradleProperty("tegami.updateURL").orElse("")
     val template = file("src/plugin/plugin.config")
+    // locals only: the action must not refer to the script (configuration cache)
+    val version = pluginVersion
     inputs.file(template)
-    inputs.property("version", pluginVersion)
+    inputs.property("version", version)
     inputs.property("signer", signer)
     inputs.property("updateUrl", updateUrl)
     outputs.file(out)
     doLast {
         var text = template.readText(Charsets.UTF_8)
-            .replace("@VERSION@", pluginVersion)
+            .replace("@VERSION@", version)
             .replace("@SIGNER@", signer.get())
         text = if (updateUrl.get().isEmpty()) {
             text.lines().filterNot { it.startsWith("updateURL.su3=") }.joinToString("\n")
@@ -125,7 +127,8 @@ val su3 by tasks.registering(JavaExec::class) {
     val keyPw = secret("tegami.keyPassword", "TEGAMI_KEY_PASSWORD")
     val signer = providers.gradleProperty("tegami.signer").orElse("mhatta@mail.i2p")
     val zip = pluginZip.flatMap { it.archiveFile }
-    val out = layout.buildDirectory.file("distributions/tegami-$pluginVersion.su3")
+    val version = pluginVersion
+    val out = layout.buildDirectory.file("distributions/tegami-$version.su3")
     inputs.file(zip)
     outputs.file(out)
     classpath = su3Tool
@@ -136,7 +139,7 @@ val su3 by tasks.registering(JavaExec::class) {
                 "(or TEGAMI_KEYSTORE, TEGAMI_KEYSTORE_PASSWORD, TEGAMI_KEY_PASSWORD)")
         }
         listOf("sign", "-c", "PLUGIN", "-f", "ZIP", "-p", storePw.get(), zip.get().asFile.absolutePath,
-            out.get().asFile.absolutePath, keystore.get(), pluginVersion, signer.get())
+            out.get().asFile.absolutePath, keystore.get(), version, signer.get())
     })
     notCompatibleWithConfigurationCache("passes the key password on standard input")
     // SU3File reads the key password from standard input
