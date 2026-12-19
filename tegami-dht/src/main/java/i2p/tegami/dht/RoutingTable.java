@@ -43,12 +43,21 @@ import i2p.tegami.protocol.I2PDestination;
  * here peers far away are limited to {@code k} per bucket plus a
  * replacement cache of the same size.</li>
  * <li>A peer is removed after {@code maxFailures} unanswered requests in a
- * row (spec 6.3, pending); before that it is locked with Bote's backoff.</li>
+ * row (spec 6.3, pending); before that it is locked with Bote's backoff.
+ * But while the table holds no more than {@code k} peers, a failing peer is
+ * kept (locked) unless it has not been heard from for {@link #STALE_MS}: on a
+ * small network every peer may be the only one that holds a packet, and a
+ * congested link should not leave the node alone.</li>
+ * <li>Lookups start from unlocked peers; if every peer is locked, from the
+ * locked ones rather than from nobody.</li>
  * <li>Time comes from the caller, so the table works in virtual time.</li>
  * </ul>
  * All methods are synchronized.
  */
 public final class RoutingTable {
+    /** A failing peer not heard from for this long is removed even from a small table. */
+    public static final long STALE_MS = 24 * 3_600_000L;
+
     private final I2PDestination local;
     private final Bytes32 localId;
     private final BigInteger localValue;
@@ -100,7 +109,8 @@ public final class RoutingTable {
             return false;
         }
         p.noResponse(now);
-        if (p.failures() >= config.maxFailures()) {
+        if (p.failures() >= config.maxFailures()
+                && (size() > config.k() || now - p.lastSeen() > STALE_MS)) {
             remove(d);
             return true;
         }
@@ -144,13 +154,18 @@ public final class RoutingTable {
         return new ArrayList<>(siblings.peers());
     }
 
-    /** Up to {@code count} unlocked peers closest to {@code key}, closest first. */
+    /**
+     * Up to {@code count} unlocked peers closest to {@code key}, closest
+     * first; if every peer is locked, the locked ones.
+     */
     public synchronized List<I2PDestination> closest(Bytes32 key, int count, long now) {
         List<I2PDestination> out = new ArrayList<>();
+        List<I2PDestination> locked = new ArrayList<>();
         for (Peer p : peers()) {
-            if (!p.isLocked(now)) {
-                out.add(p.destination());
-            }
+            (p.isLocked(now) ? locked : out).add(p.destination());
+        }
+        if (out.isEmpty()) {
+            out = locked;
         }
         out.sort(Distance.byDistanceTo(key));
         return out.size() <= count ? out : new ArrayList<>(out.subList(0, count));

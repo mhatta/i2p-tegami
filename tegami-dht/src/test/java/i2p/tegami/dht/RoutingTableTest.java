@@ -90,15 +90,30 @@ class RoutingTableTest {
 
     @Test
     void failuresLockThenRemove() {
-        I2PDestination d = fill(1).get(0);
+        List<I2PDestination> ds = fill(30);
+        I2PDestination d = ds.get(0);
         assertFalse(t.noResponse(d, now));
-        assertTrue(t.closest(d.nodeId(), 5, now).isEmpty(), "locked for 2 minutes");
-        assertEquals(1, t.closest(d.nodeId(), 5, now + 121_000).size());
+        assertFalse(t.closest(d.nodeId(), 50, now).contains(d), "locked for 2 minutes");
+        assertTrue(t.closest(d.nodeId(), 50, now + 121_000).contains(d));
         t.responded(d, now);
-        assertEquals(0, t.peers().get(0).failures());
+        assertEquals(0, t.peers().stream().filter(p -> p.destination().equals(d)).findFirst().get().failures());
         assertFalse(t.noResponse(d, now));
         assertFalse(t.noResponse(d, now));
-        assertTrue(t.noResponse(d, now), "three in a row");
+        assertTrue(t.size() > 20);
+        assertTrue(t.noResponse(d, now), "three in a row, with more than k peers left");
+        assertFalse(t.contains(d));
+    }
+
+    /** On a small network a failing peer is kept, locked, and still used if it is all there is. */
+    @Test
+    void smallTablesKeepFailingPeers() {
+        I2PDestination d = fill(1).get(0);
+        for (int i = 0; i < 5; i++) {
+            assertFalse(t.noResponse(d, now));
+        }
+        assertTrue(t.contains(d));
+        assertEquals(List.of(d), t.closest(d.nodeId(), 5, now), "locked, but better than nobody");
+        assertTrue(t.noResponse(d, now + RoutingTable.STALE_MS + 1), "not heard from for a day");
         assertFalse(t.contains(d));
     }
 

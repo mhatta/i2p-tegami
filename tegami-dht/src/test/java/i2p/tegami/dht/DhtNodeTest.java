@@ -227,7 +227,7 @@ class DhtNodeTest {
 
     @Test
     void timeoutsRemoveDeadPeers() {
-        List<SimDht.Node> ns = network(10);
+        List<SimDht.Node> ns = network(30); // more than k: a dead peer can be replaced
         SimDht.Node dead = ns.get(4);
         sim.leave(dead);
         SimDht.Node a = ns.get(0);
@@ -237,5 +237,21 @@ class DhtNodeTest {
             sim.run(20 * 60_000); // past the lock
         }
         assertTrue(!a.dht().routingTable().contains(dead.destination()));
+    }
+
+    /** With only one peer, losing a few answers must not leave the node alone. */
+    @Test
+    void theOnlyPeerIsKept() {
+        List<SimDht.Node> ns = network(2);
+        SimDht.Node a = ns.get(0);
+        SimDht.Node b = ns.get(1);
+        sim.net.cut(a.destination(), b.destination());
+        for (int i = 0; i < 4; i++) {
+            sim.await(a.dht().ask(b.destination(), PeerListRequest::new).handle((x, e) -> null));
+        }
+        assertTrue(a.dht().routingTable().contains(b.destination()));
+        sim.net.heal(a.destination(), b.destination());
+        assertEquals(List.of(a.destination(), b.destination()).size(),
+                sim.await(a.dht().findClosest(Bytes32.random(R))).size(), "still found, though locked");
     }
 }
