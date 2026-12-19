@@ -552,29 +552,40 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
         f.putSent(id, rec);
         inFlight.add(id);
         m.send(from, rcpt, message, signed).whenComplete((r, e) -> {
-            inFlight.remove(id);
             synchronized (this) {
-                if (folders != f) {
-                    return; // locked meanwhile; the record stays "sending" and is fixed at the next unlock
-                }
-                rec.put("status", e == null ? "sent" : "failed");
-                if (e != null) {
-                    Throwable c = e instanceof java.util.concurrent.CompletionException && e.getCause() != null
-                            ? e.getCause() : e;
-                    LOG.log(System.Logger.Level.WARNING, "sending " + id + " to " + rcpt + " failed: " + c.getMessage());
-                    rec.put("error", c.getMessage());
-                } else {
-                    rec.put("fragments", r.fragments());
-                    rec.put("privateMailbox", r.privateMailbox());
-                }
+                // the record is written before the send stops counting as in flight: sent() must
+                // never see it "sending" and not in flight, or it would take it for interrupted
                 try {
-                    f.putSent(id, rec);
-                } catch (IOException ex) {
-                    LOG.log(System.Logger.Level.WARNING, "cannot update sent mail " + id, ex);
+                    finished(id, rec, f, r, e);
+                } finally {
+                    inFlight.remove(id);
                 }
             }
         });
         return id;
+    }
+
+    /** Records the outcome of a send; called under the engine's lock. */
+    private void finished(String id, Map<String, Object> rec, Folders f, MailClient.SendResult r, Throwable e) {
+        if (folders != f) {
+            return; // locked meanwhile; the record stays "sending" and is fixed at the next unlock
+        }
+        rec.put("status", e == null ? "sent" : "failed");
+        if (e != null) {
+            Throwable c = e instanceof java.util.concurrent.CompletionException && e.getCause() != null
+                    ? e.getCause() : e;
+            LOG.log(System.Logger.Level.WARNING, "sending " + id + " to " + rec.get("to") + " failed: "
+                    + c.getMessage());
+            rec.put("error", c.getMessage());
+        } else {
+            rec.put("fragments", r.fragments());
+            rec.put("privateMailbox", r.privateMailbox());
+        }
+        try {
+            f.putSent(id, rec);
+        } catch (IOException ex) {
+            LOG.log(System.Logger.Level.WARNING, "cannot update sent mail " + id, ex);
+        }
     }
 
     /** Sent mail, newest first, without the message bytes. Records left "sending" by a stop become "failed". */
@@ -582,14 +593,17 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
         Folders f = folders();
         List<Map<String, Object>> out = new ArrayList<>();
         for (String id : f.sentIds()) {
-            Map<String, Object> rec = f.sent(id);
-            if (rec == null) {
-                continue;
-            }
-            if ("sending".equals(rec.get("status")) && !inFlight(id)) {
-                rec.put("status", "failed");
-                rec.put("error", "interrupted");
-                f.putSent(id, rec);
+            Map<String, Object> rec;
+            synchronized (this) { // see dispatch: a send that finishes writes its record under this lock
+                rec = f.sent(id);
+                if (rec == null) {
+                    continue;
+                }
+                if ("sending".equals(rec.get("status")) && !inFlight(id)) {
+                    rec.put("status", "failed");
+                    rec.put("error", "interrupted");
+                    f.putSent(id, rec);
+                }
             }
             Map<String, Object> s = new LinkedHashMap<>(rec);
             s.remove("message");
