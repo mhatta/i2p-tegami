@@ -31,8 +31,8 @@ on:
         options: [all, mail]
         default: all
       mail_kb:
-        description: 'Attachment for the mail measurement, KiB (MAX_FRAGMENTS: 20480); 0 skips it'
-        default: '20480'
+        description: 'Attachment for the mail measurement, KiB (MAX_FRAGMENTS allows about 18 MiB); 0 skips it'
+        default: '18432'
 
 permissions:
   contents: read
