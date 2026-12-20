@@ -331,13 +331,55 @@ public final class DhtNode implements AutoCloseable {
         return storeTracked(packet).enough();
     }
 
+    /** How long a store reuses the nodes found for the same key. */
+    static final long STORE_LOOKUP_REUSE_MS = 60_000;
+    private static final int STORE_LOOKUP_REUSE_KEYS = 64;
+    private record Found(List<I2PDestination> nodes, long time) {
+    }
+    private final Map<Bytes32, Found> storeLookups = new java.util.LinkedHashMap<>(16, 0.75f, true) {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<Bytes32, Found> eldest) {
+            return size() > STORE_LOOKUP_REUSE_KEYS;
+        }
+    };
+
+    /**
+     * The nodes to store at, reused for {@link #STORE_LOOKUP_REUSE_MS}: every
+     * fragment of a mail stores an Index entry under the same mailbox key, and
+     * looking it up again for each one cost a request per fragment. A store
+     * that fails forgets them.
+     */
+    private CompletableFuture<List<I2PDestination>> closestForStore(Bytes32 key) {
+        long now = scheduler.now();
+        synchronized (storeLookups) {
+            Found f = storeLookups.get(key);
+            if (f != null && now - f.time() < STORE_LOOKUP_REUSE_MS) {
+                return CompletableFuture.completedFuture(f.nodes());
+            }
+        }
+        return findClosest(key).thenApply(nodes -> {
+            synchronized (storeLookups) {
+                storeLookups.put(key, new Found(nodes, now));
+            }
+            return nodes;
+        });
+    }
+
+    private void forgetLookup(Bytes32 key) {
+        synchronized (storeLookups) {
+            storeLookups.remove(key);
+        }
+    }
+
     /** As {@link #store}, and also tells when every one of the {@code k} nodes has answered. */
     public StoreProgress storeTracked(DataPacket packet) {
         Bytes32 key = keyOf(packet);
         StoreRequest check = new StoreRequest(Bytes32.ZERO, packet); // validates the packet type
         CompletableFuture<StoreResult> enough = new CompletableFuture<>();
         CompletableFuture<StoreResult> all = new CompletableFuture<>();
-        findClosest(key).whenComplete((nodes, e) -> {
+        closestForStore(key).whenComplete((nodes, e) -> {
             if (e != null) {
                 enough.completeExceptionally(e);
                 all.completeExceptionally(e);
@@ -361,6 +403,9 @@ public final class DhtNode implements AutoCloseable {
                     }
                 }
                 if (snapshot != null) {
+                    if (!snapshot.ok()) {
+                        forgetLookup(key); // the next try looks again
+                    }
                     enough.complete(snapshot);
                     if (last) {
                         all.complete(snapshot);

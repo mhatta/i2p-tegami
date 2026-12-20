@@ -151,6 +151,25 @@ class DhtNodeTest {
         assertTrue(slow.await(reader.dht().retrieveBundle(b.bkey())).isPresent());
     }
 
+    /** Stores under one key within a minute reuse the lookup: no F requests the second time. */
+    @Test
+    void storesUnderOneKeyReuseTheLookup() {
+        List<SimDht.Node> ns = network(30);
+        SimDht.Node from = ns.get(4);
+        CompositeSignature.PrivateKey id = CompositeSignature.generate(R);
+        KeyBundle b1 = TestPackets.bundle(id, sim.scheduler.now());
+        long s0 = from.messenger().stats().sent();
+        assertTrue(sim.await(from.dht().storeTracked(b1).all()).ok());
+        long first = from.messenger().stats().sent() - s0;
+        KeyBundle b2 = TestPackets.bundle(id, sim.scheduler.now() + 1000);
+        long s1 = from.messenger().stats().sent();
+        DhtNode.StoreResult r = sim.await(from.dht().storeTracked(b2).all());
+        long second = from.messenger().stats().sent() - s1;
+        assertTrue(r.ok());
+        assertEquals(r.nodes() - 1, second, "only the stores, no lookup (the node itself is one of them)");
+        assertTrue(first > second, first + " then " + second);
+    }
+
     @Test
     void newestBundleWins() {
         List<SimDht.Node> ns = network(25);
