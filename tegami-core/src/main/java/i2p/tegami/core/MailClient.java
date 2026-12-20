@@ -181,38 +181,42 @@ public final class MailClient implements AutoCloseable {
         if (signed && from == null) {
             throw new IllegalArgumentException("a signed mail needs an identity");
         }
-        return bundleFor(from, to).thenCompose(bundle -> {
-            List<Fragment> fragments;
-            Bytes32 mbx;
-            int pow;
-            boolean priv;
-            Bytes32 msid = Bytes32.random(random);
-            long now = scheduler.now();
-            long epoch = Protocol.epoch(now);
-            synchronized (this) {
-                Contact c = from == null ? null : account(from).contact(to);
-                priv = c != null && c.usesPrivateMailbox(config, now);
-                mbx = priv ? Mailboxes.pair(c.theirPair, epoch) : Mailboxes.pub(Bytes32.of(to.hash()), epoch);
-                pow = priv ? config.powFloor() : Math.max(bundle.pow(), config.powFloor());
-                Bytes32 pair = null;
-                if (signed) {
-                    if (c.myPair == null) {
-                        c.myPair = Bytes32.random(random);
-                        c.myPairFrom = epoch;
-                    }
-                    c.myPairGiven = now;
-                    pair = c.myPair;
-                }
-                byte[] filtered = HeaderFilter.outgoing(message, msid, now);
-                try {
-                    fragments = MessageCodec.encode(filtered, msid, Bytes32.of(to.hash()),
-                            signed ? from.signingKey() : null, pair, signed ? c.myPairFrom : 0, params,
-                            priv ? params.maxFragments() : params.pubMaxFragments(), random);
-                } catch (MailException e) {
-                    throw new CompletionException(e);
-                }
+        // The message is cut up before the key bundle is fetched: the cutting needs no bundle, and a
+        // message too large for its mailbox (MessageTooLargeException) fails here, at once.
+        List<Fragment> fragments;
+        Bytes32 mbx;
+        boolean priv;
+        Bytes32 msid = Bytes32.random(random);
+        long now = scheduler.now();
+        long epoch = Protocol.epoch(now);
+        synchronized (this) {
+            Contact c = from == null ? null : account(from).contact(to);
+            priv = c != null && c.usesPrivateMailbox(config, now);
+            mbx = priv ? Mailboxes.pair(c.theirPair, epoch) : Mailboxes.pub(Bytes32.of(to.hash()), epoch);
+            Bytes32 pair = null;
+            long pairFrom = 0;
+            if (signed) {
+                pair = c.myPair == null ? Bytes32.random(random) : c.myPair;
+                pairFrom = c.myPair == null ? epoch : c.myPairFrom;
+            }
+            byte[] filtered = HeaderFilter.outgoing(message, msid, now);
+            try {
+                fragments = MessageCodec.encode(filtered, msid, Bytes32.of(to.hash()),
+                        signed ? from.signingKey() : null, pair, pairFrom, params,
+                        priv ? params.maxFragments() : params.pubMaxFragments(), random);
+            } catch (MailException e) {
+                return CompletableFuture.failedFuture(e);
+            }
+            if (signed) {
+                c.myPair = pair;
+                c.myPairFrom = pairFrom;
+                c.myPairGiven = now;
                 save();
             }
+        }
+        boolean p = priv;
+        return bundleFor(from, to).thenCompose(bundle -> {
+            int pow = p ? config.powFloor() : Math.max(bundle.pow(), config.powFloor());
             // a few fragments at a time: faster than one by one, without a burst
             CompletableFuture<Void> chain = CompletableFuture.completedFuture(null);
             for (int i = 0; i < fragments.size(); i += PARALLEL_FRAGMENTS) {
@@ -225,7 +229,6 @@ public final class MailClient implements AutoCloseable {
                     return CompletableFuture.allOf(fs.toArray(new CompletableFuture<?>[0]));
                 });
             }
-            boolean p = priv;
             return chain.thenApply(v -> new SendResult(msid, fragments.size(), p));
         });
     }

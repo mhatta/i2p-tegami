@@ -69,8 +69,7 @@ final class MessageCodec {
         int rest = size - Fragment.FIXED_SIZE;
         long nfr = all.length <= first ? 1 : 1 + ((long) all.length - first + rest - 1) / rest;
         if (nfr > maxFragments) {
-            throw new MailException("message needs " + nfr + " fragments, at most " + maxFragments
-                    + " allowed here");
+            throw new MessageTooLargeException(nfr, maxFragments);
         }
         Bytes32 hash = MailHeader.messageHash(calg, all);
         MailHeader header = signer == null ? MailHeader.anonymous(recipient, all.length, hash)

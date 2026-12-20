@@ -245,6 +245,27 @@ class EngineTest {
         assertEquals(1, list(ok(a, "GET", "/sent", null, null)).size());
     }
 
+    /** Too large for the mailbox: refused at once, with a reason, and nothing recorded. */
+    @Test
+    void tooLargeIsRefusedAtOnce() throws Exception {
+        a = engine("a", "");
+        ok(a, "POST", "/setup", null, body("password", "correct horse"));
+        String alice = (String) map(ok(a, "POST", "/identities", null, body("name", "Alice"))).get("address");
+        byte[] ah = new byte[32];
+        R.nextBytes(ah);
+        String bob = i2p.tegami.crypto.Address.fromHash(ah).toString();
+        byte[] file = new byte[300_000];
+        R.nextBytes(file);
+        Object[] r = call(a, "POST", "/send", null, body("identity", alice, "to", bob, "text", "x", "signed", true,
+                "attachments", List.of(body("name", "big.bin", "data", Base64.getEncoder().encodeToString(file)))),
+                true);
+        assertEquals(413, r[0]);
+        String error = (String) map(r[1]).get("error");
+        assertTrue(error.startsWith("Too large for a first mail to this address"), error);
+        assertTrue(error.contains("at most 16"), error);
+        assertTrue(list(ok(a, "GET", "/sent", null, null)).isEmpty(), "no sent record");
+    }
+
     @Test
     void theApiWantsTheToken() throws Exception {
         a = engine("a", "");

@@ -5,6 +5,8 @@
 'use strict';
 
 const $ = (id) => document.getElementById(id);
+/** About what fits in MAX_FRAGMENTS (3000) fragments once Base64-encoded and compressed. */
+const MAX_ATTACHMENTS = 18 * 1024 * 1024;
 const state = { token: null, status: null, identities: [], identity: null, contacts: [], current: null };
 
 // ---- API
@@ -297,6 +299,13 @@ async function send(e) {
   const button = f.querySelector('button[type=submit]');
   button.disabled = true;
   try {
+    // the engine has the last word; this only saves reading files that cannot go (m6.md, MAX_FRAGMENTS)
+    let total = 0;
+    for (const file of f.elements.files.files) total += file.size;
+    if (total > MAX_ATTACHMENTS) {
+      throw new Error('Attachments are limited to about ' + (MAX_ATTACHMENTS >> 20) + ' MiB in total ('
+        + size(total) + ' chosen).');
+    }
     const attachments = [];
     for (const file of f.elements.files.files) {
       attachments.push({ name: file.name, type: file.type || 'application/octet-stream', data: await readFile(file) });

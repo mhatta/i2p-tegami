@@ -134,8 +134,13 @@ class GateATest {
 
         // 4. a 300 KB attachment: too large for a public mailbox, fine for a private one
         byte[] big = MessageCodecTest.random(300_000);
-        Throwable tooBig = net.failure(carol.send(null, b.address(), withAttachment("c", big), false));
-        assertInstanceOf(MailException.class, tooBig);
+        java.util.concurrent.CompletableFuture<MailClient.SendResult> refused =
+                carol.send(null, b.address(), withAttachment("c", big), false);
+        assertTrue(refused.isCompletedExceptionally(), "refused at once, before any lookup");
+        Throwable tooBig = net.failure(refused);
+        MessageTooLargeException e = assertInstanceOf(MessageTooLargeException.class, tooBig);
+        assertEquals(i2p.tegami.protocol.ProtocolParams.DEFAULT.pubMaxFragments(), e.allowed());
+        assertTrue(e.needed() > e.allowed());
         MailClient.SendResult r4 = net.await(alice.send(a, b.address(), withAttachment("Alice <a>", big), true));
         assertTrue(r4.privateMailbox());
         assertTrue(r4.fragments() > 16, "fragments: " + r4.fragments());

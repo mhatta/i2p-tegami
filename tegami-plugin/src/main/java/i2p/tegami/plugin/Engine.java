@@ -40,6 +40,7 @@ import i2p.tegami.core.LocalStore;
 import i2p.tegami.core.MailClient;
 import i2p.tegami.core.MailConfig;
 import i2p.tegami.core.MailException;
+import i2p.tegami.core.MessageTooLargeException;
 import i2p.tegami.core.ReceivedMessage;
 import i2p.tegami.crypto.Address;
 import i2p.tegami.crypto.store.KdfParameters;
@@ -583,12 +584,19 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
             Map<String, Object> rec) throws IOException {
         MailClient m = mail();
         Folders f = folders();
-        rec.put("time", scheduler.now());
-        rec.put("status", "sending");
-        rec.remove("error");
-        f.putSent(id, rec);
-        inFlight.add(id);
-        m.send(from, rcpt, message, signed).whenComplete((r, e) -> {
+        java.util.concurrent.CompletableFuture<MailClient.SendResult> sending;
+        synchronized (this) {
+            sending = m.send(from, rcpt, message, signed);
+            if (sending.isCompletedExceptionally()) {
+                refuseAtOnce(sending);
+            }
+            rec.put("time", scheduler.now());
+            rec.put("status", "sending");
+            rec.remove("error");
+            f.putSent(id, rec);
+            inFlight.add(id);
+        }
+        sending.whenComplete((r, e) -> {
             synchronized (this) {
                 // the record is written before the send stops counting as in flight: sent() must
                 // never see it "sending" and not in flight, or it would take it for interrupted
@@ -600,6 +608,45 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
             }
         });
         return id;
+    }
+
+    /**
+     * A send that failed before it started because the message does not fit
+     * its mailbox: an error for the request, no sent record.
+     */
+    private void refuseAtOnce(java.util.concurrent.CompletableFuture<MailClient.SendResult> sending) {
+        Throwable c;
+        try {
+            sending.join();
+            return;
+        } catch (java.util.concurrent.CompletionException e) {
+            c = e.getCause() == null ? e : e.getCause();
+        }
+        if (c instanceof MessageTooLargeException t) {
+            if (t.allowed() == params.pubMaxFragments()) {
+                throw new ApiException(413, "Too large for a first mail to this address (" + t.needed()
+                        + " fragments, at most " + t.allowed() + ", about " + approxKib(t.allowed())
+                        + " KiB). Once they have written to you with a signed mail, you can send up to "
+                        + approxMib(params.maxFragments()) + " MiB.");
+            }
+            throw new ApiException(413, "Too large: " + t.needed() + " fragments, at most " + t.allowed()
+                    + " (attachments up to about " + approxMib(t.allowed()) + " MiB).");
+        }
+        // anything else (no key bundle yet, say) is recorded as a failed send that can be retried
+    }
+
+    /**
+     * About how much of an already compressed attachment fits in
+     * {@code fragments}. Base64 adds a third and Deflate takes most of it
+     * back: the 18 MiB Measure run carried 6.5 KiB of attachment in each
+     * 6,970-byte fragment, about 95 %; this says 90 %.
+     */
+    private long approxKib(int fragments) {
+        return (long) fragments * params.fragmentSize() * 9 / 10 / 1024;
+    }
+
+    private long approxMib(int fragments) {
+        return approxKib(fragments) / 1024;
     }
 
     /** Records the outcome of a send; called under the engine's lock. */
