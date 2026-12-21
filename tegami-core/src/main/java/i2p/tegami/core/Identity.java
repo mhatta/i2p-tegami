@@ -69,7 +69,7 @@ public final class Identity {
         }
     }
 
-    private final String name;
+    private String name;
     private final CompositeSignature.PrivateKey signingKey;
     private final Address address;
     private final List<KemKey> keys = new ArrayList<>();
@@ -100,6 +100,18 @@ public final class Identity {
 
     public String name() {
         return name;
+    }
+
+    void setName(String name) {
+        this.name = name;
+    }
+
+    /** Overwrites the secret keys in memory, once the identity is deleted. */
+    void destroy() {
+        for (KemKey k : keys) {
+            k.erase();
+        }
+        signingKey.destroy();
     }
 
     public Address address() {

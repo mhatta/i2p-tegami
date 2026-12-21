@@ -25,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
@@ -199,6 +200,48 @@ class GateATest {
         KeyBundle current = net.await(net.nodes.get(5).retrieveBundle(KeyBundle.bkey(b.address().hash())))
                 .orElseThrow();
         assertFalse(java.util.Arrays.equals(firstKey, current.kemId()), "the DHT has the new bundle");
+    }
+
+    @Test
+    void identitiesCanBeRenamedAndDeleted() throws Exception {
+        MailNet net = new MailNet(NetworkConditions.PERFECT, 24, 8, MailConfig.DEFAULT.withPow(4, 0));
+        MailClient alice = net.client(tmp.resolve("alice"), 0);
+        MailClient bob = net.client(tmp.resolve("bob"), 1);
+        Identity a = alice.createIdentity("Alice");
+        Identity b = bob.createIdentity("Bob");
+        Identity work = bob.createIdentity("Work");
+        net.await(bob.publishBundle(b));
+        net.await(bob.publishBundle(work));
+        net.await(alice.send(a, b.address(), text("to bob", "one"), true));
+        net.await(alice.send(a, work.address(), text("to work", "two"), true));
+        assertEquals(1, net.await(bob.poll(b)).size());
+        assertEquals(1, net.await(bob.poll(work)).size());
+
+        bob.renameIdentity(b, "Bob H.");
+        bob.deleteIdentity(work);
+        assertEquals(List.of("Bob H."), bob.identities().stream().map(Identity::name).toList());
+        assertEquals(1, bob.messages(b).size(), "the other identity's mail stays");
+        assertTrue(work.keys().stream().allMatch(k -> k.seed() == null || isZero(k.seed())), "keys erased");
+
+        // as saved
+        MailClient again = net.reopen(tmp.resolve("bob"), 1);
+        assertEquals(List.of("Bob H."), again.identities().stream().map(Identity::name).toList());
+        assertEquals(1, again.messages(again.identities().get(0)).size());
+        String owner = work.ah().toHex().substring(0, 16);
+        try (java.util.stream.Stream<Path> files = java.nio.file.Files.walk(tmp.resolve("bob"))) {
+            assertTrue(files.noneMatch(f -> f.getFileName().toString().startsWith(owner)),
+                    "no file of the deleted identity is left");
+        }
+        assertThrows(IllegalArgumentException.class, () -> bob.renameIdentity(work, "x"));
+    }
+
+    private static boolean isZero(byte[] b) {
+        for (byte x : b) {
+            if (x != 0) {
+                return false;
+            }
+        }
+        return true;
     }
 
     @Test

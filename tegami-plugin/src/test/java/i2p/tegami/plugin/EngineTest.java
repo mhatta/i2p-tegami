@@ -267,6 +267,32 @@ class EngineTest {
     }
 
     @Test
+    void identitiesAreRenamedAndDeletedThroughTheApi() throws Exception {
+        a = engine("a", "");
+        ok(a, "POST", "/setup", null, body("password", "correct horse"));
+        String alice = (String) map(ok(a, "POST", "/identities", null, body("name", "Alice"))).get("address");
+        String work = (String) map(ok(a, "POST", "/identities", null, body("name", "Work"))).get("address");
+
+        assertEquals("Alice H.", map(ok(a, "POST", "/identities/rename", null,
+                body("identity", alice, "name", "  Alice H. "))).get("name"));
+        assertEquals(400, call(a, "POST", "/identities/rename", null, body("identity", alice, "name", " "), true)[0]);
+        assertEquals(404, call(a, "POST", "/identities/rename", null, body("identity", "tg1nothing", "name", "x"),
+                true)[0]);
+
+        ok(a, "POST", "/identities/delete", null, body("identity", work));
+        List<Map<String, Object>> ids = list(ok(a, "GET", "/identities", null, null));
+        assertEquals(1, ids.size());
+        assertEquals("Alice H.", ids.get(0).get("name"));
+        assertEquals(404, call(a, "GET", "/messages", "identity=" + work, null, true)[0]);
+        assertEquals(404, call(a, "POST", "/identities/delete", null, body("identity", work), true)[0]);
+
+        // the new name is kept across a lock
+        ok(a, "POST", "/lock", null, null);
+        ok(a, "POST", "/unlock", null, body("password", "correct horse"));
+        assertEquals("Alice H.", list(ok(a, "GET", "/identities", null, null)).get(0).get("name"));
+    }
+
+    @Test
     void theApiWantsTheToken() throws Exception {
         a = engine("a", "");
         assertEquals(200, call(a, "GET", "/status", null, null, false)[0]);

@@ -421,6 +421,40 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
         publish(mail(), identity(address));
     }
 
+    void renameIdentity(String address, String name) {
+        mail().renameIdentity(identity(address), name);
+    }
+
+    /**
+     * Deletes an identity from this device (see MailClient.deleteIdentity).
+     * Refused while mail is being fetched, or a mail from it is being sent;
+     * its sent copies stay.
+     */
+    void deleteIdentity(String address) throws IOException {
+        Identity id = identity(address);
+        MailClient m = mail();
+        Folders f = folders();
+        String prefix = id.address().toString() + "_";
+        synchronized (this) {
+            if (!checking.isDone()) {
+                throw new ApiException(409, "mail is being fetched; try again when it is done");
+            }
+            for (String sid : inFlight) {
+                Map<String, Object> rec = f.sent(sid);
+                if (rec != null && id.address().toString().equals(rec.get("from"))) {
+                    throw new ApiException(409, "a mail from this identity is still being sent");
+                }
+            }
+            m.deleteIdentity(id);
+            summaries.keySet().removeIf(k -> k.startsWith(prefix));
+        }
+        for (String k : f.seen()) {
+            if (k.startsWith(prefix)) {
+                f.setSeen(k, false);
+            }
+        }
+    }
+
     // ---- received mail
 
     /** Summaries of the messages of an identity, newest first. */

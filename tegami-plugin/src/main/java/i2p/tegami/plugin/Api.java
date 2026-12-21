@@ -47,6 +47,7 @@ import i2p.tegami.crypto.InvalidAddressException;
  * POST /unlock {password}   POST /lock
  * GET  /identities                     POST /identities {name}
  * POST /identities/publish {identity}
+ * POST /identities/rename {identity, name}   POST /identities/delete {identity}
  * GET  /contacts   POST /contacts {name, address}   POST /contacts/delete {address}
  * GET  /messages?identity=A            summaries, newest first
  * GET  /message?identity=A&amp;id=M        headers, text, attachments
@@ -108,11 +109,18 @@ final class Api {
                     result = l;
                 }
                 case "POST /identities" -> {
-                    String name = str(json(body), "name", true).strip();
-                    if (name.isEmpty() || name.length() > 64) {
-                        throw new ApiException(400, "a name of 1 to 64 characters is needed");
-                    }
-                    result = identity(engine.createIdentity(name));
+                    result = identity(engine.createIdentity(name(str(json(body), "name", true))));
+                }
+                case "POST /identities/rename" -> {
+                    Map<String, Object> j = json(body);
+                    String name = name(str(j, "name", true));
+                    String address = str(j, "identity", true);
+                    engine.renameIdentity(address, name);
+                    result = identity(engine.identity(address));
+                }
+                case "POST /identities/delete" -> {
+                    engine.deleteIdentity(str(json(body), "identity", true));
+                    result = Map.of("ok", true);
                 }
                 case "POST /identities/publish" -> {
                     engine.republish(str(json(body), "identity", true));
@@ -214,6 +222,15 @@ final class Api {
         String text = str(j, "text", false);
         return engine.send(from, str(j, "to", true), subject == null ? "" : subject, text == null ? "" : text, atts,
                 Boolean.TRUE.equals(j.get("signed")));
+    }
+
+    /** An identity's name: 1 to 64 characters, trimmed. */
+    private static String name(String raw) {
+        String name = raw.strip();
+        if (name.isEmpty() || name.length() > 64) {
+            throw new ApiException(400, "a name of 1 to 64 characters is needed");
+        }
+        return name;
     }
 
     private static Map<String, Object> identity(Identity id) {

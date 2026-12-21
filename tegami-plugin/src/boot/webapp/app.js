@@ -173,7 +173,45 @@ function renderIdentities() {
       el('button', { class: 'quiet', onclick: async () => {
         await api('POST', '/identities/publish', { identity: i.address });
         notice('Publishing the key bundle of ' + i.name + ' again.');
-      } }, 'Publish again')))));
+      } }, 'Publish again'),
+      el('button', { class: 'quiet', onclick: () => renameIdentity(i) }, 'Rename'),
+      el('button', { class: 'danger', onclick: () => deleteIdentity(i) }, 'Delete')))));
+}
+
+async function renameIdentity(i) {
+  const name = prompt('New name for ' + i.name + '. The address stays the same; the name shows here and in '
+    + 'the From of mail you send from now on.', i.name);
+  if (name === null || name.trim() === '' || name.trim() === i.name) return;
+  try {
+    await api('POST', '/identities/rename', { identity: i.address, name: name.trim() });
+  } catch (e) {
+    notice(e.message);
+    return;
+  }
+  await loadIdentities();
+  renderIdentities();
+}
+
+async function deleteIdentity(i) {
+  const typed = prompt('Delete ' + i.name + ' (' + i.mailAddress + ') from this computer?\n\n'
+    + 'Its keys and the mail it received are erased, and the address can never be used again. '
+    + 'Its key bundle stays on the network until it expires (up to 30 days): mail sent to it '
+    + 'until then cannot be read by anyone. Mail you sent from it stays under Sent.\n\n'
+    + 'Type the name of the identity to delete it:');
+  if (typed === null) return;
+  if (typed.trim() !== i.name) {
+    notice('The name did not match; nothing was deleted.');
+    return;
+  }
+  try {
+    await api('POST', '/identities/delete', { identity: i.address });
+  } catch (e) {
+    notice(e.message);
+    return;
+  }
+  notice(i.name + ' was deleted.');
+  await loadIdentities();
+  renderIdentities();
 }
 
 // ---- contacts

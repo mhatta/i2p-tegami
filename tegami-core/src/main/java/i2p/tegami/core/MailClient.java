@@ -138,6 +138,34 @@ public final class MailClient implements AutoCloseable {
         return out;
     }
 
+    /** Gives an identity another name; it only shows locally and in the From of mail sent later. */
+    public synchronized void renameIdentity(Identity id, String name) {
+        account(id).identity.setName(name);
+        save();
+    }
+
+    /**
+     * Deletes an identity from this device: its keys, its contacts and
+     * mailbox state, and its received mail. Its key bundle stays in the DHT
+     * until it expires (spec 5: v1 cannot revoke one), so mail may still be
+     * sent to it until then, which nobody can read. Not to be called while
+     * mail of this identity is being sent or fetched.
+     */
+    public synchronized void deleteIdentity(Identity id) throws IOException {
+        MailState.Account a = account(id);
+        state.accounts.remove(a);
+        save();
+        String owner = owner(id);
+        for (String dir : List.of("mail", "pending")) {
+            for (String n : store.list(dir)) {
+                if (n.startsWith(dir + "/" + owner + "_")) {
+                    store.delete(n);
+                }
+            }
+        }
+        a.identity.destroy();
+    }
+
     private MailState.Account account(Identity id) {
         MailState.Account a = state.account(id.address());
         if (a == null) {
