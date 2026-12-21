@@ -39,12 +39,18 @@ import i2p.tegami.transport.i2cp.I2cpConfig;
  * i2cp.option.inbound.length = 3     (any I2CP session option, passed through)
  * data.dir = data
  * builtin.nodes = builtin-nodes.txt
- * admin.port = 7660                  (0 = off; always 127.0.0.1)
+ * admin.port = 7673                  (0 = off; always 127.0.0.1)
  * send.rate = 0                      (KiB/s of outgoing datagrams; 0 = no limit)
  * </pre>
  */
 public record NodeConfig(I2cpConfig i2cp, Path dataDir, Path builtinNodes, int adminPort, int sendRateKiB) {
     static final String OPTION_PREFIX = "i2cp.option.";
+    /**
+     * The admin interface's default port, in the range I2P keeps for plugins
+     * (7672-7679; 7672 is Railroad's). 7660 was used before, but Java I2P's
+     * POP3 proxy listens there.
+     */
+    public static final int DEFAULT_ADMIN_PORT = 7673;
 
     public static NodeConfig load(Path file) throws IOException {
         Properties p = new Properties();
@@ -67,7 +73,7 @@ public record NodeConfig(I2cpConfig i2cp, Path dataDir, Path builtinNodes, int a
             I2cpConfig i2cp = new I2cpConfig(hostPort.host(), hostPort.port(), options);
             Path data = base.resolve(p.getProperty("data.dir", "data").strip());
             Path builtins = base.resolve(p.getProperty("builtin.nodes", "builtin-nodes.txt").strip());
-            int admin = Integer.parseInt(p.getProperty("admin.port", "7660").strip());
+            int admin = Integer.parseInt(p.getProperty("admin.port", String.valueOf(DEFAULT_ADMIN_PORT)).strip());
             if (admin < 0 || admin > 65535) {
                 throw new IllegalArgumentException("admin.port out of range: " + admin);
             }

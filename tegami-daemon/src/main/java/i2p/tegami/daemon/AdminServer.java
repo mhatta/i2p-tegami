@@ -21,8 +21,10 @@ package i2p.tegami.daemon;
 
 import java.io.IOException;
 import java.io.OutputStream;
+import java.net.BindException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
@@ -50,12 +52,35 @@ final class AdminServer implements AutoCloseable {
     });
 
     AdminServer(int port, Map<String, Supplier<String>> routes) throws IOException {
-        server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), 8);
+        try {
+            server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), 8);
+        } catch (BindException e) {
+            throw inUse(port, e);
+        }
         for (Map.Entry<String, Supplier<String>> e : routes.entrySet()) {
             server.createContext(e.getKey(), x -> answer(x, e.getKey(), e.getValue()));
         }
         server.setExecutor(executor);
         server.start();
+    }
+
+    /**
+     * Fails if the port cannot be had on 127.0.0.1, so that a node does not
+     * build its tunnels first and then stop.
+     */
+    static void checkFree(int port) throws IOException {
+        // the platform's default SO_REUSEADDR, as for the server itself: on
+        // Windows, setting it would let the bind succeed on a port in use
+        try (ServerSocket s = new ServerSocket()) {
+            s.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), port));
+        } catch (BindException e) {
+            throw inUse(port, e);
+        }
+    }
+
+    private static IOException inUse(int port, BindException e) {
+        return new IOException("admin.port " + port + " on 127.0.0.1 is in use by another program; "
+                + "set another admin.port in the configuration, or 0 to turn the admin interface off", e);
     }
 
     int port() {

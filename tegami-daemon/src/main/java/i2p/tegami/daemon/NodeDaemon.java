@@ -112,8 +112,17 @@ public final class NodeDaemon implements AutoCloseable {
     /** Opens the I2CP session and starts the node. */
     public static NodeDaemon start(NodeConfig config) throws IOException, TransportException {
         Files.createDirectories(config.dataDir());
+        if (config.adminPort() != 0) {
+            AdminServer.checkFree(config.adminPort());
+        }
         Transport t = I2cpTransport.open(config.i2cp(), config.dataDir().resolve("node.key"));
-        NodeDaemon d = new NodeDaemon(config, new RealScheduler(4), t, ProtocolParams.DEFAULT);
+        NodeDaemon d;
+        try {
+            d = new NodeDaemon(config, new RealScheduler(4), t, ProtocolParams.DEFAULT);
+        } catch (IOException | RuntimeException e) {
+            t.close();
+            throw e;
+        }
         d.run();
         return d;
     }

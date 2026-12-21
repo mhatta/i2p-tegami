@@ -25,6 +25,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.io.StringReader;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -74,6 +77,7 @@ class NodeDaemonTest {
         NodeConfig d = config("", tmp);
         assertEquals(0, d.sendRateKiB(), "no limit by default");
         assertEquals(7654, d.i2cp().port());
+        assertEquals(7673, d.adminPort(), "not 7660, Java I2P's POP3 proxy");
         assertEquals(tmp.resolve("data"), d.dataDir());
         assertThrows(IOException.class, () -> config("i2cp = nonsense\n", tmp));
         assertThrows(IOException.class, () -> config("admin.port = 70000\n", tmp));
@@ -144,6 +148,20 @@ class NodeDaemonTest {
             assertEquals(404, h.send(HttpRequest.newBuilder(URI.create(u + "x")).build(),
                     HttpResponse.BodyHandlers.ofString()).statusCode());
         }
+    }
+
+    @Test
+    void anAdminPortInUseIsReportedBeforeAnythingStarts() throws Exception {
+        int port;
+        try (ServerSocket other = new ServerSocket()) {
+            other.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0));
+            port = other.getLocalPort();
+            IOException e = assertThrows(IOException.class, () -> AdminServer.checkFree(port));
+            assertTrue(e.getMessage().startsWith("admin.port " + port + " on 127.0.0.1 is in use"), e.getMessage());
+            IOException f = assertThrows(IOException.class, () -> new AdminServer(port, Map.of()));
+            assertEquals(e.getMessage(), f.getMessage());
+        }
+        AdminServer.checkFree(port);
     }
 
     @Test

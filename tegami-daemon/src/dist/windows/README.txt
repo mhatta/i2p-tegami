@@ -44,7 +44,7 @@ this package was unpacked (for example C:\Program Files\tegami-node).
 
    The log is in %ProgramData%\tegami-node\logs, the node's destination
    in %ProgramData%\tegami-node\data\destination.txt, and the status on
-   http://127.0.0.1:7660/status.
+   http://127.0.0.1:7673/status.
 
 To update: stop the service, replace this package's files (keep the
 "windows" directory's tegami-node-service.exe), start the service. The
