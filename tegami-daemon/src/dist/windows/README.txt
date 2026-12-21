@@ -14,6 +14,30 @@ Trying it out
 The node prints its destination, keeps its data in conf\data and stops
 with Ctrl+C. `tegami-node.exe --version` prints the version.
 
+Running it in the background
+----------------------------
+
+To keep the node running after the terminal is closed (like "&" with
+nohup on Linux), start it from PowerShell without a window, in the
+directory where this package was unpacked:
+
+    New-Item -ItemType Directory -Force logs | Out-Null
+    Start-Process -FilePath .\tegami-node.exe `
+        -ArgumentList '--config','conf\tegami.conf' `
+        -WorkingDirectory $PWD -WindowStyle Hidden `
+        -RedirectStandardOutput logs\out.log -RedirectStandardError logs\err.log
+
+The node runs in a console of its own, so closing the terminal does not
+stop it. Its log is in logs\err.log. Stop it with
+
+    Stop-Process -Name tegami-node
+
+This ends the process at once: the node does not save its peers or close
+its I2P session as it does on Ctrl+C (it saves its peers every ten
+minutes anyway, and node.key is not affected). The node also stops when
+you sign out of Windows; to keep it running across sign-outs and
+restarts, run it as a service (below).
+
 Running it as a service
 -----------------------
 
