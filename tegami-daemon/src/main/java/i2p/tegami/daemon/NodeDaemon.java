@@ -303,15 +303,25 @@ public final class NodeDaemon implements AutoCloseable {
         if (stats[0] != null) {
             stats[0].cancel();
         }
-        savePeers();
+        // each step on its own: whatever fails, the I2CP session is closed,
+        // or it would stay in the router (and in its local tunnels) for good
+        quietly("saving the peers", this::savePeers);
         if (admin != null) {
-            admin.close();
+            quietly("closing the admin interface", admin::close);
         }
-        dht.close();
-        messenger.close();
-        transport.close();
+        quietly("closing the DHT node", dht::close);
+        quietly("closing the messenger", messenger::close);
+        quietly("closing the I2CP session", transport::close);
         if (scheduler instanceof RealScheduler r) {
-            r.close();
+            quietly("stopping the scheduler", r::close);
+        }
+    }
+
+    private static void quietly(String what, Runnable step) {
+        try {
+            step.run();
+        } catch (RuntimeException | LinkageError e) {
+            LOG.log(System.Logger.Level.WARNING, "error " + what, e);
         }
     }
 }

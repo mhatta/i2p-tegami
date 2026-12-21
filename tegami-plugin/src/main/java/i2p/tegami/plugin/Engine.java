@@ -712,7 +712,12 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
                 return;
             }
             closed = true;
-            lock();
+            try {
+                lock();
+            } catch (RuntimeException | LinkageError e) {
+                // the node below must be closed whatever happens here
+                LOG.log(System.Logger.Level.WARNING, "error closing the mail store", e);
+            }
             n = node;
             node = null;
             c = connecting;
