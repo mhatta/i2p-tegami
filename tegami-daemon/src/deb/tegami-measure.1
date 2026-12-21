@@ -1,0 +1,56 @@
+.TH TEGAMI-MEASURE 1 "" "I2P-Tegami" "User Commands"
+.SH NAME
+tegami-measure \- measurements for the I2P-Tegami test network
+.SH SYNOPSIS
+.B tegami-measure pow
+.RB [ \-\-min\-bits
+.IR N ]
+.RB [ \-\-max\-bits
+.IR N ]
+.RB [ \-\-samples
+.IR N ]
+.br
+.B tegami-measure datagram
+.B \-\-from
+.I HOST:PORT
+.B \-\-to
+.I HOST:PORT
+.RB [ \-\-sizes
+.IR LIST ]
+.RB [ \-\-count
+.IR N ]
+.RB [ \-\-interval\-ms
+.IR N ]
+.RB [ \-\-wait\-s
+.IR N ]
+.br
+.B tegami-measure dht
+.B \-\-i2cp
+.I HOST:PORT[,HOST:PORT...]
+.RB [ \-\-nodes
+.IR N ]
+.RB [ \-\-items
+.IR N ]
+.RB [ \-\-kill
+.IR N ]
+.SH DESCRIPTION
+.B tegami-measure
+runs the measurements used to choose the protocol's values and prints a
+report in Markdown:
+.B pow
+times the proof of work on this machine,
+.B datagram
+measures the reach and delay of datagrams by size between two I2CP
+routers, and
+.B dht
+measures losses in a small DHT whose nodes leave one by one.
+.SH OPTIONS
+.TP
+.B \-\-zero\-hop
+Zero-hop tunnels, for testing on one machine only.
+.TP
+.BI \-\-out " FILE"
+Append the report to
+.IR FILE .
+.SH SEE ALSO
+.BR tegami-node (1)

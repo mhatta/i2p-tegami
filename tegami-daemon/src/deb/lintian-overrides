@@ -1,0 +1,4 @@
+# Built outside the Debian archive, so there is no ITP bug to close.
+tegami-node: initial-upload-closes-no-bugs
+# The built-in nodes list is data the node reads, not documentation.
+tegami-node: package-contains-documentation-outside-usr-share-doc [usr/share/tegami-node/builtin-nodes.txt]

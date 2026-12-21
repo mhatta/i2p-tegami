@@ -1,0 +1,15 @@
+#!/bin/sh
+# tegami-measure from the tegami-node package: the jars in /usr/share/tegami-node/lib
+set -e
+CP=
+for j in /usr/share/tegami-node/lib/*.jar; do
+	CP="${CP:+$CP:}$j"
+done
+if [ -n "$JAVA_HOME" ]; then
+	JAVA="$JAVA_HOME/bin/java"
+else
+	JAVA=java
+fi
+# JAVA_OPTS is split into words on purpose
+# shellcheck disable=SC2086
+exec "$JAVA" $JAVA_OPTS -cp "$CP" i2p.tegami.daemon.MeasureMain "$@"

@@ -26,6 +26,16 @@ jobs:
         with:
           name: test-reports
           path: '**/build/reports/tests/'
+      - name: Debian package
+        run: |
+          ./gradlew --no-daemon :tegami-daemon:deb
+          sudo apt-get update -q
+          sudo apt-get install -y -q lintian
+          lintian --fail-on error,warning --pedantic tegami-daemon/build/distributions/*.deb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tegami-node-deb
+          path: tegami-daemon/build/distributions/tegami-node_*_all.deb
 
   windows:
     # The tests on Windows, and the node with its own Java runtime for Windows

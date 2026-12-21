@@ -6,7 +6,18 @@
 //   tegami-daemon/build/install/tegami-node/bin/tegami-node --config tegami.conf
 //   tegami-daemon/build/install/tegami-node/bin/tegami-measure pow
 //   ./gradlew :tegami-daemon:nodePackage    with its own Java runtime, below
+//   ./gradlew :tegami-daemon:deb            a .deb for Debian and Ubuntu, below
 
+import java.io.ByteArrayOutputStream
+import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermissions
+import java.security.MessageDigest
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import java.util.zip.Deflater
+import java.util.zip.GZIPOutputStream
 import javax.inject.Inject
 import org.gradle.process.ExecOperations
 import org.gradle.work.DisableCachingByDefault
@@ -179,4 +190,148 @@ val nodePackage by tasks.registering(Zip::class) {
             }
         }
     }
+}
+
+// A .deb for Debian and Ubuntu (docs/milestones/m5.md): the node's jars and
+// the two libraries it uses (I2P core, Bouncy Castle) in
+// /usr/share/tegami-node/lib, Java from the system, a systemd service run as
+// the user tegami. Not a package for the Debian archive, which would depend
+// on Debian's libraries instead of carrying them. Needs dpkg-deb, so it is
+// not part of assemble; CI builds it and runs lintian.
+//
+//   ./gradlew :tegami-daemon:deb
+//   -> build/distributions/tegami-node_VERSION_all.deb
+
+@DisableCachingByDefault(because = "quick to build, and needs dpkg-deb")
+abstract class DebPackage @Inject constructor(
+    private val exec: ExecOperations,
+    private val fs: FileSystemOperations,
+) : DefaultTask() {
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val libDir: DirectoryProperty
+
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val debDir: DirectoryProperty
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val builtinNodes: RegularFileProperty
+
+    @get:Input
+    abstract val debVersion: Property<String>
+
+    @get:Input
+    abstract val sourceDateEpoch: Property<String>
+
+    @get:OutputFile
+    abstract val debFile: RegularFileProperty
+
+    @get:Internal
+    abstract val treeDir: DirectoryProperty
+
+    @TaskAction
+    fun run() {
+        val tree = treeDir.get().asFile
+        fs.delete { delete(tree) }
+        val src = debDir.get().asFile
+        fun put(from: File, to: String, mode: String = "rw-r--r--", gzip: Boolean = false) {
+            val dest = File(tree, to)
+            dest.parentFile.mkdirs()
+            if (gzip) {
+                // no name and no time in the header (gzip -9n)
+                dest.outputStream().use { out ->
+                    object : GZIPOutputStream(out) {
+                        init {
+                            def.setLevel(Deflater.BEST_COMPRESSION)
+                        }
+                    }.use { it.write(from.readBytes()) }
+                }
+                // header as gzip -9n writes it: "maximum compression", Unix
+                val bytes = dest.readBytes()
+                bytes[8] = 2
+                bytes[9] = 3
+                dest.writeBytes(bytes)
+            } else {
+                from.copyTo(dest, overwrite = true)
+            }
+            Files.setPosixFilePermissions(dest.toPath(), PosixFilePermissions.fromString(mode))
+        }
+        val exe = "rwxr-xr-x"
+        libDir.get().asFile.listFiles()!!.filter { it.name.endsWith(".jar") }.sorted().forEach {
+            put(it, "usr/share/tegami-node/lib/" + it.name)
+        }
+        put(File(src, "tegami-node"), "usr/bin/tegami-node", exe)
+        put(File(src, "tegami-measure"), "usr/bin/tegami-measure", exe)
+        put(File(src, "tegami.conf"), "etc/tegami/tegami.conf")
+        put(File(src, "tegami-node.service"), "usr/lib/systemd/system/tegami-node.service")
+        put(builtinNodes.get().asFile, "usr/share/tegami-node/builtin-nodes.txt")
+        put(File(src, "tegami-node.1"), "usr/share/man/man1/tegami-node.1.gz", gzip = true)
+        put(File(src, "tegami-measure.1"), "usr/share/man/man1/tegami-measure.1.gz", gzip = true)
+        put(File(src, "copyright"), "usr/share/doc/tegami-node/copyright")
+        put(File(src, "lintian-overrides"), "usr/share/lintian/overrides/tegami-node")
+        val version = debVersion.get()
+        val date = DateTimeFormatter.ofPattern("EEE, dd MMM yyyy HH:mm:ss Z", Locale.ROOT).format(
+            Instant.ofEpochSecond(sourceDateEpoch.get().toLong()).atOffset(ZoneOffset.UTC))
+        val changelog = File(temporaryDir, "changelog.Debian")
+        changelog.writeText("tegami-node ($version) unstable; urgency=medium\n\n" +
+            "  * Built from the upstream sources; see the project's history for changes.\n\n" +
+            " -- Masayuki Hatta <mhatta@mhatta.org>  $date\n", Charsets.UTF_8)
+        put(changelog, "usr/share/doc/tegami-node/changelog.Debian.gz", gzip = true)
+
+        // DEBIAN/: md5sums and Installed-Size over everything put so far
+        val files = tree.walkTopDown().filter { it.isFile }.sortedBy { it.relativeTo(tree).path }.toList()
+        val md5 = files.joinToString("") { f ->
+            val d = MessageDigest.getInstance("MD5").digest(f.readBytes()).joinToString("") { "%02x".format(it) }
+            "$d  ${f.relativeTo(tree).path}\n"
+        }
+        val dirs = tree.walkTopDown().count { it.isDirectory } - 1
+        val sizeKiB = files.sumOf { (it.length() + 1023) / 1024 } + dirs
+        val control = File(src, "control").readText()
+            .replace("@VERSION@", version).replace("@SIZE@", sizeKiB.toString())
+        File(tree, "DEBIAN").mkdirs()
+        File(tree, "DEBIAN/control").writeText(control, Charsets.UTF_8)
+        File(tree, "DEBIAN/md5sums").writeText(md5, Charsets.UTF_8)
+        put(File(src, "conffiles"), "DEBIAN/conffiles")
+        for (script in listOf("postinst", "prerm", "postrm")) {
+            put(File(src, script), "DEBIAN/$script", exe)
+        }
+        for (f in listOf("DEBIAN/control", "DEBIAN/md5sums")) {
+            Files.setPosixFilePermissions(File(tree, f).toPath(), PosixFilePermissions.fromString("rw-r--r--"))
+        }
+        tree.walkTopDown().filter { it.isDirectory }.forEach {
+            Files.setPosixFilePermissions(it.toPath(), PosixFilePermissions.fromString("rwxr-xr-x"))
+        }
+
+        val out = debFile.get().asFile
+        out.parentFile.mkdirs()
+        exec.exec {
+            executable = "dpkg-deb"
+            // file times are clamped to SOURCE_DATE_EPOCH: the same commit gives the same .deb
+            environment("SOURCE_DATE_EPOCH", sourceDateEpoch.get())
+            args("--root-owner-group", "-Zxz", "--build", tree.absolutePath, out.absolutePath)
+        }
+    }
+}
+
+// Debian versions sort "~" before anything, so a snapshot comes before its release.
+val debianVersion = project.version.toString().replace("-SNAPSHOT", "~snapshot") + "-1"
+
+val deb by tasks.registering(DebPackage::class) {
+    description = "A .deb of the node for Debian and Ubuntu (needs dpkg-deb)."
+    group = "distribution"
+    dependsOn(tasks.installDist)
+    libDir.set(layout.buildDirectory.dir("install/tegami-node/lib"))
+    debDir.set(layout.projectDirectory.dir("src/deb"))
+    builtinNodes.set(rootProject.layout.projectDirectory.file("tegami-plugin/src/plugin/builtin-nodes.txt"))
+    debVersion.set(debianVersion)
+    // the time of the last commit, unless given
+    sourceDateEpoch.set(providers.environmentVariable("SOURCE_DATE_EPOCH").orElse(
+        providers.exec {
+            commandLine("git", "log", "-1", "--format=%ct")
+            isIgnoreExitValue = true
+        }.standardOutput.asText.map { it.trim().ifEmpty { "1767225600" } }))
+    debFile.set(layout.buildDirectory.file("distributions/tegami-node_${debianVersion}_all.deb"))
+    treeDir.set(layout.buildDirectory.dir("deb/tree"))
 }

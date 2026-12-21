@@ -1,0 +1,20 @@
+Package: tegami-node
+Version: @VERSION@
+Architecture: all
+Maintainer: Masayuki Hatta <mhatta@mhatta.org>
+Installed-Size: @SIZE@
+Depends: default-jre-headless (>= 2:1.17) | java17-runtime-headless, adduser
+Recommends: i2pd | i2p
+Section: net
+Priority: optional
+Homepage: https://github.com/mhatta/i2p-tegami
+Description: I2P-Tegami node: stores and serves anonymous mail packets over I2P
+ I2P-Tegami is an anonymous, end-to-end encrypted mail system over the I2P
+ network, the successor of I2P-Bote. This package is the headless node,
+ which keeps encrypted packets for others in a distributed hash table. It
+ holds no mail and no identities of its own.
+ .
+ The node needs an I2P router with I2CP enabled (i2pd or Java I2P).
+ .
+ This package carries the Java libraries it uses (I2P's core library and
+ Bouncy Castle) instead of depending on Debian's.

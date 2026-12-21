@@ -1,0 +1,24 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = "remove" ] && [ -d /run/systemd/system ]; then
+	systemctl --system daemon-reload >/dev/null || true
+fi
+
+if [ "$1" = "remove" ] && command -v deb-systemd-helper >/dev/null; then
+	deb-systemd-helper mask 'tegami-node.service' >/dev/null || true
+fi
+
+if [ "$1" = "purge" ]; then
+	if command -v deb-systemd-helper >/dev/null; then
+		deb-systemd-helper purge 'tegami-node.service' >/dev/null || true
+		deb-systemd-helper unmask 'tegami-node.service' >/dev/null || true
+	fi
+	# The node's key decides its I2P destination; a built-in node that
+	# loses it loses its place in every built-in nodes list. Keep it.
+	if [ -d /var/lib/tegami-node ]; then
+		echo "tegami-node: /var/lib/tegami-node (with the node's key node.key) was kept; delete it by hand if it is no longer needed." >&2
+	fi
+fi
+
+exit 0

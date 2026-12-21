@@ -1,0 +1,35 @@
+[Unit]
+Description=I2P-Tegami node
+Documentation=man:tegami-node(1)
+After=network-online.target i2p.service i2pd.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=tegami
+Group=tegami
+ExecStart=/usr/bin/tegami-node --config /etc/tegami/tegami.conf
+Restart=on-failure
+RestartSec=30
+Environment=JAVA_OPTS=-Xmx256m
+StateDirectory=tegami-node
+StateDirectoryMode=0700
+
+# Hardening: the node needs its data directory and the network, nothing else.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+# the JVM compiles code at run time, so it needs writable and executable memory
+MemoryDenyWriteExecute=no
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

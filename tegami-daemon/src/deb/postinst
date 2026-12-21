@@ -1,0 +1,30 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = "configure" ]; then
+	if ! getent passwd tegami >/dev/null; then
+		adduser --system --group --quiet --home /var/lib/tegami-node \
+			--no-create-home --gecos "I2P-Tegami node" tegami
+	fi
+fi
+
+# as dh_installsystemd would write it
+if [ "$1" = "configure" ] || [ "$1" = "abort-upgrade" ] || [ "$1" = "abort-deconfigure" ] || [ "$1" = "abort-remove" ]; then
+	deb-systemd-helper unmask 'tegami-node.service' >/dev/null || true
+	if deb-systemd-helper --quiet was-enabled 'tegami-node.service'; then
+		deb-systemd-helper enable 'tegami-node.service' >/dev/null || true
+	else
+		deb-systemd-helper update-state 'tegami-node.service' >/dev/null || true
+	fi
+	if [ -z "${DPKG_ROOT:-}" ] && [ -d /run/systemd/system ]; then
+		systemctl --system daemon-reload >/dev/null || true
+		if [ -n "$2" ]; then
+			_action=restart
+		else
+			_action=start
+		fi
+		deb-systemd-invoke $_action 'tegami-node.service' >/dev/null || true
+	fi
+fi
+
+exit 0

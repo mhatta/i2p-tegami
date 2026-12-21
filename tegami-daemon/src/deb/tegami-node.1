@@ -1,0 +1,62 @@
+.TH TEGAMI-NODE 1 "" "I2P-Tegami" "User Commands"
+.SH NAME
+tegami-node \- headless I2P-Tegami node
+.SH SYNOPSIS
+.B tegami-node
+.RB [ \-\-config
+.IR FILE ]
+.RB [ \-\-version ]
+.SH DESCRIPTION
+.B tegami-node
+joins the I2P-Tegami distributed hash table through an I2P router and
+keeps encrypted packets for others until stopped. It holds no mail and no
+identities. It prints its I2P destination, which is the line to put in a
+built-in nodes list.
+.PP
+The tegami-node package runs it as the systemd service
+.BR tegami-node.service ,
+as the user
+.BR tegami ,
+with the configuration in
+.IR /etc/tegami/tegami.conf .
+.SH OPTIONS
+.TP
+.BI \-\-config " FILE"
+The configuration file, a Java properties file; relative paths in it are
+taken from its directory. The default is
+.I tegami.conf
+in the current directory.
+.TP
+.B \-\-version
+Print the version and exit.
+.SH FILES
+.TP
+.I /etc/tegami/tegami.conf
+The service's configuration: I2CP address, data directory, built-in nodes,
+admin port and send rate, each explained in the file.
+.TP
+.I /var/lib/tegami-node/node.key
+The node's I2P keys. They decide its destination: keep a copy.
+.TP
+.I /var/lib/tegami-node/destination.txt
+The node's destination in I2P Base64.
+.TP
+.I /usr/share/tegami-node/builtin-nodes.txt
+The built-in nodes that come with the package.
+.SH ENVIRONMENT
+.TP
+.B JAVA_OPTS
+Options for the Java virtual machine.
+.TP
+.B JAVA_HOME
+The Java installation to use instead of
+.BR java (1)
+on the path.
+.SH NOTES
+While there are few nodes, their operators can see when packets of which
+size arrive for which mailbox identifier, though not the mail or the
+addresses of senders and recipients. The admin interface,
+.IR http://127.0.0.1:7660/status ,
+answers only on 127.0.0.1.
+.SH SEE ALSO
+.BR tegami-measure (1)
