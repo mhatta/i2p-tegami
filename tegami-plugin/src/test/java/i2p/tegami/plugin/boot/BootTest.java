@@ -34,6 +34,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.Reader;
 import java.lang.reflect.Proxy;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -44,6 +45,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -61,6 +63,9 @@ import javax.servlet.http.HttpServletResponse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+
+import i2p.tegami.dht.BuiltinNodes;
+import i2p.tegami.protocol.I2PDestination;
 
 /** The plugin as the router gets it: its files, its class loading, its servlet. */
 class BootTest {
@@ -98,7 +103,13 @@ class BootTest {
         assertEquals("/tegami/", cfg.getProperty("consoleLinkURL"));
         assertNull(cfg.getProperty("updateURL.su3"), "no update URL unless one is given");
         assertTrue(Files.exists(plugin.resolve("LICENSE")));
-        assertTrue(Files.exists(plugin.resolve("builtin-nodes.txt")));
+        // the production list: every line a destination, none twice
+        List<I2PDestination> nodes;
+        try (Reader r = Files.newBufferedReader(plugin.resolve("builtin-nodes.txt"), StandardCharsets.US_ASCII)) {
+            nodes = BuiltinNodes.read(r);
+        }
+        assertTrue(nodes.size() >= 3, "built-in nodes: " + nodes.size());
+        assertEquals(nodes.size(), Set.copyOf(nodes).size(), "no destination twice");
 
         List<String> jars = new ArrayList<>();
         for (File f : plugin.resolve("lib").toFile().listFiles()) {

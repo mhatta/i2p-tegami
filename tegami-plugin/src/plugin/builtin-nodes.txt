@@ -1,6 +1,16 @@
 # I2P-Tegami built-in nodes (spec 6.4): one I2P destination per line, in
-# I2P's Base64. The plugin joins the DHT through these and through the peers
-# it saved last time (data/peers.txt).
+# I2P's Base64. The plugin and tegami-node join the DHT through these and
+# through the peers they saved last time (peers.txt). Lines starting with #
+# are comments. A release brings the current list; operators, see
+# docs/milestones/m5.md.
 #
-# Empty until the production built-in nodes run (docs/milestones/m5.md).
-# Until then, put a node's data.dir/destination.txt here to test.
+# A test network must use its own list, never this one.
+
+# 1 73yestt6kirscxlkv72gc7j7wsbxjbk27nhb4vkmmn5ra6zghoyq.b32.i2p (Masayuki Hatta)
+CwDxPmobhc8aUFgzHaAeW5yWX7G22ahobZc4tsefkrgLAPE-ahuFzxpQWDMdoB5bnJZfsbbZqGhtlzi2x5-SuAsA8T5qG4XPGlBYMx2gHlucll-xttmoaG2XOLbHn5K4CwDxPmobhc8aUFgzHaAeW5yWX7G22ahobZc4tsefkrgLAPE-ahuFzxpQWDMdoB5bnJZfsbbZqGhtlzi2x5-SuAsA8T5qG4XPGlBYMx2gHlucll-xttmoaG2XOLbHn5K4CwDxPmobhc8aUFgzHaAeW5yWX7G22ahobZc4tsefkrgLAPE-ahuFzxpQWDMdoB5bnJZfsbbZqGhtlzi2x5-SuAsA8T5qG4XPGlBYMx2gHlucll-xttmoaG2XOLbHn5K4CwDxPmobhc8aUFgzHaAeW5yWX7G22ahobZc4tsefkrgLAPE-ahuFzxpQWDMdoB5bnJZfsbbZqGhtlzi2x5-SuIcQg84p~ykIwpeevGyWtqn3ozfqPsj8wDjdTgsgVBWdBQAEAAcAAA==
+
+# 2 mtx5xhhouk5o5o4hqfjn267vjhpn57wh2p6r3ns2e5prrvrr7uza.b32.i2p (Masayuki Hatta)
+dckY1FmfJ9Tg~mUu1cR5kHwyXHRtTOBZrNcSPFsnLal1yRjUWZ8n1OD-ZS7VxHmQfDJcdG1M4Fms1xI8WyctqXXJGNRZnyfU4P5lLtXEeZB8Mlx0bUzgWazXEjxbJy2pdckY1FmfJ9Tg~mUu1cR5kHwyXHRtTOBZrNcSPFsnLal1yRjUWZ8n1OD-ZS7VxHmQfDJcdG1M4Fms1xI8WyctqXXJGNRZnyfU4P5lLtXEeZB8Mlx0bUzgWazXEjxbJy2pdckY1FmfJ9Tg~mUu1cR5kHwyXHRtTOBZrNcSPFsnLal1yRjUWZ8n1OD-ZS7VxHmQfDJcdG1M4Fms1xI8WyctqXXJGNRZnyfU4P5lLtXEeZB8Mlx0bUzgWazXEjxbJy2pdckY1FmfJ9Tg~mUu1cR5kHwyXHRtTOBZrNcSPFsnLal1yRjUWZ8n1OD-ZS7VxHmQfDJcdG1M4Fms1xI8WyctqZ6uBGWGCK~psREojQafNmHVwl2JGXV2r5ycn8pxjbnQBQAEAAcAAA==
+
+# 3 jqwmerur6p4hkupvjl7q4rdjyoczcyuvwltfckqrwcf4mpqensvq.b32.i2p (Masayuki Hatta)
+oJ~iIOsPqfEsm5zN99Rjv~A7yb4wfJmi9BtuYKPGlqGgn-Ig6w-p8SybnM331GO~8DvJvjB8maL0G25go8aWoaCf4iDrD6nxLJuczffUY7~wO8m-MHyZovQbbmCjxpahoJ~iIOsPqfEsm5zN99Rjv~A7yb4wfJmi9BtuYKPGlqGgn-Ig6w-p8SybnM331GO~8DvJvjB8maL0G25go8aWoaCf4iDrD6nxLJuczffUY7~wO8m-MHyZovQbbmCjxpahoJ~iIOsPqfEsm5zN99Rjv~A7yb4wfJmi9BtuYKPGlqGgn-Ig6w-p8SybnM331GO~8DvJvjB8maL0G25go8aWoaCf4iDrD6nxLJuczffUY7~wO8m-MHyZovQbbmCjxpahoJ~iIOsPqfEsm5zN99Rjv~A7yb4wfJmi9BtuYKPGlqGgn-Ig6w-p8SybnM331GO~8DvJvjB8maL0G25go8aWoTJ-sFF9P38oLJ~TZI0vKrl8LooNrvirrjp56yIF7CJwBQAEAAcAAA==
