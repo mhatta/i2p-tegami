@@ -610,7 +610,10 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
         } catch (i2p.tegami.crypto.InvalidAddressException e) {
             throw new IOException("bad record", e);
         }
-        byte[] message = Base64.getDecoder().decode((String) rec.get("message"));
+        if (!(rec.get("message") instanceof String b64)) {
+            throw new ApiException(409, "the content of this mail was not kept");
+        }
+        byte[] message = Base64.getDecoder().decode(b64);
         return dispatch(id, from, rcpt, message, Boolean.TRUE.equals(rec.get("signed")), rec);
     }
 
@@ -698,12 +701,49 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
         } else {
             rec.put("fragments", r.fragments());
             rec.put("privateMailbox", r.privateMailbox());
+            dropContentUnlessKept(rec, f);
         }
         try {
             f.putSent(id, rec);
         } catch (IOException ex) {
             LOG.log(System.Logger.Level.WARNING, "cannot update sent mail " + id, ex);
         }
+    }
+
+    /** Removes the content of a sent mail if the settings say not to keep it; keeps it if they cannot be read. */
+    private static void dropContentUnlessKept(Map<String, Object> rec, Folders f) {
+        try {
+            if (!f.keepSentContent()) {
+                rec.remove("message");
+            }
+        } catch (IOException ex) {
+            LOG.log(System.Logger.Level.WARNING, "cannot read the settings", ex);
+        }
+    }
+
+    Map<String, Object> settings() throws IOException {
+        return Map.of("keepSentContent", folders().keepSentContent());
+    }
+
+    /**
+     * Changes whether the content of sent mail is kept; with {@code forgetOld},
+     * also removes it from mail already sent (not from mail still to be sent
+     * or failed, which may be sent again).
+     */
+    Map<String, Object> setKeepSentContent(boolean keep, boolean forgetOld) throws IOException {
+        Folders f = folders();
+        synchronized (this) {
+            f.setKeepSentContent(keep);
+            if (!keep && forgetOld) {
+                for (String id : f.sentIds()) {
+                    Map<String, Object> rec = f.sent(id);
+                    if (rec != null && "sent".equals(rec.get("status")) && rec.remove("message") != null) {
+                        f.putSent(id, rec);
+                    }
+                }
+            }
+        }
+        return settings();
     }
 
     /** Sent mail, newest first, without the message bytes. Records left "sending" by a stop become "failed". */
@@ -724,7 +764,7 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
                 }
             }
             Map<String, Object> s = new LinkedHashMap<>(rec);
-            s.remove("message");
+            s.put("kept", s.remove("message") != null);
             s.put("id", id);
             out.add(s);
         }

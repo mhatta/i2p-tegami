@@ -41,6 +41,9 @@ button { font: inherit; padding: 6px 14px; border-radius: 6px; border: 1px solid
 button.quiet { background: transparent; color: var(--fg); border-color: var(--line); }
 button.danger { background: transparent; color: var(--danger); border-color: var(--danger); }
 button:disabled { opacity: .5; cursor: default; }
+/* a short flash, to show that a click was taken */
+@keyframes flash { from { background: var(--accent); color: var(--accent-fg); } }
+button.flash { animation: flash .6s ease-out; }
 .bar { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; }
 .inline { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 16px; }
 .inline input { width: auto; flex: 1; margin: 0; }

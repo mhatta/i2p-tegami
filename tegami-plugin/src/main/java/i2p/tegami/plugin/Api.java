@@ -56,6 +56,8 @@ import i2p.tegami.crypto.InvalidAddressException;
  * POST /check                          reads all mailboxes now
  * POST /send {identity?, to, subject, text, signed, attachments: [{name, type, data}]}
  * GET  /sent   GET /sent/message?id=S   POST /sent/retry {id}   POST /sent/delete {id}
+ * GET  /sent/attachment?id=S&amp;index=N
+ * GET  /settings   POST /settings {keepSentContent, forgetOld?}
  * </pre>
  */
 final class Api {
@@ -166,10 +168,10 @@ final class Api {
                     if (rec == null) {
                         throw new ApiException(404, "no such sent mail");
                     }
-                    byte[] raw = Base64.getDecoder().decode((String) rec.get("message"));
-                    Map<String, Object> m = message(raw);
+                    Map<String, Object> m = rec.get("message") instanceof String b64
+                            ? message(Base64.getDecoder().decode(b64)) : new LinkedHashMap<>();
                     m.putAll(rec);
-                    m.remove("message");
+                    m.put("kept", m.remove("message") != null);
                     m.put("id", need(q, "id"));
                     result = m;
                 }
@@ -178,7 +180,18 @@ final class Api {
                     if (rec == null) {
                         throw new ApiException(404, "no such sent mail");
                     }
-                    return attachment(Base64.getDecoder().decode((String) rec.get("message")), need(q, "index"));
+                    if (!(rec.get("message") instanceof String b64)) {
+                        throw new ApiException(404, "the content of this mail was not kept");
+                    }
+                    return attachment(Base64.getDecoder().decode(b64), need(q, "index"));
+                }
+                case "GET /settings" -> result = engine.settings();
+                case "POST /settings" -> {
+                    Map<String, Object> j = json(body);
+                    if (!(j.get("keepSentContent") instanceof Boolean keep)) {
+                        throw new ApiException(400, "keepSentContent must be true or false");
+                    }
+                    result = engine.setKeepSentContent(keep, Boolean.TRUE.equals(j.get("forgetOld")));
                 }
                 case "POST /sent/retry" -> result = Map.of("id", engine.retry(id(str(json(body), "id", true))));
                 case "POST /sent/delete" -> {

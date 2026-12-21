@@ -46,6 +46,7 @@ final class Folders {
     static final String CONTACTS = "contacts";
     static final String SEEN = "seen";
     static final String SENT = "sent";
+    static final String SETTINGS = "settings";
 
     private final LocalStore store;
 
@@ -66,6 +67,22 @@ final class Folders {
 
     private void write(String name, Object value) throws IOException {
         store.write(name, Json.write(value).getBytes(StandardCharsets.UTF_8));
+    }
+
+    // ---- settings
+
+    /** Whether the content of sent mail is kept once it is sent (default: yes). */
+    @SuppressWarnings("unchecked")
+    synchronized boolean keepSentContent() throws IOException {
+        Object v = ((Map<String, Object>) read(SETTINGS, Map.of())).get("keepSentContent");
+        return !Boolean.FALSE.equals(v);
+    }
+
+    @SuppressWarnings("unchecked")
+    synchronized void setKeepSentContent(boolean keep) throws IOException {
+        Map<String, Object> s = new LinkedHashMap<>((Map<String, Object>) read(SETTINGS, Map.of()));
+        s.put("keepSentContent", keep);
+        write(SETTINGS, s);
     }
 
     // ---- contacts

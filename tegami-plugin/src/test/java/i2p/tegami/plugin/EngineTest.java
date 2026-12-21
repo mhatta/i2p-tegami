@@ -169,12 +169,34 @@ class EngineTest {
         Map<String, Object> copy = map(ok(a, "GET", "/sent/message", "id=" + sentId, null));
         assertEquals("手紙", copy.get("subject"));
         assertEquals(1, ((List<Object>) copy.get("attachments")).size());
+        assertEquals(true, copy.get("kept"));
+
+        // the content of sent mail can be dropped, also from mail already sent
+        assertEquals(true, map(ok(a, "GET", "/settings", null, null)).get("keepSentContent"));
+        assertEquals(400, call(a, "POST", "/settings", null, body("keepSentContent", "no"), true)[0]);
+        assertEquals(false, map(ok(a, "POST", "/settings", null,
+                body("keepSentContent", false, "forgetOld", true))).get("keepSentContent"));
+        Map<String, Object> bare = map(ok(a, "GET", "/sent/message", "id=" + sentId, null));
+        assertEquals(false, bare.get("kept"));
+        assertEquals("手紙", bare.get("subject"), "the record stays");
+        assertNull(bare.get("text"));
+        assertEquals(404, call(a, "GET", "/sent/attachment", "id=" + sentId + "&index=0", null, true)[0]);
+        assertEquals(false, list(ok(a, "GET", "/sent", null, null)).get(0).get("kept"));
+        String second = (String) map(ok(a, "POST", "/send", null, body("identity", aliceAddr,
+                "to", bobAddr + "@tegami", "subject", "two", "text", "not kept", "signed", true))).get("id");
+        assertTrue(s.runUntil(() -> "sent".equals(map(ok(a, "GET", "/sent/message", "id=" + second, null))
+                .get("status")), 3_600_000), () -> "" + map(ok(a, "GET", "/sent/message", "id=" + second, null)));
+        assertEquals(false, map(ok(a, "GET", "/sent/message", "id=" + second, null)).get("kept"),
+                "dropped once sent");
+        ok(a, "POST", "/settings", null, body("keepSentContent", true));
 
         // Bob checks and reads it
         ok(b, "POST", "/check", null, body());
         String q = "identity=" + bobAddr;
-        assertTrue(s.runUntil(() -> !list(ok(b, "GET", "/messages", q, null)).isEmpty(), 3_600_000));
-        Map<String, Object> sum = list(ok(b, "GET", "/messages", q, null)).get(0);
+        assertTrue(s.runUntil(() -> list(ok(b, "GET", "/messages", q, null)).stream()
+                .anyMatch(x -> "手紙".equals(x.get("subject"))), 3_600_000));
+        Map<String, Object> sum = list(ok(b, "GET", "/messages", q, null)).stream()
+                .filter(x -> "手紙".equals(x.get("subject"))).findFirst().orElseThrow();
         assertEquals(aliceAddr, sum.get("signer"));
         assertEquals("手紙", sum.get("subject"));
         assertEquals(false, sum.get("seen"));
@@ -188,7 +210,8 @@ class EngineTest {
         assertArrayEquals(file, (byte[]) att[1]);
         assertEquals("data.bin", att[2]);
         ok(b, "POST", "/message/seen", null, body("identity", bobAddr, "id", id, "seen", true));
-        assertEquals(true, list(ok(b, "GET", "/messages", q, null)).get(0).get("seen"));
+        assertEquals(true, list(ok(b, "GET", "/messages", q, null)).stream()
+                .filter(x -> id.equals(x.get("id"))).findFirst().orElseThrow().get("seen"));
 
         // Bob keeps Alice as a contact and answers; the reply goes to the private mailbox
         ok(b, "POST", "/contacts", null, body("name", "Alice", "address", aliceAddr));
@@ -205,7 +228,7 @@ class EngineTest {
 
         // deleting, locking
         ok(b, "POST", "/message/delete", null, body("identity", bobAddr, "id", id));
-        assertTrue(list(ok(b, "GET", "/messages", q, null)).isEmpty());
+        assertTrue(list(ok(b, "GET", "/messages", q, null)).stream().noneMatch(x -> id.equals(x.get("id"))));
         ok(b, "POST", "/lock", null, body());
         assertEquals(423, call(b, "GET", "/messages", q, null, true)[0]);
         assertEquals(403, call(b, "POST", "/unlock", null, body("password", "wrong password"), true)[0]);

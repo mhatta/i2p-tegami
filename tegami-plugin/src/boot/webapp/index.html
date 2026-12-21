@@ -53,6 +53,7 @@
         <li><a href="#sent" data-view="sent">Sent</a></li>
         <li><a href="#contacts" data-view="contacts">Contacts</a></li>
         <li><a href="#identities" data-view="identities">Identities</a></li>
+        <li><a href="#settings" data-view="settings">Settings</a></li>
       </ul>
     </nav>
     <div class="content">
@@ -81,6 +82,7 @@
           <dt>Date</dt><dd id="m-date"></dd>
         </dl>
         <ul id="m-atts" class="atts"></ul>
+        <p id="m-notkept" class="muted" hidden>The content of this mail was not kept (see Settings).</p>
         <pre id="m-text" class="body"></pre>
       </div>
 
@@ -118,6 +120,15 @@
           <button type="submit">Add</button>
           <p class="error" role="alert"></p>
         </form>
+      </div>
+
+      <div id="v-settings" class="view" hidden>
+        <h2>Settings</h2>
+        <label class="check"><input type="checkbox" id="s-keep-sent">
+          Keep the content of sent mail</label>
+        <p class="muted">When this is off, a mail that has been sent keeps only its recipient, subject,
+          time and status under Sent; its text and attachments are removed from this computer. Mail that
+          could not be sent keeps its content, so that it can be sent again.</p>
       </div>
 
       <div id="v-identities" class="view" hidden>

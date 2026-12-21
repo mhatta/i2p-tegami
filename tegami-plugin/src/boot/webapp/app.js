@@ -256,7 +256,9 @@ async function showInbox() {
 async function openMessage(id) {
   const m = await api('GET', '/message' + q({ identity: state.identity, id }));
   state.current = m;
+  state.currentKind = 'inbox';
   view('message');
+  $('m-notkept').hidden = true;
   $('m-subject').textContent = m.subject || '(no subject)';
   $('m-from').textContent = m.signer ? (m.from || '') : 'Anonymous (not signed)';
   $('m-signer').textContent = m.signer ? (nameOf(m.signer) ? nameOf(m.signer) + ' — ' : '') + m.signer : '—';
@@ -266,9 +268,38 @@ async function openMessage(id) {
   $('m-atts').replaceChildren(...m.attachments.map((a) => el('li', null,
     el('button', { class: 'quiet', onclick: () => download('/attachment' + q({ identity: state.identity, id, index: a.index }), a.name) },
       '⬇ ' + a.name + ' (' + size(a.size) + ')'))));
+  $('reply').hidden = false;
   $('reply').disabled = !m.signer;
   $('add-sender').hidden = !m.signer || !!nameOf(m.signer);
   api('POST', '/message/seen', { identity: state.identity, id, seen: true }).catch(() => {});
+}
+
+async function openSent(id) {
+  const m = await api('GET', '/sent/message' + q({ id }));
+  state.current = m;
+  state.currentKind = 'sent';
+  view('message');
+  const fromId = state.identities.find((i) => i.address === m.from);
+  $('m-subject').textContent = m.subject || '(no subject)';
+  $('m-from').textContent = m.from ? (fromId ? fromId.name + ' — ' : '') + m.from : 'Anonymous';
+  $('m-signer').textContent = m.signed ? 'Yes' : 'No';
+  $('m-to').textContent = (nameOf(m.to) ? nameOf(m.to) + ' — ' : '') + m.to;
+  $('m-date').textContent = m.date || when(m.time);
+  $('m-notkept').hidden = m.kept;
+  $('m-text').textContent = m.kept ? m.text : '';
+  $('m-atts').replaceChildren(...(m.kept ? m.attachments : []).map((a) => el('li', null,
+    el('button', { class: 'quiet', onclick: () => download('/sent/attachment' + q({ id, index: a.index }), a.name) },
+      '⬇ ' + a.name + ' (' + size(a.size) + ')'))));
+  $('reply').hidden = true;
+  $('add-sender').hidden = true;
+}
+
+// ---- settings
+
+async function showSettings() {
+  view('settings');
+  const s = await api('GET', '/settings');
+  $('s-keep-sent').checked = s.keepSentContent;
 }
 
 function size(n) {
@@ -291,7 +322,10 @@ async function showSent() {
   view('sent');
   const list = await api('GET', '/sent');
   $('sent-empty').hidden = list.length > 0;
-  $('sent-rows').replaceChildren(...list.map((s) => el('tr', null,
+  $('sent-rows').replaceChildren(...list.map((s) => el('tr', { class: 'click', onclick: (e) => {
+    if (e.target.closest('button')) return;
+    openSent(s.id);
+  } },
     el('td', { title: s.to }, nameOf(s.to) || short(s.to)),
     el('td', null, s.subject || '(no subject)'),
     el('td', null, when(s.time)),
@@ -398,21 +432,55 @@ function wire() {
   $('c-from').addEventListener('change', (e) => { $('c-signed').checked = !!e.target.value; $('c-signed').disabled = !e.target.value; });
   $('compose-form').addEventListener('submit', send);
   $('check-btn').addEventListener('click', async () => {
-    await api('POST', '/check');
+    const b = $('check-btn');
+    b.classList.remove('flash');
+    void b.offsetWidth; // restart the animation
+    b.classList.add('flash');
+    b.disabled = true;
+    b.textContent = 'Checking…';
+    const done = () => { b.disabled = false; b.textContent = 'Check now'; };
+    try {
+      await api('POST', '/check');
+    } catch (err) {
+      done();
+      notice(err.message);
+      return;
+    }
     notice('Checking for new mail…');
     const wait = async () => {
-      const s = await refreshStatus();
-      if (s.mail.checking) { setTimeout(wait, 3000); return; }
+      try {
+        const s = await refreshStatus();
+        if (s.mail.checking) { setTimeout(wait, 3000); return; }
+      } catch (err) { /* router restarting */ }
+      done();
       notice('');
-      showInbox();
+      if (!$('v-inbox').hidden) showInbox();
     };
     setTimeout(wait, 2000);
   });
-  $('back').addEventListener('click', () => showInbox());
+  $('back').addEventListener('click', () => (state.currentKind === 'sent' ? showSent() : showInbox()));
   $('delete').addEventListener('click', async () => {
+    if (state.currentKind === 'sent') {
+      if (!confirm('Delete this copy?')) return;
+      await api('POST', '/sent/delete', { id: state.current.id });
+      showSent();
+      return;
+    }
     if (!confirm('Delete this mail from this computer?')) return;
     await api('POST', '/message/delete', { identity: state.identity, id: state.current.id });
     showInbox();
+  });
+  $('s-keep-sent').addEventListener('change', async (e) => {
+    const keep = e.target.checked;
+    const forgetOld = !keep && confirm('Also remove the content of the mail already sent?');
+    try {
+      await api('POST', '/settings', { keepSentContent: keep, forgetOld });
+      notice(keep ? 'The content of sent mail will be kept.'
+        : 'Sent mail will keep only its recipient, subject and time' + (forgetOld ? '; removed from earlier mail too.' : '.'));
+    } catch (err) {
+      e.target.checked = !keep;
+      notice(err.message);
+    }
   });
   $('reply').addEventListener('click', () => {
     const m = state.current;
@@ -463,6 +531,7 @@ function wire() {
       else if (v === 'sent') showSent();
       else if (v === 'contacts') { view('contacts'); renderContacts(); }
       else if (v === 'identities') { view('identities'); renderIdentities(); }
+      else if (v === 'settings') showSettings();
     });
   }
   // keep the node status and the inbox fresh
