@@ -113,6 +113,11 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
     /** Sent records whose send is still running. */
     private final java.util.Set<String> inFlight = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private boolean closed;
+    /** The session being connected by the start thread, so that close() can end the attempt. */
+    private I2cpTransport connecting;
+    private Thread starter;
+    /** How long close() waits for the start thread, so that the plugin's class loader outlives it. */
+    static final long STOP_WAIT_MS = 10_000;
 
     /**
      * Starts the engine in the router. Keys: {@value #DATA_DIR},
@@ -137,6 +142,9 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
         I2cpConfig i2cp = new I2cpConfig(hostPort.host(), hostPort.port(), options);
         Thread t = new Thread(() -> startLoop(i2cp), "Tegami start");
         t.setDaemon(true);
+        synchronized (this) {
+            starter = t;
+        }
         t.start();
     }
 
@@ -166,14 +174,24 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
 
     private void startLoop(I2cpConfig i2cp) {
         while (true) {
-            synchronized (this) {
-                if (closed) {
-                    return;
-                }
-            }
+            I2cpTransport t = null;
             try {
                 Files.createDirectories(dataDir.resolve("node"));
-                Transport t = I2cpTransport.open(i2cp, dataDir.resolve("node").resolve("node.key"));
+                t = I2cpTransport.create(i2cp, dataDir.resolve("node").resolve("node.key"));
+                synchronized (this) {
+                    if (closed) {
+                        t.close();
+                        return;
+                    }
+                    connecting = t;
+                }
+                try {
+                    t.connect(); // close() ends it
+                } finally {
+                    synchronized (this) {
+                        connecting = null;
+                    }
+                }
                 synchronized (this) {
                     if (closed) {
                         t.close();
@@ -183,17 +201,31 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
                 startNode(t);
                 return;
             } catch (IOException | RuntimeException e) {
-                LOG.log(System.Logger.Level.WARNING, "cannot start the DHT node; trying again in a minute", e);
+                // a session that is up but could not carry a node would stay
+                // in the router (and in its list of local tunnels) for good
+                if (t != null) {
+                    t.close();
+                }
                 synchronized (this) {
+                    if (closed) {
+                        return;
+                    }
+                    LOG.log(System.Logger.Level.WARNING, "cannot start the DHT node; trying again in a minute", e);
                     nodeState = "failed";
                     nodeError = String.valueOf(e.getMessage());
                 }
             }
-            try {
-                Thread.sleep(RETRY_START_MS);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return;
+            synchronized (this) {
+                long until = System.currentTimeMillis() + RETRY_START_MS;
+                try {
+                    // close() wakes this up
+                    for (long left = RETRY_START_MS; !closed && left > 0; left = until - System.currentTimeMillis()) {
+                        wait(left);
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
             }
         }
     }
@@ -204,11 +236,16 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
         NodeDaemon n = new NodeDaemon(nc, scheduler, t, params);
         n.run();
         synchronized (this) {
-            node = n;
-            nodeState = "running";
-            nodeError = null;
-            startMail();
+            if (!closed) {
+                node = n;
+                nodeState = "running";
+                nodeError = null;
+                startMail();
+                return;
+            }
         }
+        // closed while the node started: close() did not see it
+        n.close();
     }
 
     // ---- the web interface's entry point
@@ -621,6 +658,8 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
     @Override
     public void close() {
         NodeDaemon n;
+        I2cpTransport c;
+        Thread s;
         synchronized (this) {
             if (closed) {
                 return;
@@ -629,11 +668,25 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
             lock();
             n = node;
             node = null;
+            c = connecting;
+            s = starter;
+            notifyAll(); // a start thread waiting to try again
+        }
+        if (c != null) {
+            c.close(); // ends a connect in progress
         }
         if (n != null) {
             n.close(); // closes the transport, and the scheduler if it is a real one
         } else if (scheduler instanceof RealScheduler r) {
             r.close();
+        }
+        // the plugin closes our class loader next; let the start thread finish first
+        if (s != null && s != Thread.currentThread()) {
+            try {
+                s.join(STOP_WAIT_MS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
         }
     }
 }

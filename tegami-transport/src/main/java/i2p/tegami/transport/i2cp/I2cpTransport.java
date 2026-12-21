@@ -82,10 +82,13 @@ public final class I2cpTransport implements Transport {
     private volatile DatagramHandler handler;
     private volatile boolean closing;
 
-    private I2cpTransport(I2PAppContext context, I2PSession session, I2PDestination local) {
+    private final I2cpConfig config;
+
+    private I2cpTransport(I2PAppContext context, I2PSession session, I2PDestination local, I2cpConfig config) {
         this.context = context;
         this.session = session;
         this.local = local;
+        this.config = config;
     }
 
     /**
@@ -93,6 +96,23 @@ public final class I2cpTransport implements Transport {
      * Returns once the session is up; the router may still be building tunnels.
      */
     public static I2cpTransport open(I2cpConfig config, Path keyFile) throws TransportException {
+        I2cpTransport t = create(config, keyFile);
+        try {
+            t.connect();
+        } catch (TransportException | RuntimeException e) {
+            t.close();
+            throw e;
+        }
+        return t;
+    }
+
+    /**
+     * Makes the session without connecting it, creating the key file first if
+     * it does not exist. Then {@link #connect()}; {@link #close()} from another
+     * thread while it connects ends the attempt, so that whoever started it
+     * can stop it (a plugin being stopped while the router builds tunnels).
+     */
+    public static I2cpTransport create(I2cpConfig config, Path keyFile) throws TransportException {
         I2PClient client = I2PClientFactory.createClient();
         try {
             if (!Files.exists(keyFile)) {
@@ -108,12 +128,28 @@ public final class I2cpTransport implements Transport {
             } catch (MalformedPacketException e) {
                 throw new TransportException("key file " + keyFile + " is not an EdDSA destination", e);
             }
-            I2cpTransport t = new I2cpTransport(I2PAppContext.getGlobalContext(), session, local);
+            I2cpTransport t = new I2cpTransport(I2PAppContext.getGlobalContext(), session, local, config);
             session.addMuxedSessionListener(t.new Listener(), I2PSession.PROTO_DATAGRAM2, I2PSession.PORT_ANY);
-            session.connect();
             return t;
         } catch (I2PSessionException | IOException e) {
             throw new TransportException("cannot open I2CP session to " + config.host() + ":" + config.port(), e);
+        }
+    }
+
+    /** Connects the session made by {@link #create}; fails if it was closed. */
+    public void connect() throws TransportException {
+        if (closing) {
+            throw new TransportException("I2CP session closed before it connected");
+        }
+        try {
+            session.connect();
+        } catch (I2PSessionException e) {
+            throw new TransportException("cannot open I2CP session to " + config.host() + ":" + config.port(), e);
+        }
+        if (closing) {
+            // closed while connecting, after the router accepted the session
+            close();
+            throw new TransportException("I2CP session closed while it connected");
         }
     }
 
