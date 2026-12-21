@@ -15,6 +15,8 @@ async function api(method, path, body) {
   const headers = {};
   if (state.token) headers['X-Tegami-Token'] = state.token;
   const opts = { method, headers, credentials: 'same-origin' };
+  // the servlet takes only JSON for POST (so that a plain form from another site cannot post)
+  if (method === 'POST' && body === undefined) body = {};
   if (body !== undefined) {
     headers['Content-Type'] = 'application/json';
     opts.body = JSON.stringify(body);
