@@ -164,6 +164,7 @@ public final class BootListener implements ServletContextListener {
         ServletContext sc = event.getServletContext();
         Object h = sc.getAttribute(ENGINE);
         sc.removeAttribute(ENGINE);
+        System.err.println("I2P-Tegami: the router stops the webapp" + (h instanceof Handle ? "" : "; no engine was running"));
         if (h instanceof Handle handle) {
             stop(handle, sc);
         }
@@ -172,7 +173,10 @@ public final class BootListener implements ServletContextListener {
     static void stop(Handle h, ServletContext sc) {
         try {
             h.engine.close();
-        } catch (Exception e) {
+        } catch (Exception | LinkageError e) {
+            // also on standard error, which reaches wrapper.log with the engine's own log
+            System.err.println("I2P-Tegami: error while stopping: " + e);
+            e.printStackTrace();
             if (sc != null) {
                 sc.log("I2P-Tegami: error while stopping", e);
             }

@@ -712,6 +712,7 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
                 return;
             }
             closed = true;
+            LOG.log(System.Logger.Level.INFO, "stopping the engine");
             try {
                 lock();
             } catch (RuntimeException | LinkageError e) {
@@ -740,5 +741,6 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
                 Thread.currentThread().interrupt();
             }
         }
+        LOG.log(System.Logger.Level.INFO, "engine stopped" + (n != null ? ", I2CP session closed" : ""));
     }
 }
