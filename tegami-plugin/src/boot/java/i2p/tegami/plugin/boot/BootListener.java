@@ -26,6 +26,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.MalformedURLException;
 import java.net.URL;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -48,7 +50,14 @@ import net.i2p.I2PAppContext;
  * $CONFIG/plugins/tegami/lib/*.jar             the engine (see {@link EngineLoader})
  * $CONFIG/plugins/tegami/builtin-nodes.txt     built-in nodes, replaced by each update
  * $CONFIG/tegami/                              data, kept when the plugin is removed
+ * $CONFIG/tegami/lib-run/run-NNN/              the copies of lib/ that the engine runs from
  * </pre>
+ *
+ * The engine runs from copies of the jars, not from {@code lib/}: on Windows
+ * a jar that a class loader has opened cannot be deleted or replaced, so the
+ * router could neither remove nor update the plugin while the engine ran (and
+ * Java may keep jars open even after the loader is closed). Each start
+ * deletes the copies of earlier runs that are no longer in use.
  *
  * The context parameters {@code tegami.pluginDir} and {@code tegami.dataDir}
  * override the two directories, for tests.
@@ -62,11 +71,13 @@ public final class BootListener implements ServletContextListener {
         final Function<Object[], Object[]> api;
         final AutoCloseable engine;
         final EngineLoader loader;
+        final File runDir;
 
-        Handle(Function<Object[], Object[]> api, AutoCloseable engine, EngineLoader loader) {
+        Handle(Function<Object[], Object[]> api, AutoCloseable engine, EngineLoader loader, File runDir) {
             this.api = api;
             this.engine = engine;
             this.loader = loader;
+            this.runDir = runDir;
         }
     }
 
@@ -106,6 +117,9 @@ public final class BootListener implements ServletContextListener {
             throw new IOException("no jars in " + lib);
         }
         Arrays.sort(jars);
+        File runDir = copyJars(jars, new File(dataDir, "lib-run"));
+        jars = runDir.listFiles((d, n) -> n.endsWith(".jar"));
+        Arrays.sort(jars);
         List<URL> urls = new ArrayList<>();
         for (File j : jars) {
             try {
@@ -125,9 +139,10 @@ public final class BootListener implements ServletContextListener {
         t.setContextClassLoader(loader);
         try {
             Object engine = loader.loadClass(ENGINE_CLASS).getConstructor(Map.class).newInstance(config);
-            return new Handle((Function<Object[], Object[]>) engine, (AutoCloseable) engine, loader);
+            return new Handle((Function<Object[], Object[]>) engine, (AutoCloseable) engine, loader, runDir);
         } catch (Exception | LinkageError e) {
             loader.close();
+            deleteTree(runDir);
             throw e;
         } finally {
             t.setContextClassLoader(before);
@@ -167,5 +182,40 @@ public final class BootListener implements ServletContextListener {
         } catch (IOException e) {
             // nothing more to do
         }
+        // may fail on Windows while Java still holds a jar; the next start tries again
+        if (h.runDir != null) {
+            deleteTree(h.runDir);
+        }
+    }
+
+    /**
+     * Copies the jars to a new directory under {@code base}, after deleting
+     * the directories of earlier runs that can be deleted.
+     */
+    static File copyJars(File[] jars, File base) throws IOException {
+        File[] old = base.listFiles(File::isDirectory);
+        if (old != null) {
+            for (File d : old) {
+                deleteTree(d);
+            }
+        }
+        Files.createDirectories(base.toPath());
+        File dir = Files.createTempDirectory(base.toPath(), "run-").toFile();
+        for (File j : jars) {
+            Files.copy(j.toPath(), new File(dir, j.getName()).toPath(), StandardCopyOption.COPY_ATTRIBUTES);
+        }
+        return dir;
+    }
+
+    /** Deletes a directory and what is in it, as far as it can. */
+    static void deleteTree(File f) {
+        File[] in = f.listFiles();
+        if (in != null) {
+            for (File c : in) {
+                deleteTree(c);
+            }
+        }
+        // fails while in use (Windows); the next start tries again
+        f.delete();
     }
 }

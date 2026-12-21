@@ -171,8 +171,14 @@ class BootTest {
     void startsAndStopsTheEngine() throws Exception {
         Path data = tmp.resolve("tegami");
         BootListener.Handle h = BootListener.start(plugin.toFile(), data.toFile(), 16 * 1024);
+        File runDir = h.runDir;
         try {
             assertSame(h.loader, h.engine.getClass().getClassLoader());
+            // the engine runs from copies, so that the router can delete or replace lib/ (Windows)
+            for (URL u : h.loader.getURLs()) {
+                assertTrue(u.getPath().contains("/lib-run/run-"), u.toString());
+            }
+            assertTrue(runDir.toPath().startsWith(data.resolve("lib-run")), runDir.toString());
             Object[] r = h.api.apply(new Object[] {"GET", "/status", null, null, null});
             assertEquals(200, r[0]);
             String json = new String((byte[]) r[2], StandardCharsets.UTF_8);
@@ -183,6 +189,19 @@ class BootTest {
         } finally {
             BootListener.stop(h, null);
         }
+        assertFalse(runDir.exists(), "the copies are deleted when the engine stops");
+    }
+
+    @Test
+    void aStartDeletesTheCopiesOfEarlierRuns() throws Exception {
+        Path base = tmp.resolve("lib-run");
+        Path left = base.resolve("run-old");
+        Files.createDirectories(left);
+        Files.writeString(left.resolve("x.jar"), "left by a run whose copies could not be deleted");
+        File[] jars = plugin.resolve("lib").toFile().listFiles((d, n) -> n.endsWith(".jar"));
+        File dir = BootListener.copyJars(jars, base.toFile());
+        assertFalse(Files.exists(left));
+        assertEquals(jars.length, dir.listFiles().length);
     }
 
     @Test
@@ -343,7 +362,7 @@ class BootTest {
             seen.add(r);
             return new Object[] {201, "application/octet-stream", new byte[] {1, 2, 3}, "日本 \"x\".txt"};
         };
-        attributes.put(BootListener.ENGINE, new BootListener.Handle(api, () -> { }, null));
+        attributes.put(BootListener.ENGINE, new BootListener.Handle(api, () -> { }, null, null));
         request(s, "POST", "/api/send", "a=1", "text/plain", "{}".getBytes(), Map.of());
         assertEquals(415, status, "JSON only, so a plain form cannot post");
         assertTrue(seen.isEmpty());
