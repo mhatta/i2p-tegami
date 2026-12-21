@@ -133,17 +133,35 @@ val su3 by tasks.registering(JavaExec::class) {
     outputs.file(out)
     classpath = su3Tool
     mainClass.set("net.i2p.crypto.SU3File")
-    argumentProviders.add(CommandLineArgumentProvider {
-        if (!keystore.isPresent || !storePw.isPresent || !keyPw.isPresent) {
-            throw GradleException("set tegami.keystore, tegami.keystorePassword and tegami.keyPassword " +
-                "(or TEGAMI_KEYSTORE, TEGAMI_KEYSTORE_PASSWORD, TEGAMI_KEY_PASSWORD)")
+    // "~/" is left alone by the shell after "=", so expand it here
+    val home = System.getProperty("user.home")
+    val keystoreFile = keystore.map { if (it.startsWith("~/")) home + it.substring(1) else it }
+    // Checked and wired up when the task runs: the passwords are never read
+    // while the build is configured, and no stream is kept in the
+    // configuration cache.
+    doFirst {
+        val missing = listOf(
+            "tegami.keystore (TEGAMI_KEYSTORE)" to keystore,
+            "tegami.keystorePassword (TEGAMI_KEYSTORE_PASSWORD)" to storePw,
+            "tegami.keyPassword (TEGAMI_KEY_PASSWORD)" to keyPw,
+        ).filter { !it.second.isPresent }.map { it.first }
+        if (missing.isNotEmpty()) {
+            throw GradleException("not set: " + missing.joinToString(", ") +
+                ". Give them as -P properties or environment variables.")
         }
+        val ks = File(keystoreFile.get())
+        if (!ks.isFile) {
+            throw GradleException("key store not found: $ks")
+        }
+        // SU3File reads the key password from standard input
+        (this as JavaExec).standardInput = (keyPw.get() + "\n").byteInputStream()
+    }
+    argumentProviders.add(CommandLineArgumentProvider {
         listOf("sign", "-c", "PLUGIN", "-f", "ZIP", "-p", storePw.get(), zip.get().asFile.absolutePath,
-            out.get().asFile.absolutePath, keystore.get(), version, signer.get())
+            out.get().asFile.absolutePath, keystoreFile.get(), version, signer.get())
     })
-    notCompatibleWithConfigurationCache("passes the key password on standard input")
-    // SU3File reads the key password from standard input
-    standardInput = keyPw.map { it + "\n" }.orElse("").get().byteInputStream()
+    // keeps the passwords out of the configuration cache
+    notCompatibleWithConfigurationCache("takes the key store passwords")
 }
 
 tasks.withType<Test>().configureEach {
