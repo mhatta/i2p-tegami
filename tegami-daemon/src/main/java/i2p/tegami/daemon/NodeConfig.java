@@ -45,6 +45,8 @@ import i2p.tegami.transport.i2cp.I2cpConfig;
  */
 public record NodeConfig(I2cpConfig i2cp, Path dataDir, Path builtinNodes, int adminPort, int sendRateKiB) {
     static final String OPTION_PREFIX = "i2cp.option.";
+    /** The name of the node's tunnels in the router's console, unless the configuration sets one. */
+    static final String NICKNAME = "Tegami-node";
     /**
      * The admin interface's default port, in the range I2P keeps for plugins
      * (7672-7679; 7672 is Railroad's). 7660 was used before, but Java I2P's
@@ -65,6 +67,9 @@ public record NodeConfig(I2cpConfig i2cp, Path dataDir, Path builtinNodes, int a
         try {
             I2cpConfig hostPort = I2cpConfig.parse(p.getProperty("i2cp", "127.0.0.1:7654").strip());
             Map<String, String> options = new LinkedHashMap<>();
+            // the router lists the node's tunnels under this name, apart from the plugin's ("Tegami")
+            options.put("inbound.nickname", NICKNAME);
+            options.put("outbound.nickname", NICKNAME);
             for (String k : p.stringPropertyNames()) {
                 if (k.startsWith(OPTION_PREFIX)) {
                     options.put(k.substring(OPTION_PREFIX.length()), p.getProperty(k).strip());

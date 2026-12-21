@@ -69,7 +69,8 @@ class NodeDaemonTest {
                 + "builtin.nodes = nodes.txt\nadmin.port = 0\nsend.rate = 16\n", tmp);
         assertEquals("10.0.0.5", c.i2cp().host());
         assertEquals(27654, c.i2cp().port());
-        assertEquals(Map.of("inbound.length", "2"), c.i2cp().options());
+        assertEquals(Map.of("inbound.length", "2", "inbound.nickname", "Tegami-node", "outbound.nickname", "Tegami-node"),
+                c.i2cp().options());
         assertEquals(absolute, c.dataDir(), "an absolute path stays as it is");
         assertEquals(tmp.resolve("nodes.txt"), c.builtinNodes(), "relative to the file");
         assertEquals(0, c.adminPort());
@@ -78,6 +79,7 @@ class NodeDaemonTest {
         assertEquals(0, d.sendRateKiB(), "no limit by default");
         assertEquals(7654, d.i2cp().port());
         assertEquals(7673, d.adminPort(), "not 7660, Java I2P's POP3 proxy");
+        assertEquals("Tegami-node", d.i2cp().options().get("inbound.nickname"), "apart from the plugin's tunnels");
         assertEquals(tmp.resolve("data"), d.dataDir());
         assertThrows(IOException.class, () -> config("i2cp = nonsense\n", tmp));
         assertThrows(IOException.class, () -> config("admin.port = 70000\n", tmp));
