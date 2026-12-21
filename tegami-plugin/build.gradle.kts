@@ -57,7 +57,7 @@ val pluginLib = configurations.runtimeClasspath.get()
 val pluginConfig by tasks.registering {
     description = "plugin.config with the version and signer filled in."
     val out = layout.buildDirectory.file("plugin/plugin.config")
-    val signer = providers.gradleProperty("tegami.signer").orElse("mhatta@mail.i2p")
+    val signer = providers.gradleProperty("tegami.signer").orElse("tegami@mail.i2p")
     val updateUrl = providers.gradleProperty("tegami.updateURL").orElse("")
     val template = file("src/plugin/plugin.config")
     // locals only: the action must not refer to the script (configuration cache)
@@ -125,7 +125,7 @@ val su3 by tasks.registering(JavaExec::class) {
     val keystore = secret("tegami.keystore", "TEGAMI_KEYSTORE")
     val storePw = secret("tegami.keystorePassword", "TEGAMI_KEYSTORE_PASSWORD")
     val keyPw = secret("tegami.keyPassword", "TEGAMI_KEY_PASSWORD")
-    val signer = providers.gradleProperty("tegami.signer").orElse("mhatta@mail.i2p")
+    val signer = providers.gradleProperty("tegami.signer").orElse("tegami@mail.i2p")
     val zip = pluginZip.flatMap { it.archiveFile }
     val version = pluginVersion
     val out = layout.buildDirectory.file("distributions/tegami-$version.su3")
