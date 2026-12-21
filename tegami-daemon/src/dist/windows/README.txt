@@ -1,0 +1,58 @@
+I2P-Tegami node on Windows
+==========================
+
+This package carries its own Java runtime; nothing else needs to be
+installed except an I2P router (Java I2P or i2pd) with I2CP enabled on
+127.0.0.1:7654. In Java I2P: Configure > Clients > "I2P Client
+Interface" (I2CP), enabled and running.
+
+Trying it out
+-------------
+
+    tegami-node.exe --config conf\tegami.conf
+
+The node prints its destination, keeps its data in conf\data and stops
+with Ctrl+C. `tegami-node.exe --version` prints the version.
+
+Running it as a service
+-----------------------
+
+Run these in an administrator's PowerShell, from the directory where
+this package was unpacked (for example C:\Program Files\tegami-node).
+
+1. The configuration and the data go to %ProgramData%\tegami-node,
+   writable by the service account (LocalService) and nobody else:
+
+       $d = "$env:ProgramData\tegami-node"
+       New-Item -ItemType Directory -Force $d | Out-Null
+       Copy-Item conf\tegami.conf $d
+       icacls $d /inheritance:r /grant:r "SYSTEM:(OI)(CI)F" "Administrators:(OI)(CI)F" "NT AUTHORITY\LocalService:(OI)(CI)M"
+
+   Edit tegami.conf there if needed (built-in nodes, send.rate). Put the
+   built-in nodes list in $d\builtin-nodes.txt.
+
+2. Download WinSW 2.12 (WinSW-x64.exe) from
+   https://github.com/winsw/winsw/releases, save it in the "windows"
+   directory of this package as tegami-node-service.exe, next to
+   tegami-node-service.xml.
+
+3. Install and start the service:
+
+       windows\tegami-node-service.exe install
+       windows\tegami-node-service.exe start
+       windows\tegami-node-service.exe status
+
+   The log is in %ProgramData%\tegami-node\logs, the node's destination
+   in %ProgramData%\tegami-node\data\destination.txt, and the status on
+   http://127.0.0.1:7660/status.
+
+To update: stop the service, replace this package's files (keep the
+"windows" directory's tegami-node-service.exe), start the service. The
+data in %ProgramData%\tegami-node stays.
+
+To remove: windows\tegami-node-service.exe stop, then uninstall. Delete
+%ProgramData%\tegami-node only if the node's key (data\node.key) is no
+longer needed: a built-in node's destination is lost with it.
+
+The key file node.key is protected by the directory's permissions
+above; Windows has no file modes like the 0600 used on Linux.

@@ -1,0 +1,34 @@
+<!--
+  I2P-Tegami node as a Windows service, with WinSW 2.12 (MIT licence,
+  https://github.com/winsw/winsw/releases). See README.txt next to this file.
+  %BASE% is the directory of the wrapper, this "windows" directory.
+-->
+<service>
+  <id>tegami-node</id>
+  <name>I2P-Tegami node</name>
+  <description>Stores and serves I2P-Tegami packets over I2P. Needs an I2P router with I2CP enabled.</description>
+  <executable>%BASE%\..\tegami-node.exe</executable>
+  <arguments>--config "%ProgramData%\tegami-node\tegami.conf"</arguments>
+  <workingdirectory>%ProgramData%\tegami-node</workingdirectory>
+
+  <!-- the node needs its data directory and the network, nothing else -->
+  <serviceaccount>
+    <domain>NT AUTHORITY</domain>
+    <user>LocalService</user>
+  </serviceaccount>
+
+  <startmode>Automatic</startmode>
+  <!-- after the I2P router, which starts as a service too -->
+  <delayedAutoStart/>
+
+  <!-- Ctrl+C first: the node saves its peers and closes its I2P session -->
+  <stoptimeout>30 sec</stoptimeout>
+  <onfailure action="restart" delay="30 sec"/>
+  <resetfailure>1 hour</resetfailure>
+
+  <logpath>%ProgramData%\tegami-node\logs</logpath>
+  <log mode="roll-by-size">
+    <sizeThreshold>10240</sizeThreshold>
+    <keepFiles>8</keepFiles>
+  </log>
+</service>
