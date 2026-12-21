@@ -34,6 +34,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 
 import javax.servlet.ServletContext;
@@ -72,6 +73,8 @@ public final class BootListener implements ServletContextListener {
         final AutoCloseable engine;
         final EngineLoader loader;
         final File runDir;
+        final AtomicBoolean stopped = new AtomicBoolean();
+        volatile PluginApp app;
 
         Handle(Function<Object[], Object[]> api, AutoCloseable engine, EngineLoader loader, File runDir) {
             this.api = api;
@@ -88,7 +91,9 @@ public final class BootListener implements ServletContextListener {
         File pluginDir = dir(sc, "tegami.pluginDir", new File(new File(ctx.getConfigDir(), "plugins"), "tegami"));
         File dataDir = dir(sc, "tegami.dataDir", new File(ctx.getConfigDir(), "tegami"));
         try {
-            sc.setAttribute(ENGINE, start(pluginDir, dataDir, sendRate(ctx)));
+            Handle h = start(pluginDir, dataDir, sendRate(ctx));
+            sc.setAttribute(ENGINE, h);
+            h.app = PluginApp.register(ctx, h, sc);
         } catch (Exception e) {
             sc.log("I2P-Tegami: cannot start the engine", e);
             sc.setAttribute(ENGINE + ".error", String.valueOf(e));
@@ -167,10 +172,17 @@ public final class BootListener implements ServletContextListener {
         System.err.println("I2P-Tegami: the router stops the webapp" + (h instanceof Handle ? "" : "; no engine was running"));
         if (h instanceof Handle handle) {
             stop(handle, sc);
+            if (handle.app != null) {
+                handle.app.unregister();
+            }
         }
     }
 
+    /** Stops the engine once; the router may ask twice (plugin stop, then the webapp). */
     static void stop(Handle h, ServletContext sc) {
+        if (!h.stopped.compareAndSet(false, true)) {
+            return;
+        }
         try {
             h.engine.close();
         } catch (Exception | LinkageError e) {
