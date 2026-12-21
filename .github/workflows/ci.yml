@@ -63,10 +63,15 @@ jobs:
       - name: Node package
         run: ./gradlew --no-daemon :tegami-daemon:nodePackage
       - name: Check the package starts
+        # unzip is not on the Windows runner; PowerShell has Expand-Archive
+        shell: pwsh
         run: |
-          cd tegami-daemon/build/distributions
-          unzip -q tegami-node-*-windows-x64.zip
-          ./tegami-node/tegami-node.exe --version
+          $zip = Get-ChildItem tegami-daemon/build/distributions/tegami-node-*-windows-x64.zip
+          Expand-Archive -Path $zip.FullName -DestinationPath "$env:RUNNER_TEMP/pkg"
+          $out = & "$env:RUNNER_TEMP/pkg/tegami-node/tegami-node.exe" --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Output $out
+          if ($out -notmatch '^tegami-node ') { Write-Error "unexpected output: $out"; exit 1 }
       - uses: actions/upload-artifact@v4
         with:
           name: tegami-node-windows-x64
