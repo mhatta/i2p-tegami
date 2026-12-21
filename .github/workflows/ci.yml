@@ -52,7 +52,8 @@ jobs:
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
       - name: Build and test
-        run: ./gradlew --no-daemon build
+        # every module's tests, even after a failure, to see all at once
+        run: ./gradlew --no-daemon --continue build
       - name: Upload test reports
         if: failure()
         uses: actions/upload-artifact@v4

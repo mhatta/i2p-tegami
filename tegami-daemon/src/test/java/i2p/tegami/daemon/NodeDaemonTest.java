@@ -58,12 +58,16 @@ class NodeDaemonTest {
 
     @Test
     void configurationFile() throws Exception {
-        NodeConfig c = config("i2cp = 10.0.0.5:27654\ni2cp.option.inbound.length = 2\ndata.dir = /var/lib/x\n"
+        // an absolute path on this system: /var/lib/x, or C:\var\lib\x on Windows
+        // (written with "/", since a properties file takes "\" as an escape)
+        Path absolute = tmp.getRoot().resolve("var").resolve("lib").resolve("x");
+        NodeConfig c = config("i2cp = 10.0.0.5:27654\ni2cp.option.inbound.length = 2\n"
+                + "data.dir = " + absolute.toString().replace('\\', '/') + "\n"
                 + "builtin.nodes = nodes.txt\nadmin.port = 0\nsend.rate = 16\n", tmp);
         assertEquals("10.0.0.5", c.i2cp().host());
         assertEquals(27654, c.i2cp().port());
         assertEquals(Map.of("inbound.length", "2"), c.i2cp().options());
-        assertEquals(Path.of("/var/lib/x"), c.dataDir());
+        assertEquals(absolute, c.dataDir(), "an absolute path stays as it is");
         assertEquals(tmp.resolve("nodes.txt"), c.builtinNodes(), "relative to the file");
         assertEquals(0, c.adminPort());
         assertEquals(16, c.sendRateKiB());
