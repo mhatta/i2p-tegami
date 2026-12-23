@@ -8,8 +8,9 @@ users themselves, so there is no mail server to seize or shut down. Unlike
 Bote, Tegami requires post-quantum cryptography and is not wire-compatible
 with Bote.
 
-**Status: early development (milestone M6).** The I2P router plugin sends
-and receives mail through three built-in nodes, all run by the author. While
+**Status: early development (milestones M0 to M8; no release yet).** The I2P
+router plugin sends and receives mail through three built-in nodes, all run
+by the author. While
 there are so few nodes, their operators can see when packets of which size
 arrive for which mailbox identifier, though not the mail or who writes to
 whom. The protocol has not been reviewed; do not rely on it.
