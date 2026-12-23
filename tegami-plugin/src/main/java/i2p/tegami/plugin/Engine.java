@@ -141,6 +141,8 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
             }
         }
         I2cpConfig i2cp = new I2cpConfig(hostPort.host(), hostPort.port(), options);
+        startMailServers(Integer.parseInt(config.getOrDefault(SMTP_PORT, "2525")),
+                Integer.parseInt(config.getOrDefault(IMAP_PORT, "1143")));
         Thread t = new Thread(() -> startLoop(i2cp), "Tegami start");
         t.setDaemon(true);
         synchronized (this) {
@@ -173,6 +175,167 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
         this.api = new Api(this);
         this.lastActivity = scheduler.now();
         scheduler.schedule(IDLE_CHECK_MS, this::lockWhenIdle);
+    }
+
+    // ---- mail programs (spec 11)
+
+    /** Plugin configuration keys of the local SMTP and IMAP ports; 0 turns a server off. */
+    static final String SMTP_PORT = "smtp.port";
+    static final String IMAP_PORT = "imap.port";
+
+    private i2p.tegami.mailserver.SmtpServer smtp;
+    private i2p.tegami.mailserver.ImapServer imap;
+    private String tlsFingerprint;
+    private String mailServerError;
+    private final AppPasswordsHolder appPasswords = new AppPasswordsHolder();
+
+    /** Made lazily, since the data directory is known only once constructed. */
+    private final class AppPasswordsHolder {
+        private AppPasswords value;
+
+        synchronized AppPasswords get() {
+            if (value == null) {
+                value = new AppPasswords(mailDir(), random);
+            }
+            return value;
+        }
+    }
+
+    /**
+     * Starts the local SMTP and IMAP servers on 127.0.0.1; a port in use is
+     * reported in the status. 0 leaves a server off; a negative port takes any free one (tests).
+     */
+    synchronized void startMailServers(int smtpPort, int imapPort) {
+        if (smtpPort == 0 && imapPort == 0) {
+            return;
+        }
+        try {
+            i2p.tegami.mailserver.Tls tls = i2p.tegami.mailserver.Tls.load(dataDir.resolve("tls"), random);
+            ownerOnly(dataDir.resolve("tls"));
+            tlsFingerprint = tls.fingerprint();
+            MailGateway g = new MailGateway(this);
+            List<String> errors = new ArrayList<>();
+            if (smtpPort != 0) {
+                try {
+                    smtp = new i2p.tegami.mailserver.SmtpServer(Math.max(0, smtpPort), g, tls);
+                    smtp.start();
+                } catch (IOException e) {
+                    errors.add(e.getMessage());
+                }
+            }
+            if (imapPort != 0) {
+                try {
+                    imap = new i2p.tegami.mailserver.ImapServer(Math.max(0, imapPort), g, tls);
+                    imap.start();
+                } catch (IOException e) {
+                    errors.add(e.getMessage());
+                }
+            }
+            mailServerError = errors.isEmpty() ? null : String.join("; ", errors);
+        } catch (IOException e) {
+            mailServerError = e.getMessage();
+        }
+        if (mailServerError != null) {
+            LOG.log(System.Logger.Level.WARNING, "mail servers: " + mailServerError);
+        }
+    }
+
+    synchronized Map<String, Object> mailServers() {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("smtpPort", smtp == null ? null : smtp.port());
+        m.put("imapPort", imap == null ? null : imap.port());
+        m.put("fingerprint", tlsFingerprint);
+        m.put("error", mailServerError);
+        return m;
+    }
+
+    /**
+     * A login from a mail program: the address of the identity whose
+     * application password this is, or {@code null}. Opens the store if it
+     * is locked. Wrong passwords slow down as wrong unlocks do.
+     */
+    String mailLogin(String user, String password) throws IOException {
+        String u = user.trim();
+        int at = u.indexOf('@');
+        if (at >= 0) {
+            u = u.substring(0, at);
+        }
+        AppPasswords.Opened o;
+        synchronized (this) {
+            if (closed) {
+                return null;
+            }
+            checkUnlockAllowed();
+            o = appPasswords.get().open(password);
+            if (o == null || !o.address().equalsIgnoreCase(u)) {
+                passwordFailed();
+                if (o != null) {
+                    java.util.Arrays.fill(o.masterKey(), (byte) 0);
+                }
+                return null;
+            }
+            failedUnlocks = 0;
+            if (store == null) {
+                open(LocalStore.withKey(mailDir(), i2p.tegami.crypto.store.MasterKey.ofBytes(o.masterKey()), random));
+            }
+            java.util.Arrays.fill(o.masterKey(), (byte) 0);
+            lastActivity = scheduler.now();
+        }
+        try {
+            identity(o.address());
+        } catch (ApiException e) {
+            return null; // the identity was deleted
+        }
+        return o.address();
+    }
+
+    /** A new application password for an identity: {id, identity, label, created, password}. */
+    Map<String, Object> createAppPassword(String address, String label) throws IOException {
+        Identity id = identity(address);
+        Folders f = folders();
+        String[] made;
+        synchronized (this) {
+            byte[] mk = store.masterKeyBytes();
+            try {
+                made = appPasswords.get().add(mk, id.address().toString());
+            } finally {
+                java.util.Arrays.fill(mk, (byte) 0);
+            }
+            Map<String, Object> all = f.appPasswords();
+            Map<String, Object> meta = new LinkedHashMap<>();
+            meta.put("identity", id.address().toString());
+            meta.put("label", label);
+            meta.put("created", scheduler.now());
+            all.put(made[0], meta);
+            f.setAppPasswords(all);
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("id", made[0]);
+        out.put("identity", id.address().toString());
+        out.put("label", label);
+        out.put("password", made[1]);
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    List<Map<String, Object>> appPasswords() throws IOException {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Map.Entry<String, Object> e : folders().appPasswords().entrySet()) {
+            Map<String, Object> m = new LinkedHashMap<>((Map<String, Object>) e.getValue());
+            m.put("id", e.getKey());
+            out.add(m);
+        }
+        return out;
+    }
+
+    void deleteAppPassword(String id) throws IOException {
+        Folders f = folders();
+        synchronized (this) {
+            appPasswords.get().remove(id);
+            Map<String, Object> all = f.appPasswords();
+            all.remove(id);
+            f.setAppPasswords(all);
+        }
     }
 
     // ---- locking when idle, and slowing down password guesses
@@ -545,6 +708,12 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
             }
             m.deleteIdentity(id);
             summaries.keySet().removeIf(k -> k.startsWith(prefix));
+            for (Map<String, Object> p : appPasswords()) {
+                if (id.address().toString().equals(p.get("identity"))) {
+                    deleteAppPassword((String) p.get("id"));
+                }
+            }
+            f.deleteImapState(id.address().toString());
         }
         for (String k : f.seen()) {
             if (k.startsWith(prefix)) {
@@ -581,6 +750,7 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
                 s.put("date", p.date());
                 s.put("received", r.received());
                 s.put("attachments", p.attachments().size());
+                s.put("size", r.message().length);
                 synchronized (this) {
                     summaries.put(key, s);
                 }
@@ -689,6 +859,40 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
         random.nextBytes(idb);
         String id = HexFormat.of().formatHex(idb);
         return dispatch(id, from, rcpt, message, signed, rec);
+    }
+
+    /**
+     * Sends a message a mail program gave over SMTP to one recipient, and
+     * records it under sent/ as mail sent from the screen is.
+     *
+     * @param fromAddress the identity, or {@code null} for anonymous mail sent through {@code via}
+     */
+    String sendMessage(String fromAddress, String to, byte[] message, String subject, boolean signed)
+            throws IOException {
+        return sendMessage(fromAddress, null, to, message, subject, signed);
+    }
+
+    String sendMessage(String fromAddress, String via, String to, byte[] message, String subject, boolean signed)
+            throws IOException {
+        Identity from = fromAddress == null ? null : identity(fromAddress);
+        Address rcpt;
+        try {
+            rcpt = Address.parseMailAddress(to);
+        } catch (i2p.tegami.crypto.InvalidAddressException e) {
+            throw new ApiException(400, "bad address: " + e.getMessage());
+        }
+        Map<String, Object> rec = new LinkedHashMap<>();
+        rec.put("from", from == null ? null : from.address().toString());
+        if (via != null) {
+            rec.put("via", via);
+        }
+        rec.put("to", rcpt.toString());
+        rec.put("subject", subject);
+        rec.put("signed", signed);
+        rec.put("message", Base64.getEncoder().encodeToString(message));
+        byte[] idb = new byte[16];
+        random.nextBytes(idb);
+        return dispatch(HexFormat.of().formatHex(idb), from, rcpt, message, signed && from != null, rec);
     }
 
     /** Sends a recorded mail again. */
@@ -898,6 +1102,15 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
             }
             closed = true;
             LOG.log(System.Logger.Level.INFO, "stopping the engine");
+            for (java.io.Closeable server : new java.io.Closeable[] {smtp, imap}) {
+                if (server != null) {
+                    try {
+                        server.close();
+                    } catch (IOException e) {
+                        LOG.log(System.Logger.Level.DEBUG, "closing a mail server", e);
+                    }
+                }
+            }
             try {
                 lock();
             } catch (RuntimeException | LinkageError e) {

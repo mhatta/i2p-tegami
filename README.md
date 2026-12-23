@@ -48,12 +48,14 @@ says so when it is first set up.
 | `tegami-dht` | S/Kademlia DHT: routing table, lookups, storage-node rules, replication, deletion | M3 |
 | `tegami-core` | Mail layer: identities and key rotation, sending, receiving, private mailboxes, encrypted local storage | M4 |
 | `tegami-daemon` | Headless node (`tegami-node`) and the measurement tool (`tegami-measure`) | M5 |
-| `tegami-plugin` | I2P router plugin: JSON API and web interface in the router console | M6 |
+| `tegami-mailserver` | Local SMTP and IMAP servers for mail programs, with STARTTLS | M8 |
+| `tegami-plugin` | I2P router plugin: JSON API and web interface in the router console | M6, M8 |
 | `tegami-testvectors` | Generator for the specification's test vectors | M0, M1 |
 
-Later milestones add relays, an SMTP/IMAP gateway and an Android app. To run
-a node, see docs/milestones/m5.md; to build, sign and install the plugin,
-docs/milestones/m6.md.
+Later milestones add relays and an Android app. To run a node, see
+docs/milestones/m5.md; to build, sign and install the plugin,
+docs/milestones/m6.md; to read and send Tegami mail with a mail program,
+docs/milestones/m8.md.
 
 ## Building
 

@@ -91,3 +91,8 @@ dialog {
   color: var(--fg);
   border: 1px solid var(--line);
 }
+
+dl.kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 8px 0; }
+dl.kv dt { color: var(--muted); }
+dl.kv dd { margin: 0; overflow-wrap: anywhere; font-family: ui-monospace, monospace; font-size: 13px; }
+code.big { font-size: 18px; letter-spacing: 0.05em; user-select: all; }

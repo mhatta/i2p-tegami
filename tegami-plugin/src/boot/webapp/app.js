@@ -313,6 +313,32 @@ async function showSettings() {
   const s = await api('GET', '/settings');
   $('s-keep-sent').checked = s.keepSentContent;
   $('s-autolock').value = String(s.autoLockMinutes);
+  $('mp-new').hidden = true;
+  await showMailPrograms();
+}
+
+async function showMailPrograms() {
+  const m = await api('GET', '/mailservers');
+  const rows = [];
+  const pair = (k, v) => [el('dt', null, k), el('dd', null, v)];
+  if (m.error) rows.push(...pair('Problem', m.error));
+  rows.push(...pair('IMAP (reading)', m.imapPort ? '127.0.0.1, port ' + m.imapPort + ', STARTTLS' : 'off'));
+  rows.push(...pair('SMTP (sending)', m.smtpPort ? '127.0.0.1, port ' + m.smtpPort + ', STARTTLS' : 'off'));
+  if (m.fingerprint) rows.push(...pair('Certificate', m.fingerprint));
+  $('mp-servers').replaceChildren(...rows);
+  const name = (a) => (state.identities.find((i) => i.address === a) || {}).name || short(a);
+  const list = await api('GET', '/apppasswords');
+  $('mp-rows').replaceChildren(...list.map((p) => el('tr', null,
+    el('td', null, name(p.identity)),
+    el('td', null, p.label || '—'),
+    el('td', null, when(p.created)),
+    el('td', null, el('button', { class: 'danger', onclick: async () => {
+      if (!confirm('Withdraw this application password? Mail programs using it can no longer log in.')) return;
+      await api('POST', '/apppasswords/delete', { id: p.id });
+      showMailPrograms();
+    } }, 'Withdraw')))));
+  $('mp-identity').replaceChildren(...state.identities.map((i) =>
+    el('option', { value: i.address }, i.name + ' (' + short(i.address) + ')')));
 }
 
 // whether a From header names the address that signed the mail
@@ -504,6 +530,21 @@ function wire() {
     if (!confirm('Delete this mail from this computer?')) return;
     await api('POST', '/message/delete', { identity: state.identity, id: state.current.id });
     showInbox();
+  });
+  $('mp-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const err = e.target.querySelector('.error');
+    err.textContent = '';
+    try {
+      const r = await api('POST', '/apppasswords', { identity: $('mp-identity').value, label: $('mp-label').value });
+      $('mp-new-for').textContent = (state.identities.find((i) => i.address === r.identity) || {}).name || r.identity;
+      $('mp-new-pw').textContent = r.password;
+      $('mp-new').hidden = false;
+      $('mp-label').value = '';
+      showMailPrograms();
+    } catch (ex) {
+      err.textContent = ex.message;
+    }
   });
   $('s-autolock').addEventListener('change', async (e) => {
     try {

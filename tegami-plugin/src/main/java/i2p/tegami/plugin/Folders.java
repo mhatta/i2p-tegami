@@ -99,6 +99,32 @@ final class Folders {
         write(SETTINGS, s);
     }
 
+    // ---- mail programs
+
+    /** The IMAP bookkeeping of an identity (UIDs, Trash); see MailGateway. */
+    @SuppressWarnings("unchecked")
+    synchronized Map<String, Object> imapState(String address) throws IOException {
+        return new LinkedHashMap<>((Map<String, Object>) read("imap_" + address, Map.of()));
+    }
+
+    synchronized void setImapState(String address, Map<String, Object> state) throws IOException {
+        write("imap_" + address, state);
+    }
+
+    synchronized void deleteImapState(String address) throws IOException {
+        store.delete("imap_" + address);
+    }
+
+    /** The application passwords by ID: identity, label, created. */
+    @SuppressWarnings("unchecked")
+    synchronized Map<String, Object> appPasswords() throws IOException {
+        return new LinkedHashMap<>((Map<String, Object>) read("apppw_meta", Map.of()));
+    }
+
+    synchronized void setAppPasswords(Map<String, Object> all) throws IOException {
+        write("apppw_meta", all);
+    }
+
     // ---- contacts
 
     @SuppressWarnings("unchecked")

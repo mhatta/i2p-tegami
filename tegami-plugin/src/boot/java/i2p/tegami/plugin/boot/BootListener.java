@@ -91,7 +91,7 @@ public final class BootListener implements ServletContextListener {
         File pluginDir = dir(sc, "tegami.pluginDir", new File(new File(ctx.getConfigDir(), "plugins"), "tegami"));
         File dataDir = dir(sc, "tegami.dataDir", new File(ctx.getConfigDir(), "tegami"));
         try {
-            Handle h = start(pluginDir, dataDir, sendRate(ctx));
+            Handle h = start(pluginDir, dataDir, sendRate(ctx), mailPorts(ctx));
             sc.setAttribute(ENGINE, h);
             h.app = PluginApp.register(ctx, h, sc);
         } catch (Exception e) {
@@ -114,8 +114,28 @@ public final class BootListener implements ServletContextListener {
         return Math.max(8, kbps / 2) * 1024L;
     }
 
-    @SuppressWarnings("unchecked")
+    /**
+     * The ports of the local SMTP and IMAP servers, if the router's advanced
+     * configuration sets {@code tegami.smtp.port} or {@code tegami.imap.port}
+     * (0 turns a server off); otherwise the engine's defaults, 2525 and 1143.
+     */
+    static Map<String, String> mailPorts(I2PAppContext ctx) {
+        Map<String, String> m = new HashMap<>();
+        for (String k : new String[] {"smtp.port", "imap.port"}) {
+            String v = ctx.getProperty("tegami." + k);
+            if (v != null && v.trim().matches("\\d{1,5}")) {
+                m.put(k, v.trim());
+            }
+        }
+        return m;
+    }
+
     static Handle start(File pluginDir, File dataDir, long sendRate) throws Exception {
+        return start(pluginDir, dataDir, sendRate, Map.of());
+    }
+
+    @SuppressWarnings("unchecked")
+    static Handle start(File pluginDir, File dataDir, long sendRate, Map<String, String> extra) throws Exception {
         File lib = new File(pluginDir, "lib");
         File[] jars = lib.listFiles((d, n) -> n.endsWith(".jar"));
         if (jars == null || jars.length == 0) {
@@ -139,6 +159,7 @@ public final class BootListener implements ServletContextListener {
         config.put("builtinNodes", new File(pluginDir, "builtin-nodes.txt").getAbsolutePath());
         config.put("sendRate", Long.toString(sendRate));
         config.put("version", version(pluginDir));
+        config.putAll(extra);
         Thread t = Thread.currentThread();
         ClassLoader before = t.getContextClassLoader();
         t.setContextClassLoader(loader);

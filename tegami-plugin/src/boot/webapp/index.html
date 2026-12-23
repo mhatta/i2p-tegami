@@ -150,6 +150,29 @@
           without use</label>
         <p class="muted">While Tegami is locked it does not fetch mail; the storage nodes keep it for
           100 days. A mail program logged in through IMAP keeps it in use.</p>
+
+        <h3>Mail programs</h3>
+        <p class="muted">A mail program such as Thunderbird can read and send Tegami mail on this
+          computer. Set it up with the identity's address as the user name, an application password
+          made below, and these servers, both with STARTTLS:</p>
+        <dl class="kv" id="mp-servers"></dl>
+        <p class="muted">The servers use a certificate Tegami made for itself; your mail program asks you
+          once to accept it. Accept it only if its SHA-256 fingerprint is the one above.</p>
+        <table class="list">
+          <thead><tr><th>Identity</th><th>For</th><th>Made</th><th></th></tr></thead>
+          <tbody id="mp-rows"></tbody>
+        </table>
+        <form id="mp-form">
+          <label>Identity <select id="mp-identity"></select></label>
+          <label>For <input id="mp-label" maxlength="64" placeholder="Thunderbird on this laptop"></label>
+          <button type="submit">Make an application password</button>
+          <p class="error" role="alert"></p>
+        </form>
+        <div id="mp-new" class="notice-box" hidden>
+          <p>The application password for <strong id="mp-new-for"></strong>. It is shown only now: type
+            or paste it into your mail program.</p>
+          <p><code id="mp-new-pw" class="big"></code></p>
+        </div>
       </div>
 
       <div id="v-identities" class="view" hidden>

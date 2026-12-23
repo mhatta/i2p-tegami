@@ -170,7 +170,8 @@ class BootTest {
     @Test
     void startsAndStopsTheEngine() throws Exception {
         Path data = tmp.resolve("tegami");
-        BootListener.Handle h = BootListener.start(plugin.toFile(), data.toFile(), 16 * 1024);
+        BootListener.Handle h = BootListener.start(plugin.toFile(), data.toFile(), 16 * 1024,
+                Map.of("smtp.port", "0", "imap.port", "0"));
         File runDir = h.runDir;
         try {
             assertSame(h.loader, h.engine.getClass().getClassLoader());

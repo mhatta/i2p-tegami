@@ -120,6 +120,14 @@ public final class LocalStore implements AutoCloseable {
         Files.move(tmp, f, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
     }
 
+    /**
+     * A copy of the master key, to seal it under another secret (an
+     * application password of the plugin). The caller zeroizes it.
+     */
+    public byte[] masterKeyBytes() {
+        return mk.bytes();
+    }
+
     /** When the file was last written, in milliseconds since 1970. */
     public long modified(String name) throws IOException {
         return Files.getLastModifiedTime(path(name)).toMillis();

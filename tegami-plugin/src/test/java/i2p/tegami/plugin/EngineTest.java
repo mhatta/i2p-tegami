@@ -366,4 +366,141 @@ class EngineTest {
     Map<String, Object> mail(Engine e) {
         return (Map<String, Object>) json(e.apply(new Object[] {"GET", "/status", null, null, null})).get("mail");
     }
+
+    @Test
+    void mailProgramsSendAndReadThroughSmtpAndImap() throws Exception {
+        // M8: an application password, SMTP to send, IMAP to read, Trash
+        a = engine("a", "");
+        String destA = Files.readString(tmp.resolve("a/node/destination.txt"));
+        b = engine("b", destA);
+        assertTrue(s.runUntil(() -> peers(a) > 0 && peers(b) > 0, 600_000));
+        ok(a, "POST", "/setup", null, body("password", "correct horse"));
+        ok(b, "POST", "/setup", null, body("password", "battery staple"));
+        String alice = (String) map(ok(a, "POST", "/identities", null, body("name", "Alice"))).get("address");
+        String bob = (String) map(ok(b, "POST", "/identities", null, body("name", "Bob"))).get("address");
+        assertTrue(s.runUntil(() -> published(a) && published(b), 3_600_000));
+        a.startMailServers(-1, -1);
+        b.startMailServers(-1, -1);
+        Map<String, Object> servers = map(ok(a, "GET", "/mailservers", null, null));
+        assertEquals(95, ((String) servers.get("fingerprint")).length());
+        String pwA = (String) map(ok(a, "POST", "/apppasswords", null, body("identity", alice, "label", "TB")))
+                .get("password");
+        assertEquals(1, list(ok(a, "GET", "/apppasswords", null, null)).size());
+        ok(a, "POST", "/lock", null, body());
+
+        Line smtp = new Line(((Number) servers.get("smtpPort")).intValue());
+        smtp.expect("220");
+        smtp.say("EHLO tb").until("250 ");
+        smtp.say("STARTTLS").expect("220");
+        smtp.tls();
+        smtp.say("EHLO tb").until("250 ");
+        smtp.say("AUTH PLAIN " + java.util.Base64.getEncoder().encodeToString(
+                ("\0" + alice + "@tegami\0" + pwA.toUpperCase(java.util.Locale.ROOT)).getBytes(StandardCharsets.UTF_8)))
+                .expect("235");
+        assertEquals(true, mail(a).get("unlocked"), "the application password opened the store");
+        smtp.say("MAIL FROM:<" + alice + "@tegami>").expect("250");
+        smtp.say("RCPT TO:<" + bob + "@tegami>").expect("250");
+        smtp.say("DATA").expect("354");
+        smtp.say("From: Someone Else <tg1other@tegami>\r\nSubject: x\r\n\r\nno\r\n.").expect("554");
+        smtp.say("MAIL FROM:<" + alice + "@tegami>").expect("250");
+        smtp.say("RCPT TO:<" + bob + "@tegami>").expect("250");
+        smtp.say("DATA").expect("354");
+        smtp.say("From: Alice <" + alice + "@tegami>\r\nTo: " + bob + "@tegami\r\nSubject: via SMTP\r\n"
+                + "User-Agent: Thunderbird\r\n\r\nHello from a mail program.\r\n.").expect("250");
+        smtp.say("QUIT").expect("221");
+        assertTrue(s.runUntil(() -> "sent".equals(list(ok(a, "GET", "/sent", null, null)).get(0).get("status")),
+                3_600_000));
+
+        ok(b, "POST", "/check", null, body());
+        String qb = "identity=" + bob;
+        assertTrue(s.runUntil(() -> !list(ok(b, "GET", "/messages", qb, null)).isEmpty(), 3_600_000));
+        String pwB = (String) map(ok(b, "POST", "/apppasswords", null, body("identity", bob))).get("password");
+        Line imap = new Line(((Number) map(ok(b, "GET", "/mailservers", null, null)).get("imapPort")).intValue());
+        imap.expect("* OK");
+        imap.say("1 STARTTLS").expect("1 OK");
+        imap.tls();
+        assertTrue(imap.say("2 LOGIN " + bob + "@tegami " + pwB).until("2 ").contains("2 OK"));
+        assertTrue(imap.say("3 SELECT INBOX").until("3 ").contains("* 1 EXISTS"));
+        String body = imap.say("4 FETCH 1 (BODY[])").until("4 ");
+        assertTrue(body.contains("Hello from a mail program.") && body.contains("Subject: via SMTP"), body);
+        assertTrue(body.contains("X-Tegami-Signature: valid; signer=" + alice + "@tegami"), body);
+        assertFalse(body.contains("User-Agent"), "the mail program's headers did not travel");
+        assertTrue(imap.say("5 UID MOVE 1 Trash").until("5 ").contains("5 OK"));
+        assertEquals(1, list(ok(b, "GET", "/messages", qb, null)).size(), "still on this computer, in Trash");
+        assertTrue(imap.say("6 SELECT Trash").until("6 ").contains("* 1 EXISTS"));
+        imap.say("7 STORE 1 +FLAGS (\\Deleted)").until("7 ");
+        assertTrue(imap.say("8 EXPUNGE").until("8 ").contains("* 1 EXPUNGE"));
+        assertTrue(list(ok(b, "GET", "/messages", qb, null)).isEmpty(), "emptied from Trash: gone");
+        imap.say("9 LOGOUT").until("9 ");
+
+        ok(b, "POST", "/apppasswords/delete", null, body("id",
+                list(ok(b, "GET", "/apppasswords", null, null)).get(0).get("id")));
+        Line again = new Line(((Number) map(ok(b, "GET", "/mailservers", null, null)).get("imapPort")).intValue());
+        again.expect("* OK");
+        again.say("1 STARTTLS").expect("1 OK");
+        again.tls();
+        assertTrue(again.say("2 LOGIN " + bob + "@tegami " + pwB).until("2 ").contains("2 NO"), "withdrawn");
+    }
+
+    /** A line-based test client that turns to TLS and trusts any certificate. */
+    static final class Line {
+        java.net.Socket sock;
+        java.io.BufferedReader in;
+        java.io.OutputStream out;
+
+        Line(int port) throws Exception {
+            sock = new java.net.Socket(java.net.InetAddress.getLoopbackAddress(), port);
+            sock.setSoTimeout(30_000);
+            streams();
+        }
+
+        private void streams() throws Exception {
+            in = new java.io.BufferedReader(new java.io.InputStreamReader(sock.getInputStream(), StandardCharsets.UTF_8));
+            out = sock.getOutputStream();
+        }
+
+        void tls() throws Exception {
+            javax.net.ssl.SSLContext ctx = javax.net.ssl.SSLContext.getInstance("TLS");
+            ctx.init(null, new javax.net.ssl.TrustManager[] {new javax.net.ssl.X509TrustManager() {
+                @Override
+                public void checkClientTrusted(java.security.cert.X509Certificate[] c, String t) {
+                }
+
+                @Override
+                public void checkServerTrusted(java.security.cert.X509Certificate[] c, String t) {
+                }
+
+                @Override
+                public java.security.cert.X509Certificate[] getAcceptedIssuers() {
+                    return new java.security.cert.X509Certificate[0];
+                }
+            }}, null);
+            javax.net.ssl.SSLSocket t = (javax.net.ssl.SSLSocket) ctx.getSocketFactory().createSocket(sock, "localhost",
+                    sock.getPort(), true);
+            t.startHandshake();
+            sock = t;
+            streams();
+        }
+
+        Line say(String line) throws Exception {
+            out.write((line + "\r\n").getBytes(StandardCharsets.UTF_8));
+            out.flush();
+            return this;
+        }
+
+        void expect(String prefix) throws Exception {
+            String l = in.readLine();
+            assertTrue(l != null && l.startsWith(prefix), "expected " + prefix + ", got " + l);
+        }
+
+        String until(String prefix) throws Exception {
+            StringBuilder b = new StringBuilder();
+            String l;
+            do {
+                l = in.readLine();
+                b.append(l).append("\n");
+            } while (l != null && !l.startsWith(prefix));
+            return b.toString();
+        }
+    }
 }

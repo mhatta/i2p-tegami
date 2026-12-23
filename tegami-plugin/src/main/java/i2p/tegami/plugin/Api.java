@@ -57,6 +57,9 @@ import i2p.tegami.crypto.InvalidAddressException;
  * POST /send {identity?, to, subject, text, signed, attachments: [{name, type, data}]}
  * GET  /sent   GET /sent/message?id=S   POST /sent/retry {id}   POST /sent/delete {id}
  * GET  /sent/attachment?id=S&amp;index=N
+ * GET  /mailservers                    SMTP and IMAP ports, certificate fingerprint, error
+ * GET  /apppasswords   POST /apppasswords {identity, label} (the password, once)
+ * POST /apppasswords/delete {id}
  * GET  /settings   POST /settings {keepSentContent?, forgetOld?, autoLockMinutes?}
  * A request with {@code background=1} in its query does not count as activity for the auto-lock.
  * </pre>
@@ -192,6 +195,25 @@ final class Api {
                         throw new ApiException(404, "the content of this mail was not kept");
                     }
                     return attachment(Base64.getDecoder().decode(b64), need(q, "index"));
+                }
+                case "GET /mailservers" -> result = engine.mailServers();
+                case "GET /apppasswords" -> result = engine.appPasswords();
+                case "POST /apppasswords" -> {
+                    Map<String, Object> j = json(body);
+                    String label = str(j, "label", false);
+                    label = label == null ? "" : label.trim();
+                    if (label.length() > 64) {
+                        throw new ApiException(400, "the label is at most 64 characters");
+                    }
+                    result = engine.createAppPassword(str(j, "identity", true), label);
+                }
+                case "POST /apppasswords/delete" -> {
+                    String id = str(json(body), "id", true);
+                    if (!id.matches("[0-9a-f]{16}")) {
+                        throw new ApiException(400, "bad id");
+                    }
+                    engine.deleteAppPassword(id);
+                    result = Map.of("ok", true);
                 }
                 case "GET /settings" -> result = engine.settings();
                 case "POST /settings" -> {
