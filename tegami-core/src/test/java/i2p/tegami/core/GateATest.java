@@ -263,4 +263,32 @@ class GateATest {
                 Protocol.epoch(net.scheduler.now())), e.key(), e.dv(), ProofOfWork.NONE)));
         assertEquals(0, net.await(bob.poll(b)).size());
     }
+
+    @Test
+    void mailGoesThroughRelaysAndDeletionsWaitForDeliveryToShow() throws Exception {
+        // M7: storing, reading and deleting through relays; the reader deletes
+        // up to six hours later; the sender sees the delivery then
+        MailNet net = new MailNet(NetworkConditions.PERFECT, 23, 20, MailConfig.DEFAULT);
+        net.enableRelays();
+        MailClient alice = net.relayedClient(tmp.resolve("alice"), 0);
+        MailClient bob = net.relayedClient(tmp.resolve("bob"), 1);
+        bob.setDeletionDelay(java.time.Duration.ofHours(6));
+        Identity a = alice.createIdentity("Alice");
+        Identity b = bob.createIdentity("Bob");
+        net.await(alice.publishBundle(a));
+        net.await(bob.publishBundle(b));
+        net.run(60_000); // a store through relays is done when the last relay has waited and stored
+
+        MailClient.SendResult r = net.await(alice.send(a, b.address(), text("relayed", "through relays"), true));
+        assertEquals(r.fragments(), r.keys().size());
+        net.run(60_000); // the relays' delays
+        List<ReceivedMessage> got = net.await(bob.poll(b));
+        assertEquals(1, got.size());
+        assertTrue(got.get(0).text().endsWith("through relays"));
+        assertEquals(a.address(), got.get(0).signer());
+        assertFalse(net.await(alice.delivered(r.keys(), r.dvs())), "Bob has not deleted it yet");
+        assertTrue(net.await(bob.poll(b)).isEmpty(), "read once, though still in the DHT");
+        net.run(7 * HOUR);
+        assertTrue(net.await(alice.delivered(r.keys(), r.dvs())), "deleted within six hours: delivered");
+    }
 }

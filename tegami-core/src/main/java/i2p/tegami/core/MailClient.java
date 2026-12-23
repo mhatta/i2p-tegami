@@ -33,6 +33,7 @@ import java.util.concurrent.CompletionException;
 import i2p.tegami.crypto.Address;
 import i2p.tegami.crypto.DecryptionException;
 import i2p.tegami.dht.DhtNode;
+import i2p.tegami.dht.MailNetwork;
 import i2p.tegami.protocol.Bytes32;
 import i2p.tegami.protocol.I2PDestination;
 import i2p.tegami.protocol.InvalidPacketException;
@@ -91,7 +92,7 @@ public final class MailClient implements AutoCloseable {
      */
     static final long MISSING_GRACE_MILLIS = 86_400_000L;
 
-    private final DhtNode dht;
+    private final MailNetwork dht;
     private final Scheduler scheduler;
     private final LocalStore store;
     private final MailConfig config;
@@ -102,10 +103,19 @@ public final class MailClient implements AutoCloseable {
     private boolean closed;
 
     /** What a send did. */
-    public record SendResult(Bytes32 msid, int fragments, boolean privateMailbox) {
+    /**
+     * A sent mail: its MSID, how many fragments, whether it went to a private
+     * mailbox, and each fragment's KEY and DV, with which the sender can see
+     * whether the recipient has deleted it, that is, received it (spec 9.8).
+     */
+    public record SendResult(Bytes32 msid, int fragments, boolean privateMailbox, List<Bytes32> keys,
+            List<Bytes32> dvs) {
+        public SendResult(Bytes32 msid, int fragments, boolean privateMailbox) {
+            this(msid, fragments, privateMailbox, List.of(), List.of());
+        }
     }
 
-    public MailClient(DhtNode dht, Scheduler scheduler, LocalStore store, MailConfig config, ProtocolParams params,
+    public MailClient(MailNetwork dht, Scheduler scheduler, LocalStore store, MailConfig config, ProtocolParams params,
             SecureRandom random) throws IOException, MailException {
         this.dht = dht;
         this.scheduler = scheduler;
@@ -251,6 +261,7 @@ public final class MailClient implements AutoCloseable {
             }
         }
         boolean p = priv;
+        List<Bytes32[]> sent = new ArrayList<>();
         return bundleFor(from, to).thenCompose(bundle -> {
             int pow = p ? config.powFloor() : Math.max(bundle.pow(), config.powFloor());
             // a few fragments at a time: faster than one by one, without a burst
@@ -260,17 +271,31 @@ public final class MailClient implements AutoCloseable {
                 chain = chain.thenCompose(v -> {
                     List<CompletableFuture<Void>> fs = new ArrayList<>();
                     for (Fragment f : batch) {
-                        fs.add(storeFragment(f, bundle, mbx, pow));
+                        fs.add(storeFragment(f, bundle, mbx, pow, sent));
                     }
                     return CompletableFuture.allOf(fs.toArray(new CompletableFuture<?>[0]));
                 });
             }
-            return chain.thenApply(v -> new SendResult(msid, fragments.size(), p));
+            return chain.thenApply(v -> {
+                List<Bytes32> keys = new ArrayList<>();
+                List<Bytes32> dvs = new ArrayList<>();
+                synchronized (sent) {
+                    for (Bytes32[] kd : sent) {
+                        keys.add(kd[0]);
+                        dvs.add(kd[1]);
+                    }
+                }
+                return new SendResult(msid, fragments.size(), p, keys, dvs);
+            });
         });
     }
 
-    private CompletableFuture<Void> storeFragment(Fragment f, KeyBundle bundle, Bytes32 mbx, int pow) {
+    private CompletableFuture<Void> storeFragment(Fragment f, KeyBundle bundle, Bytes32 mbx, int pow,
+            List<Bytes32[]> sent) {
         EmailPacket e = EmailPacket.seal(f, bundle.kemPublicKey(), params, random);
+        synchronized (sent) {
+            sent.add(new Bytes32[] {e.key(), e.dv()});
+        }
         ProofOfWork w = pow == 0 ? ProofOfWork.NONE : ProofOfWork.compute(mbx, e.key(), pow);
         IndexPacket entry = IndexPacket.forStore(mbx, e.key(), e.dv(), w);
         return storeWithRetry(e, 0).thenCompose(v -> storeWithRetry(entry, 0));
@@ -278,7 +303,14 @@ public final class MailClient implements AutoCloseable {
 
     /** Stores a packet, retrying after {@code retryDelay}, then twice that, and so on (spec 9.2). */
     private CompletableFuture<Void> storeWithRetry(DataPacket p, int attempt) {
-        return dht.store(p).thenCompose(r -> {
+        return dht.store(p).handle((r, err) -> {
+            if (err != null) {
+                Throwable c = err instanceof java.util.concurrent.CompletionException && err.getCause() != null
+                        ? err.getCause() : err;
+                return new DhtNode.StoreResult(DhtNode.keyOf(p), 0, 1, 0, Map.of(String.valueOf(c.getMessage()), 1));
+            }
+            return r;
+        }).thenCompose(r -> {
             if (r.ok()) {
                 return CompletableFuture.completedFuture(null);
             }
@@ -347,6 +379,7 @@ public final class MailClient implements AutoCloseable {
      * @return the messages completed in this poll
      */
     public CompletableFuture<List<ReceivedMessage>> poll(Identity id) {
+        sendDueDeletions(); // those left waiting when the client stopped
         List<Box> boxes = new ArrayList<>();
         long now = scheduler.now();
         long current = Protocol.epoch(now);
@@ -444,23 +477,155 @@ public final class MailClient implements AutoCloseable {
     private final class Deletions {
         private final List<IndexDeleteRequest.Item> items = new ArrayList<>();
         private final List<CompletableFuture<?>> pending = new ArrayList<>();
+        private final List<List<I2PDestination>> where = new ArrayList<>();
 
         synchronized void add(Bytes32 key, Bytes32 da, List<I2PDestination> nodes) {
             items.add(new IndexDeleteRequest.Item(key, da));
-            pending.add(dht.deleteEmail(key, da, nodes));
+            where.add(nodes);
         }
 
+        /**
+         * Deletes what this round read: at once, or after a random delay of up
+         * to {@code deletionDelay}, so that the time of the deletion does not
+         * tell the sender when this reader was online (spec 9.8). Deletions
+         * waiting are kept in the store and sent at a later check if the
+         * client stops meanwhile.
+         */
         CompletableFuture<Void> send(Bytes32 mbx) {
-            List<CompletableFuture<?>> all;
+            List<IndexDeleteRequest.Item> its;
+            List<List<I2PDestination>> at;
             synchronized (this) {
-                all = new ArrayList<>(pending);
-                for (int i = 0; i < items.size(); i += IndexDeleteRequest.MAX_ITEMS) {
-                    all.add(dht.deleteIndexEntries(mbx,
-                            List.copyOf(items.subList(i, Math.min(items.size(), i + IndexDeleteRequest.MAX_ITEMS)))));
+                its = new ArrayList<>(items);
+                at = new ArrayList<>(where);
+            }
+            if (its.isEmpty()) {
+                return CompletableFuture.completedFuture(null);
+            }
+            if (deletionDelayMillis > 0) {
+                long due = scheduler.now() + (long) (random.nextDouble() * deletionDelayMillis);
+                deferDeletions(mbx, its, due);
+                return CompletableFuture.completedFuture(null);
+            }
+            return deleteNow(mbx, its, at);
+        }
+    }
+
+    private CompletableFuture<Void> deleteNow(Bytes32 mbx, List<IndexDeleteRequest.Item> items,
+            List<List<I2PDestination>> nodes) {
+        List<CompletableFuture<?>> all = new ArrayList<>();
+        for (int i = 0; i < items.size(); i++) {
+            all.add(dht.deleteEmail(items.get(i).key(), items.get(i).da(),
+                    nodes == null ? List.of() : nodes.get(i)));
+        }
+        for (int i = 0; i < items.size(); i += IndexDeleteRequest.MAX_ITEMS) {
+            all.add(dht.deleteIndexEntries(mbx,
+                    List.copyOf(items.subList(i, Math.min(items.size(), i + IndexDeleteRequest.MAX_ITEMS)))));
+        }
+        return CompletableFuture.allOf(all.toArray(new CompletableFuture<?>[0]));
+    }
+
+    // ---- deletions that wait
+
+    static final String DEFERRED = "deferred";
+    private long deletionDelayMillis;
+
+    /** The longest random wait before deleting what was read; 0 deletes at once (default). */
+    public synchronized void setDeletionDelay(java.time.Duration max) {
+        deletionDelayMillis = max.toMillis();
+    }
+
+    private record Deferred(Bytes32 mbx, Bytes32 key, Bytes32 da, long due) {
+    }
+
+    private synchronized List<Deferred> readDeferred() {
+        List<Deferred> out = new ArrayList<>();
+        try {
+            if (!store.exists(DEFERRED)) {
+                return out;
+            }
+            java.nio.ByteBuffer b = java.nio.ByteBuffer.wrap(store.read(DEFERRED));
+            int n = b.getInt();
+            for (int i = 0; i < n; i++) {
+                byte[] m = new byte[32];
+                byte[] k = new byte[32];
+                byte[] d = new byte[32];
+                b.get(m).get(k).get(d);
+                out.add(new Deferred(Bytes32.of(m), Bytes32.of(k), Bytes32.of(d), b.getLong()));
+            }
+        } catch (IOException | DecryptionException | RuntimeException e) {
+            LOG.log(System.Logger.Level.WARNING, "cannot read the deletions that wait; they are dropped", e);
+        }
+        return out;
+    }
+
+    private synchronized void writeDeferred(List<Deferred> all) {
+        java.nio.ByteBuffer b = java.nio.ByteBuffer.allocate(4 + all.size() * 104);
+        b.putInt(all.size());
+        for (Deferred d : all) {
+            b.put(d.mbx().bytes()).put(d.key().bytes()).put(d.da().bytes()).putLong(d.due());
+        }
+        try {
+            store.write(DEFERRED, b.array());
+        } catch (IOException e) {
+            LOG.log(System.Logger.Level.WARNING, "cannot save the deletions that wait", e);
+        }
+    }
+
+    private void deferDeletions(Bytes32 mbx, List<IndexDeleteRequest.Item> items, long due) {
+        synchronized (this) {
+            List<Deferred> all = readDeferred();
+            for (IndexDeleteRequest.Item i : items) {
+                all.add(new Deferred(mbx, i.key(), i.da(), due));
+            }
+            writeDeferred(all);
+        }
+        scheduler.schedule(Math.max(0, due - scheduler.now()), this::sendDueDeletions);
+    }
+
+    /** Sends the deletions whose time has come; those that fail wait for the next check. */
+    CompletableFuture<Void> sendDueDeletions() {
+        long now = scheduler.now();
+        Map<Bytes32, List<IndexDeleteRequest.Item>> due = new java.util.LinkedHashMap<>();
+        synchronized (this) {
+            if (closed) {
+                return CompletableFuture.completedFuture(null);
+            }
+            for (Deferred d : readDeferred()) {
+                if (d.due() <= now) {
+                    due.computeIfAbsent(d.mbx(), k -> new ArrayList<>()).add(new IndexDeleteRequest.Item(d.key(), d.da()));
                 }
             }
-            return CompletableFuture.allOf(all.toArray(new CompletableFuture<?>[0]));
         }
+        List<CompletableFuture<?>> all = new ArrayList<>();
+        for (Map.Entry<Bytes32, List<IndexDeleteRequest.Item>> e : due.entrySet()) {
+            all.add(deleteNow(e.getKey(), e.getValue(), null).thenRun(() -> {
+                synchronized (this) {
+                    if (closed) {
+                        return;
+                    }
+                    List<Deferred> rest = readDeferred();
+                    rest.removeIf(d -> d.mbx().equals(e.getKey())
+                            && e.getValue().stream().anyMatch(i -> i.key().equals(d.key())));
+                    writeDeferred(rest);
+                }
+            }));
+        }
+        return CompletableFuture.allOf(all.toArray(new CompletableFuture<?>[0])).exceptionally(t -> null);
+    }
+
+    /**
+     * Whether every fragment of a sent mail has been deleted by its
+     * recipient, that is, received (spec 9.8). Through relays when the
+     * network sends through them.
+     */
+    public CompletableFuture<Boolean> delivered(List<Bytes32> keys, List<Bytes32> dvs) {
+        List<CompletableFuture<Boolean>> fs = new ArrayList<>();
+        for (int i = 0; i < keys.size(); i++) {
+            fs.add(dht.queryDeletion(keys.get(i), dvs.get(i)).thenApply(java.util.Optional::isPresent)
+                    .exceptionally(t -> false));
+        }
+        return CompletableFuture.allOf(fs.toArray(new CompletableFuture<?>[0]))
+                .thenApply(v -> !fs.isEmpty() && fs.stream().allMatch(CompletableFuture::join));
     }
 
     /**

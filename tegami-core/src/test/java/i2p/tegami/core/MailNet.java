@@ -61,7 +61,9 @@ final class MailNet {
         Random random = new Random(seed);
         List<I2PDestination> builtins = new ArrayList<>();
         for (int i = 0; i < size; i++) {
-            Messenger m = new Messenger(net.addNode(), scheduler, P, R, RateLimits.DEFAULT,
+            i2p.tegami.transport.sim.SimNetwork.SimTransport t = net.addNode();
+            transports.add(t);
+            Messenger m = new Messenger(t, scheduler, P, R, RateLimits.DEFAULT,
                     Messenger.DEFAULT_TIMEOUT, Messenger.DEFAULT_MAX_PENDING);
             DhtNode d = new DhtNode(m, scheduler, new MemoryPacketStore(), dhtConfig, P,
                     new Random(random.nextLong()), () -> null);
@@ -74,6 +76,26 @@ final class MailNet {
             await(d.bootstrap(builtins));
             d.start();
         }
+    }
+
+    final List<i2p.tegami.transport.sim.SimNetwork.SimTransport> transports = new ArrayList<>();
+
+    /** Makes every node a relay (M7). */
+    void enableRelays() throws Exception {
+        for (int i = 0; i < nodes.size(); i++) {
+            nodes.get(i).enableRelaying(i2p.tegami.dht.RelayKeys.load(null, nodes.get(i).localDestination(),
+                    transports.get(i).signingSeed(), new java.security.SecureRandom()));
+        }
+    }
+
+    /** A client whose DHT operations go through relays only. */
+    MailClient relayedClient(Path dir, int node) throws Exception {
+        i2p.tegami.dht.Relays relays = new i2p.tegami.dht.Relays(nodes.get(node), i2p.tegami.dht.Relays.Settings.DEFAULT,
+                new java.security.SecureRandom());
+        await(relays.refresh());
+        LocalStore s = LocalStore.create(dir, PASSWORD, LocalStoreTest.cheap(), R);
+        return new MailClient(new i2p.tegami.dht.RelayedNetwork(nodes.get(node), relays, () -> false), scheduler, s,
+                config, P, R);
     }
 
     MailClient client(Path dir, int node) throws Exception {
