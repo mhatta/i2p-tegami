@@ -77,3 +77,17 @@ td.addr, .addr { font-family: ui-monospace, monospace; font-size: 12px; }
   #app { flex-direction: column; }
   .side { width: auto; border-right: none; border-bottom: 1px solid var(--line); }
 }
+
+.notice-box {
+  border-left: 3px solid var(--warn);
+  padding: 0.25em 0.75em;
+  margin: 1em 0;
+  font-size: 0.95em;
+}
+
+dialog {
+  max-width: 28em;
+  background: var(--card);
+  color: var(--fg);
+  border: 1px solid var(--line);
+}

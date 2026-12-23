@@ -85,6 +85,20 @@ final class Folders {
         write(SETTINGS, s);
     }
 
+    /** Minutes without activity before the store locks itself; 0 never (default: 30). */
+    @SuppressWarnings("unchecked")
+    synchronized int autoLockMinutes() throws IOException {
+        Object v = ((Map<String, Object>) read(SETTINGS, Map.of())).get("autoLockMinutes");
+        return v instanceof Number n ? n.intValue() : Engine.AUTO_LOCK_DEFAULT_MINUTES;
+    }
+
+    @SuppressWarnings("unchecked")
+    synchronized void setAutoLockMinutes(int minutes) throws IOException {
+        Map<String, Object> s = new LinkedHashMap<>((Map<String, Object>) read(SETTINGS, Map.of()));
+        s.put("autoLockMinutes", minutes);
+        write(SETTINGS, s);
+    }
+
     // ---- contacts
 
     @SuppressWarnings("unchecked")

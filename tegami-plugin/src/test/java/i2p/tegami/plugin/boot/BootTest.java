@@ -360,6 +360,10 @@ class BootTest {
         List<Object[]> seen = new ArrayList<>();
         Function<Object[], Object[]> api = r -> {
             seen.add(r);
+            if ("CHECK".equals(r[0])) {
+                return "tok".equals(r[4]) ? new Object[] {200, "application/json", "{}".getBytes(), null}
+                        : new Object[] {403, "application/json", "{\"error\":\"token\"}".getBytes(), null};
+            }
             return new Object[] {201, "application/octet-stream", new byte[] {1, 2, 3}, "日本 \"x\".txt"};
         };
         attributes.put(BootListener.ENGINE, new BootListener.Handle(api, () -> { }, null, null));
@@ -371,9 +375,17 @@ class BootTest {
 
         out.reset();
         request(s, "POST", "/api/send", "a=1", "application/json", "{\"x\":1}".getBytes(),
+                Map.of("X-Tegami-Token", "wrong"));
+        assertEquals(403, status, "a wrong token is refused before the body is read");
+        assertEquals(1, seen.size());
+        seen.clear();
+
+        out.reset();
+        request(s, "POST", "/api/send", "a=1", "application/json", "{\"x\":1}".getBytes(),
                 Map.of("X-Tegami-Token", "tok"));
         assertEquals(201, status);
-        Object[] r = seen.get(0);
+        assertEquals("CHECK", seen.get(0)[0]);
+        Object[] r = seen.get(1);
         assertEquals("POST", r[0]);
         assertEquals("/send", r[1]);
         assertEquals("a=1", r[2]);

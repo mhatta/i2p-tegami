@@ -171,6 +171,90 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
         random.nextBytes(t);
         this.token = HexFormat.of().formatHex(t);
         this.api = new Api(this);
+        this.lastActivity = scheduler.now();
+        scheduler.schedule(IDLE_CHECK_MS, this::lockWhenIdle);
+    }
+
+    // ---- locking when idle, and slowing down password guesses
+
+    /** How often the idle time is looked at. */
+    static final long IDLE_CHECK_MS = 60_000;
+
+    /** Default of the auto-lock setting, in minutes; 0 never locks. */
+    static final int AUTO_LOCK_DEFAULT_MINUTES = 30;
+
+    private long lastActivity;
+    private int autoLockMinutes = AUTO_LOCK_DEFAULT_MINUTES;
+    private int failedUnlocks;
+    private long unlockAllowedAt;
+
+    /** Something the user did: a request from the screen that was not a background refresh, or a mail program. */
+    synchronized void touch() {
+        lastActivity = scheduler.now();
+    }
+
+    /**
+     * Locks the store after {@code autoLockMinutes} without activity, so that
+     * a page left open, or a script of another console application, cannot
+     * use it for ever after one unlock.
+     */
+    private void lockWhenIdle() {
+        synchronized (this) {
+            if (closed) {
+                return;
+            }
+            if (store != null && autoLockMinutes > 0
+                    && scheduler.now() - lastActivity >= autoLockMinutes * 60_000L) {
+                LOG.log(System.Logger.Level.INFO, "locking the mail store after " + autoLockMinutes
+                        + " minutes without activity");
+                lock();
+            }
+        }
+        scheduler.schedule(IDLE_CHECK_MS, this::lockWhenIdle);
+    }
+
+    /**
+     * Refuses a password attempt while the wait after earlier failures is not
+     * over: 1 s after the third failure in a row, doubling up to 5 minutes.
+     */
+    private void checkUnlockAllowed() {
+        long wait = unlockAllowedAt - scheduler.now();
+        if (wait > 0) {
+            throw new ApiException(429, "too many wrong passwords; try again in " + ((wait + 999) / 1000)
+                    + " s");
+        }
+    }
+
+    private void passwordFailed() {
+        failedUnlocks++;
+        if (failedUnlocks >= 3) {
+            long wait = Math.min(300_000L, 1000L << Math.min(20, failedUnlocks - 3));
+            unlockAllowedAt = scheduler.now() + wait;
+        }
+    }
+
+    /** Checks the password of the store without opening it again. */
+    synchronized void checkPassword(byte[] password) throws IOException {
+        checkUnlockAllowed();
+        try {
+            LocalStore.open(mailDir(), password, random).close();
+        } catch (PasswordIncorrectException e) {
+            passwordFailed();
+            throw new ApiException(403, "wrong password");
+        }
+        failedUnlocks = 0;
+    }
+
+    /** Makes a file or directory readable by its owner only, where the file system knows owners. */
+    static void ownerOnly(Path p) {
+        try {
+            if (Files.exists(p) && Files.getFileStore(p).supportsFileAttributeView("posix")) {
+                Files.setPosixFilePermissions(p, java.nio.file.attribute.PosixFilePermissions.fromString(
+                        Files.isDirectory(p) ? "rwx------" : "rw-------"));
+            }
+        } catch (IOException | UnsupportedOperationException e) {
+            LOG.log(System.Logger.Level.DEBUG, "cannot restrict " + p, e);
+        }
     }
 
     private void startLoop(I2cpConfig i2cp) {
@@ -178,7 +262,10 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
             I2cpTransport t = null;
             try {
                 Files.createDirectories(dataDir.resolve("node"));
+                ownerOnly(dataDir);
+                ownerOnly(dataDir.resolve("node"));
                 t = I2cpTransport.create(i2cp, dataDir.resolve("node").resolve("node.key"));
+                ownerOnly(dataDir.resolve("node").resolve("node.key"));
                 synchronized (this) {
                     if (closed) {
                         t.close();
@@ -306,6 +393,7 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
             throw new ApiException(400, "the password must be at least 8 characters");
         }
         open(LocalStore.create(mailDir(), password, kdf.get(), random));
+        ownerOnly(mailDir());
     }
 
     synchronized void unlock(byte[] password) throws IOException {
@@ -315,17 +403,26 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
         if (store != null) {
             return;
         }
+        checkUnlockAllowed();
         try {
             open(LocalStore.open(mailDir(), password, random));
         } catch (PasswordIncorrectException e) {
+            passwordFailed();
             throw new ApiException(403, "wrong password");
         }
+        failedUnlocks = 0;
     }
 
     private void open(LocalStore s) {
         store = s;
         folders = new Folders(s);
         summaries.clear();
+        lastActivity = scheduler.now();
+        try {
+            autoLockMinutes = folders.autoLockMinutes();
+        } catch (IOException e) {
+            autoLockMinutes = AUTO_LOCK_DEFAULT_MINUTES;
+        }
         startMail();
     }
 
@@ -430,7 +527,8 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
      * Refused while mail is being fetched, or a mail from it is being sent;
      * its sent copies stay.
      */
-    void deleteIdentity(String address) throws IOException {
+    void deleteIdentity(String address, byte[] password) throws IOException {
+        checkPassword(password);
         Identity id = identity(address);
         MailClient m = mail();
         Folders f = folders();
@@ -695,8 +793,7 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
         if (e != null) {
             Throwable c = e instanceof java.util.concurrent.CompletionException && e.getCause() != null
                     ? e.getCause() : e;
-            LOG.log(System.Logger.Level.WARNING, "sending " + id + " to " + rec.get("to") + " failed: "
-                    + c.getMessage());
+            LOG.log(System.Logger.Level.WARNING, "sending " + id + " failed: " + c.getMessage());
             rec.put("error", c.getMessage());
         } else {
             rec.put("fragments", r.fragments());
@@ -722,7 +819,8 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
     }
 
     Map<String, Object> settings() throws IOException {
-        return Map.of("keepSentContent", folders().keepSentContent());
+        Folders f = folders();
+        return Map.of("keepSentContent", f.keepSentContent(), "autoLockMinutes", f.autoLockMinutes());
     }
 
     /**
@@ -742,6 +840,19 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
                     }
                 }
             }
+        }
+        return settings();
+    }
+
+    /** Sets the auto-lock time: 0 (never) or 5 to 1440 minutes. */
+    Map<String, Object> setAutoLockMinutes(int minutes) throws IOException {
+        if (minutes != 0 && (minutes < 5 || minutes > 1440)) {
+            throw new ApiException(400, "autoLockMinutes is 0 or 5 to 1440");
+        }
+        Folders f = folders();
+        synchronized (this) {
+            f.setAutoLockMinutes(minutes);
+            autoLockMinutes = minutes;
         }
         return settings();
     }

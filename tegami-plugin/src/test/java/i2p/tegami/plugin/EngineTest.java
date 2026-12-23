@@ -302,12 +302,15 @@ class EngineTest {
         assertEquals(404, call(a, "POST", "/identities/rename", null, body("identity", "tg1nothing", "name", "x"),
                 true)[0]);
 
-        ok(a, "POST", "/identities/delete", null, body("identity", work));
+        assertEquals(403, call(a, "POST", "/identities/delete", null, body("identity", work, "password", "wrong one"),
+                true)[0], "deleting asks for the password again");
+        ok(a, "POST", "/identities/delete", null, body("identity", work, "password", "correct horse"));
         List<Map<String, Object>> ids = list(ok(a, "GET", "/identities", null, null));
         assertEquals(1, ids.size());
         assertEquals("Alice H.", ids.get(0).get("name"));
         assertEquals(404, call(a, "GET", "/messages", "identity=" + work, null, true)[0]);
-        assertEquals(404, call(a, "POST", "/identities/delete", null, body("identity", work), true)[0]);
+        assertEquals(404, call(a, "POST", "/identities/delete", null, body("identity", work, "password",
+                "correct horse"), true)[0]);
 
         // the new name is kept across a lock
         ok(a, "POST", "/lock", null, null);
@@ -331,5 +334,36 @@ class EngineTest {
         assertEquals(400, call(a, "GET", "/sent/message", "id=../../state", null, true)[0]);
         assertNull(map(call(a, "GET", "/status", null, null, false)[1]).get("error"));
         assertFalse(json(a.apply(new Object[] {"GET", "/status", null, null, null})).containsKey("password"));
+    }
+
+    @Test
+    void theStoreLocksItselfWhenIdleAndWrongPasswordsSlowDown() throws Exception {
+        // M1 and L2 of the M6 audit
+        a = engine("a", "");
+        ok(a, "POST", "/setup", null, body("password", "correct horse"));
+        assertEquals(30, ((Number) map(ok(a, "GET", "/settings", null, null)).get("autoLockMinutes")).intValue());
+        assertEquals(400, call(a, "POST", "/settings", null, body("autoLockMinutes", 2), true)[0]);
+        ok(a, "POST", "/settings", null, body("autoLockMinutes", 5));
+        s.advance(4 * 60_000);
+        ok(a, "GET", "/settings", "background=1", null); // the page refreshing itself
+        s.advance(2 * 60_000);
+        assertEquals(false, mail(a).get("unlocked"), "locked after 5 minutes without use");
+
+        for (int i = 0; i < 3; i++) {
+            assertEquals(403, call(a, "POST", "/unlock", null, body("password", "wrong horse"), true)[0]);
+        }
+        assertEquals(429, call(a, "POST", "/unlock", null, body("password", "correct horse"), true)[0],
+                "even the right password waits after three wrong ones");
+        s.advance(1000);
+        ok(a, "POST", "/unlock", null, body("password", "correct horse"));
+        assertEquals(true, mail(a).get("unlocked"));
+        ok(a, "POST", "/settings", null, body("autoLockMinutes", 0));
+        s.advance(120 * 60_000);
+        assertEquals(true, mail(a).get("unlocked"), "0 never locks");
+    }
+
+    @SuppressWarnings("unchecked")
+    Map<String, Object> mail(Engine e) {
+        return (Map<String, Object>) json(e.apply(new Object[] {"GET", "/status", null, null, null})).get("mail");
     }
 }

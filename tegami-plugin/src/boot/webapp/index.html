@@ -24,6 +24,14 @@
     <h2>Welcome to Tegami</h2>
     <p>Choose a password. It protects your mail and keys on this computer; nobody can
       recover it for you.</p>
+    <div class="notice-box">
+      <p><strong>What Tegami hides, and what it does not yet.</strong> Mail is end-to-end encrypted,
+        and I2P hides your IP address. But this version fetches and deletes mail from the storage
+        nodes directly, from this router's Tegami destination: the storage nodes can see which of your
+        mailboxes that destination reads, and when, though not what the mail says. A later version
+        sends these requests through relays. Until then, do not count on Tegami to keep two of your
+        identities from being linked to each other by the storage nodes.</p>
+    </div>
     <form id="setup-form">
       <label>Password <input type="password" name="password" minlength="8" required autocomplete="new-password"></label>
       <label>Again <input type="password" name="again" minlength="8" required autocomplete="new-password"></label>
@@ -77,7 +85,7 @@
         <h2 id="m-subject"></h2>
         <dl class="headers">
           <dt>From</dt><dd id="m-from"></dd>
-          <dt>Signed by</dt><dd id="m-signer"></dd>
+          <dt id="m-signer-label">From header</dt><dd id="m-signer"></dd>
           <dt>To</dt><dd id="m-to"></dd>
           <dt>Date</dt><dd id="m-date"></dd>
         </dl>
@@ -129,6 +137,19 @@
         <p class="muted">When this is off, a mail that has been sent keeps only its recipient, subject,
           time and status under Sent; its text and attachments are removed from this computer. Mail that
           could not be sent keeps its content, so that it can be sent again.</p>
+        <label>Lock after
+          <select id="s-autolock">
+            <option value="0">never</option>
+            <option value="5">5 minutes</option>
+            <option value="15">15 minutes</option>
+            <option value="30">30 minutes</option>
+            <option value="60">1 hour</option>
+            <option value="240">4 hours</option>
+            <option value="1440">1 day</option>
+          </select>
+          without use</label>
+        <p class="muted">While Tegami is locked it does not fetch mail; the storage nodes keep it for
+          100 days. A mail program logged in through IMAP keeps it in use.</p>
       </div>
 
       <div id="v-identities" class="view" hidden>
@@ -145,5 +166,15 @@
     </div>
   </section>
 </main>
+  <dialog id="pw-dialog">
+    <form method="dialog">
+      <p id="pw-text"></p>
+      <label>Password <input type="password" id="pw-input" autocomplete="current-password"></label>
+      <p>
+        <button value="cancel" formnovalidate>Cancel</button>
+        <button value="ok">OK</button>
+      </p>
+    </form>
+  </dialog>
 </body>
 </html>

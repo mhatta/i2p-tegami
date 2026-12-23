@@ -114,6 +114,12 @@ public final class BootServlet extends HttpServlet {
                         "{\"error\":\"JSON only\"}".getBytes(StandardCharsets.UTF_8), null);
                 return;
             }
+            // the token first: whoever does not have it does not get a body read into the router's memory
+            Object[] ok = handle.api.apply(new Object[] {"CHECK", path, null, null, req.getHeader("X-Tegami-Token")});
+            if ((Integer) ok[0] != 200) {
+                write(resp, (Integer) ok[0], (String) ok[1], (byte[]) ok[2], (String) ok[3]);
+                return;
+            }
             body = req.getInputStream().readNBytes(MAX_BODY + 1);
         }
         Object[] r = handle.api.apply(new Object[] {method, path, req.getQueryString(), body,

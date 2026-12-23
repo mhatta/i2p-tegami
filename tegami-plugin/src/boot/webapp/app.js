@@ -205,8 +205,10 @@ async function deleteIdentity(i) {
     notice('The name did not match; nothing was deleted.');
     return;
   }
+  const password = await askPassword('Your Tegami password, to delete ' + i.name + ':');
+  if (password === null) return;
   try {
-    await api('POST', '/identities/delete', { identity: i.address });
+    await api('POST', '/identities/delete', { identity: i.address, password });
   } catch (e) {
     notice(e.message);
     return;
@@ -239,17 +241,20 @@ function renderContacts() {
 
 // ---- inbox and messages
 
-async function showInbox() {
+async function showInbox(background) {
   view('inbox');
   if (!state.identity) return;
-  const list = await api('GET', '/messages' + q({ identity: state.identity }));
+  // a refresh by the page itself says so, and does not keep the store from locking when idle
+  const list = await api('GET', '/messages' + q(background
+    ? { identity: state.identity, background: 1 } : { identity: state.identity }));
   const unread = list.filter((m) => !m.seen).length;
   $('unread').textContent = unread ? '(' + unread + ')' : '';
   $('inbox-empty').hidden = list.length > 0;
   $('inbox-rows').replaceChildren(...list.map((m) => {
-    const from = m.signer ? (nameOf(m.signer) || m.from || short(m.signer)) : 'Anonymous';
+    // only the signature says who sent it: the From header is whatever the sender wrote
+    const from = m.signer ? (nameOf(m.signer) || 'Unknown sender ' + short(m.signer)) : 'Anonymous';
     return el('tr', { class: 'click' + (m.seen ? '' : ' unread'), onclick: () => openMessage(m.id) },
-      el('td', { title: m.signer || '' }, from),
+      el('td', { title: m.signer ? m.signer + (m.from ? ' — header: ' + m.from : '') : '' }, from),
       el('td', null, (m.subject || '(no subject)') + (m.attachments ? '  📎' : '')),
       el('td', null, when(m.received)));
   }));
@@ -262,8 +267,12 @@ async function openMessage(id) {
   view('message');
   $('m-notkept').hidden = true;
   $('m-subject').textContent = m.subject || '(no subject)';
-  $('m-from').textContent = m.signer ? (m.from || '') : 'Anonymous (not signed)';
-  $('m-signer').textContent = m.signer ? (nameOf(m.signer) ? nameOf(m.signer) + ' — ' : '') + m.signer : '—';
+  $('m-from').textContent = m.signer
+    ? (nameOf(m.signer) || 'Not in your contacts') + ' — ' + m.signer
+    : 'Anonymous (not signed)';
+  $('m-signer-label').textContent = 'From header';
+  $('m-signer').textContent = (m.from || '—') + (m.signer && m.from && !headerMatches(m.from, m.signer)
+    ? '  ⚠ not the address that signed this mail' : '');
   $('m-to').textContent = m.to || '';
   $('m-date').textContent = m.date || when(m.received);
   $('m-text').textContent = m.text;
@@ -284,6 +293,7 @@ async function openSent(id) {
   const fromId = state.identities.find((i) => i.address === m.from);
   $('m-subject').textContent = m.subject || '(no subject)';
   $('m-from').textContent = m.from ? (fromId ? fromId.name + ' — ' : '') + m.from : 'Anonymous';
+  $('m-signer-label').textContent = 'Signed';
   $('m-signer').textContent = m.signed ? 'Yes' : 'No';
   $('m-to').textContent = (nameOf(m.to) ? nameOf(m.to) + ' — ' : '') + m.to;
   $('m-date').textContent = m.date || when(m.time);
@@ -302,6 +312,29 @@ async function showSettings() {
   view('settings');
   const s = await api('GET', '/settings');
   $('s-keep-sent').checked = s.keepSentContent;
+  $('s-autolock').value = String(s.autoLockMinutes);
+}
+
+// whether a From header names the address that signed the mail
+function headerMatches(from, signer) {
+  const m = /<([^>]*)>/.exec(from);
+  const addr = (m ? m[1] : from).trim().toLowerCase();
+  return addr === (signer + '@tegami').toLowerCase();
+}
+
+// asks for the password in a dialog, so that it is not shown as it is typed
+function askPassword(text) {
+  return new Promise((resolve) => {
+    const d = $('pw-dialog');
+    $('pw-text').textContent = text;
+    $('pw-input').value = '';
+    d.onclose = () => {
+      const v = d.returnValue === 'ok' ? $('pw-input').value : null;
+      $('pw-input').value = '';
+      resolve(v);
+    };
+    d.showModal();
+  });
 }
 
 function size(n) {
@@ -472,6 +505,15 @@ function wire() {
     await api('POST', '/message/delete', { identity: state.identity, id: state.current.id });
     showInbox();
   });
+  $('s-autolock').addEventListener('change', async (e) => {
+    try {
+      const s = await api('POST', '/settings', { autoLockMinutes: Number(e.target.value) });
+      notice(s.autoLockMinutes ? 'Tegami locks itself after ' + s.autoLockMinutes + ' minutes without use.'
+        : 'Tegami stays unlocked until you lock it or the router stops.');
+    } catch (err) {
+      notice(err.message);
+    }
+  });
   $('s-keep-sent').addEventListener('change', async (e) => {
     const keep = e.target.checked;
     const forgetOld = !keep && confirm('Also remove the content of the mail already sent?');
@@ -495,7 +537,9 @@ function wire() {
   });
   $('add-sender').addEventListener('click', async () => {
     const m = state.current;
-    const name = prompt('Name for ' + m.signer, (m.from || '').replace(/<.*>/, '').replace(/"/g, '').trim());
+    // no name taken from the From header: anyone can write any name there
+    const name = prompt('Name for ' + m.signer + '\n\nThis is the address that signed the mail. '
+      + 'Give it a name only if you know whose it is.', '');
     if (name === null) return;
     await api('POST', '/contacts', { name, address: m.signer });
     await loadContacts();
@@ -541,7 +585,7 @@ function wire() {
     try {
       const s = await refreshStatus();
       if (!$('app').hidden && !s.mail.unlocked) screen('unlock');
-      if (!$('v-inbox').hidden && s.mail.ready && state.identity) showInbox();
+      if (!$('v-inbox').hidden && s.mail.ready && state.identity) showInbox(true);
     } catch (e) { /* router restarting */ }
   }, 30000);
 }

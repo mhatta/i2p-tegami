@@ -29,6 +29,15 @@ whom. The protocol has not been reviewed; do not rely on it.
 The protocol specification (draft, in Japanese) is maintained alongside this
 repository; this code is its reference implementation.
 
+## What it hides, for now
+
+Mail is end-to-end encrypted, and I2P hides your IP address. Until relays
+come (M7), though, a node fetches and deletes its mail from the storage
+nodes directly, from its own I2P destination: the storage nodes can see
+which mailboxes that destination reads, and when, though not what the
+mail says, and they can link the identities kept on one node. The plugin
+says so when it is first set up.
+
 ## Modules
 
 | Module | Contents | Milestone |

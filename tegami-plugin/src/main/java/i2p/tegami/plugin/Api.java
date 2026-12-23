@@ -47,7 +47,7 @@ import i2p.tegami.crypto.InvalidAddressException;
  * POST /unlock {password}   POST /lock
  * GET  /identities                     POST /identities {name}
  * POST /identities/publish {identity}
- * POST /identities/rename {identity, name}   POST /identities/delete {identity}
+ * POST /identities/rename {identity, name}   POST /identities/delete {identity, password}
  * GET  /contacts   POST /contacts {name, address}   POST /contacts/delete {address}
  * GET  /messages?identity=A            summaries, newest first
  * GET  /message?identity=A&amp;id=M        headers, text, attachments
@@ -57,7 +57,8 @@ import i2p.tegami.crypto.InvalidAddressException;
  * POST /send {identity?, to, subject, text, signed, attachments: [{name, type, data}]}
  * GET  /sent   GET /sent/message?id=S   POST /sent/retry {id}   POST /sent/delete {id}
  * GET  /sent/attachment?id=S&amp;index=N
- * GET  /settings   POST /settings {keepSentContent, forgetOld?}
+ * GET  /settings   POST /settings {keepSentContent?, forgetOld?, autoLockMinutes?}
+ * A request with {@code background=1} in its query does not count as activity for the auto-lock.
  * </pre>
  */
 final class Api {
@@ -83,7 +84,13 @@ final class Api {
                     throw new ApiException(403, "missing or wrong token");
                 }
             }
+            if (method.equals("CHECK")) {
+                return ok(Map.of("ok", true)); // the token only, before the body is read
+            }
             Map<String, String> q = query(query);
+            if (!"1".equals(q.get("background")) && !(method.equals("GET") && path.equals("/status"))) {
+                engine.touch(); // what the screen refreshes by itself does not keep the store open
+            }
             Object result;
             switch (method + " " + path) {
                 case "GET /status" -> {
@@ -121,7 +128,8 @@ final class Api {
                     result = identity(engine.identity(address));
                 }
                 case "POST /identities/delete" -> {
-                    engine.deleteIdentity(str(json(body), "identity", true));
+                    Map<String, Object> j = json(body);
+                    engine.deleteIdentity(str(j, "identity", true), password(body));
                     result = Map.of("ok", true);
                 }
                 case "POST /identities/publish" -> {
@@ -188,10 +196,21 @@ final class Api {
                 case "GET /settings" -> result = engine.settings();
                 case "POST /settings" -> {
                     Map<String, Object> j = json(body);
-                    if (!(j.get("keepSentContent") instanceof Boolean keep)) {
-                        throw new ApiException(400, "keepSentContent must be true or false");
+                    if (j.containsKey("autoLockMinutes")) {
+                        if (!(j.get("autoLockMinutes") instanceof Number n) || n.doubleValue() != n.intValue()) {
+                            throw new ApiException(400, "autoLockMinutes must be a whole number");
+                        }
+                        result = engine.setAutoLockMinutes(n.intValue());
                     }
-                    result = engine.setKeepSentContent(keep, Boolean.TRUE.equals(j.get("forgetOld")));
+                    if (j.containsKey("keepSentContent")) {
+                        if (!(j.get("keepSentContent") instanceof Boolean keep)) {
+                            throw new ApiException(400, "keepSentContent must be true or false");
+                        }
+                        result = engine.setKeepSentContent(keep, Boolean.TRUE.equals(j.get("forgetOld")));
+                    } else if (!j.containsKey("autoLockMinutes")) {
+                        throw new ApiException(400, "nothing to set");
+                    }
+                    result = engine.settings();
                 }
                 case "POST /sent/retry" -> result = Map.of("id", engine.retry(id(str(json(body), "id", true))));
                 case "POST /sent/delete" -> {
