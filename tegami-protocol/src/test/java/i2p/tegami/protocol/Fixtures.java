@@ -140,6 +140,9 @@ public final class Fixtures {
         out.add(new StoreRequest(cid, d.get(5)));
         out.add(new RetrieveRequest(cid, DataPacket.TYPE_EMAIL, e.key()));
         out.add(new RetrieveRequest(cid, DataPacket.TYPE_BUNDLE, Bytes32.random(random)));
+        out.add(RetrieveRequest.index(cid, i1.mailbox(), 12, null));
+        out.add(RetrieveRequest.index(cid, i1.mailbox(), 0,
+                new i2p.tegami.protocol.data.IndexCursor(1_797_400_000_000L, Bytes32.random(random))));
         out.add(new DeletionQuery(cid, e.key()));
         out.add(new EmailDeleteRequest(cid, e.key(), Bytes32.random(random)));
         out.add(new IndexDeleteRequest(cid, i1.mailbox(), List.of(

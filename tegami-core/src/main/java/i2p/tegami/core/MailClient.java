@@ -45,6 +45,7 @@ import i2p.tegami.protocol.comm.IndexDeleteRequest;
 import i2p.tegami.protocol.data.DataPacket;
 import i2p.tegami.protocol.data.EmailPacket;
 import i2p.tegami.protocol.data.Fragment;
+import i2p.tegami.protocol.data.IndexCursor;
 import i2p.tegami.protocol.data.IndexPacket;
 import i2p.tegami.protocol.data.KeyBundle;
 import i2p.tegami.protocol.data.MailHeader;
@@ -82,6 +83,13 @@ public final class MailClient implements AutoCloseable {
     private static final System.Logger LOG = System.getLogger(MailClient.class.getName());
     /** Fragments stored at the same time when sending. */
     static final int PARALLEL_FRAGMENTS = 4;
+
+    /**
+     * How long after its {@code TIME} an Index entry's Email packet may still
+     * be on its way. The sender stores the packet before the entry, so one
+     * missing past this is junk (or lost), and the entry is passed over.
+     */
+    static final long MISSING_GRACE_MILLIS = 86_400_000L;
 
     private final DhtNode dht;
     private final Scheduler scheduler;
@@ -346,6 +354,7 @@ public final class MailClient implements AutoCloseable {
         synchronized (this) {
             MailState.Account acc = account(id);
             acc.handled.values().removeIf(t -> t + config.retention().toMillis() <= now);
+            dropStalePending(id, now);
             boxes.add(new Box(id.ah(), true, acc.lastEpoch.getOrDefault(id.ah(), current - 1)));
             for (Contact c : acc.contacts.values()) {
                 if (c.watchesMyPair(config, now)) {
@@ -359,7 +368,7 @@ public final class MailClient implements AutoCloseable {
             long from = Math.max(oldest, Math.min(b.fromEpoch(), current - 1));
             for (long e = from; e <= current + 1; e++) {
                 Bytes32 mbx = b.at(e);
-                chain = chain.thenCompose(v -> readMailbox(id, mbx, b.pub(), 0, got));
+                chain = chain.thenCompose(v -> readMailbox(id, mbx, b.pub(), IndexCursor.START, 0, got));
             }
         }
         return chain.thenApply(v -> {
@@ -374,9 +383,17 @@ public final class MailClient implements AutoCloseable {
         });
     }
 
-    private CompletableFuture<Void> readMailbox(Identity id, Bytes32 mbx, boolean pub, int round,
-            List<ReceivedMessage> got) {
-        return dht.retrieveIndex(mbx).thenCompose(entries -> {
+    /**
+     * Reads a mailbox one page at a time, newest first (spec 9.4), asking the
+     * storage nodes only for entries with enough work: entries with old
+     * times or too little work then cannot hide new mail. At most
+     * {@code maxIndexRounds} pages per check.
+     */
+    private CompletableFuture<Void> readMailbox(Identity id, Bytes32 mbx, boolean pub, IndexCursor after,
+            int round, List<ReceivedMessage> got) {
+        int minPow = pub ? id.pow() : 0;
+        return dht.retrieveIndex(mbx, minPow, after).thenCompose(page -> {
+            List<IndexPacket.Entry> entries = page.entries();
             List<IndexPacket.Entry> todo = new ArrayList<>();
             synchronized (this) {
                 MailState.Account acc = account(id);
@@ -390,8 +407,10 @@ public final class MailClient implements AutoCloseable {
                     todo.add(e);
                 }
             }
+            CompletableFuture<Void> next = page.next().isPresent() && round + 1 < config.maxIndexRounds()
+                    ? null : CompletableFuture.completedFuture(null);
             if (todo.isEmpty()) {
-                return CompletableFuture.completedFuture(null);
+                return next != null ? next : readMailbox(id, mbx, pub, page.next().get(), round + 1, got);
             }
             boolean[] progress = {false};
             Deletions del = new Deletions();
@@ -410,9 +429,8 @@ public final class MailClient implements AutoCloseable {
             }
             return CompletableFuture.allOf(lanes.toArray(new CompletableFuture<?>[0]))
                     .thenCompose(v -> del.send(mbx))
-                    .thenCompose(v -> progress[0] && round + 1 < config.maxIndexRounds()
-                            ? readMailbox(id, mbx, pub, round + 1, got)
-                            : CompletableFuture.completedFuture(null));
+                    .thenCompose(v -> next != null ? next
+                            : readMailbox(id, mbx, pub, page.next().get(), round + 1, got));
         });
     }
 
@@ -454,7 +472,16 @@ public final class MailClient implements AutoCloseable {
             Deletions del) {
         return dht.retrieveEmailAt(entry.key()).thenCompose(located -> {
             if (located.value().isEmpty()) {
-                return CompletableFuture.completedFuture(false); // perhaps later
+                if (scheduler.now() - entry.time() < MISSING_GRACE_MILLIS) {
+                    return CompletableFuture.completedFuture(false); // perhaps later
+                }
+                // its packet never came: not ours to wait for, and an entry
+                // cannot be deleted without its DA, so remember it as handled
+                synchronized (this) {
+                    account(id).handled.put(entry.key(), scheduler.now());
+                    save();
+                }
+                return CompletableFuture.completedFuture(true);
             }
             EmailPacket e = located.value().get();
             Fragment f;
@@ -489,6 +516,24 @@ public final class MailClient implements AutoCloseable {
 
     private static String owner(Identity id) {
         return id.ah().toHex().substring(0, 16);
+    }
+
+    /**
+     * Drops the fragments of mail that stayed incomplete for longer than the
+     * retention: the rest can no longer come, and anyone may send fragments
+     * that never make a whole mail.
+     */
+    private synchronized void dropStalePending(Identity id, long now) {
+        String prefix = "pending/" + owner(id) + "_";
+        try {
+            for (String n : store.list("pending")) {
+                if (n.startsWith(prefix) && store.modified(n) + config.retention().toMillis() <= now) {
+                    store.delete(n);
+                }
+            }
+        } catch (IOException e) {
+            LOG.log(System.Logger.Level.DEBUG, "could not clean up incomplete mail", e);
+        }
     }
 
     private static String pendingName(Identity id, Bytes32 msid, int frid) {

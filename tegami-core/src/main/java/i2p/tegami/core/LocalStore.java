@@ -120,6 +120,11 @@ public final class LocalStore implements AutoCloseable {
         Files.move(tmp, f, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
     }
 
+    /** When the file was last written, in milliseconds since 1970. */
+    public long modified(String name) throws IOException {
+        return Files.getLastModifiedTime(path(name)).toMillis();
+    }
+
     public void delete(String name) throws IOException {
         Files.deleteIfExists(path(name));
     }

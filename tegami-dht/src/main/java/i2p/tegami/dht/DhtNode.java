@@ -55,6 +55,7 @@ import i2p.tegami.protocol.comm.StoreRequest;
 import i2p.tegami.protocol.data.DataPacket;
 import i2p.tegami.protocol.data.DeletionInfo;
 import i2p.tegami.protocol.data.EmailPacket;
+import i2p.tegami.protocol.data.IndexCursor;
 import i2p.tegami.protocol.data.IndexPacket;
 import i2p.tegami.protocol.data.KeyBundle;
 import i2p.tegami.protocol.data.NodeRecord;
@@ -180,7 +181,7 @@ public final class DhtNode implements AutoCloseable {
             return Reply.of(storage.store(s.data(), now));
         }
         if (req instanceof RetrieveRequest q) {
-            return storage.retrieve(q.dataType(), q.key());
+            return storage.retrieve(q.dataType(), q.key(), q.minPow(), q.cursor());
         }
         if (req instanceof DeletionQuery y) {
             return storage.deletionQuery(y.key());
@@ -483,35 +484,61 @@ public final class DhtNode implements AutoCloseable {
                 }));
     }
 
-    /**
-     * Fetches a mailbox's Index from all {@code k} closest nodes and merges
-     * the entries (each node returns its oldest 100, spec 7.3). Entries whose
-     * proof of work is invalid are dropped; whether it is enough is the
-     * caller's decision (spec 9.4).
-     */
+    /** The first page of a mailbox's Index, with no minimum proof of work. */
     public CompletableFuture<List<IndexPacket.Entry>> retrieveIndex(Bytes32 mbx) {
-        return findClosest(mbx).thenCompose(nodes -> askAll(nodes, cid -> new RetrieveRequest(cid,
-                DataPacket.TYPE_INDEX, mbx)).thenApply(rs -> {
-                    Map<Bytes32, IndexPacket.Entry> merged = new HashMap<>();
-                    List<IndexPacket.Entry> all = new ArrayList<>();
+        return retrieveIndex(mbx, 0, IndexCursor.START).thenApply(IndexPage::entries);
+    }
+
+    /**
+     * One page of a mailbox's Index: from all {@code k} closest nodes, the
+     * entries with at least {@code minPow} that come after {@code after},
+     * newest first (spec 7.3), merged. Entries whose proof of work is invalid
+     * are dropped; whether it is enough is the caller's decision (spec 9.4).
+     * The page's {@code next} is where to go on from, or empty when no node
+     * had more: a node that filled its answer may hold older entries, so the
+     * next page starts after the newest of the last entries of those answers,
+     * and no entry is skipped.
+     */
+    public CompletableFuture<IndexPage> retrieveIndex(Bytes32 mbx, int minPow, IndexCursor after) {
+        return findClosest(mbx).thenCompose(nodes -> askAll(nodes, cid -> RetrieveRequest.index(cid, mbx, minPow,
+                after)).thenApply(rs -> {
+                    List<List<IndexPacket.Entry>> answers = new ArrayList<>();
                     for (Response r : rs) {
                         IndexPacket p = r == null ? null : as(r, IndexPacket.class);
                         if (p != null && p.mailbox().equals(mbx)) {
-                            all.addAll(p.entries());
+                            answers.add(p.entries());
                         }
                     }
                     if (nodes.contains(self)) {
-                        all.addAll(storage.indexEntries(mbx));
+                        answers.add(storage.indexPage(mbx, minPow, after));
                     }
-                    for (IndexPacket.Entry e : all) {
-                        if (e.pow().verify(mbx, e.key())) {
-                            merged.merge(e.key(), e, (a, b) -> a.time() <= b.time() ? a : b);
+                    Map<Bytes32, IndexPacket.Entry> merged = new HashMap<>();
+                    IndexPacket.Entry resume = null;
+                    for (List<IndexPacket.Entry> a : answers) {
+                        IndexPacket.Entry last = null;
+                        for (IndexPacket.Entry e : a) {
+                            if (!after.admits(e) || e.pow().difficulty() < minPow) {
+                                continue; // not what was asked for
+                            }
+                            last = last == null || IndexCursor.newestFirst(e, last) > 0 ? e : last;
+                            if (e.pow().verify(mbx, e.key())) {
+                                merged.merge(e.key(), e, (x, y) -> x.time() <= y.time() ? x : y);
+                            }
+                        }
+                        if (a.size() >= Protocol.INDEX_RESPONSE_MAX && last != null
+                                && (resume == null || IndexCursor.newestFirst(last, resume) < 0)) {
+                            resume = last;
                         }
                     }
                     List<IndexPacket.Entry> out = new ArrayList<>(merged.values());
-                    out.sort(Comparator.comparingLong(IndexPacket.Entry::time));
-                    return out;
+                    out.sort(IndexCursor::newestFirst);
+                    return new IndexPage(out, resume == null ? Optional.empty()
+                            : Optional.of(IndexCursor.after(resume)));
                 }));
+    }
+
+    /** One page of an Index: its entries, newest first, and where the next page starts. */
+    public record IndexPage(List<IndexPacket.Entry> entries, Optional<IndexCursor> next) {
     }
 
     /**

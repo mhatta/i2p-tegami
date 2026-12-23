@@ -31,6 +31,7 @@ import i2p.tegami.protocol.comm.Status;
 import i2p.tegami.protocol.data.DataPacket;
 import i2p.tegami.protocol.data.DeletionInfo;
 import i2p.tegami.protocol.data.EmailPacket;
+import i2p.tegami.protocol.data.IndexCursor;
 import i2p.tegami.protocol.data.IndexPacket;
 import i2p.tegami.protocol.data.KeyBundle;
 import i2p.tegami.transport.Reply;
@@ -61,6 +62,20 @@ public final class LocalStorage {
         this.store = store;
         this.config = config;
         this.retention = config.retention().toMillis();
+    }
+
+    /** Index entries held for all mailboxes, counted once and then kept up to date. */
+    private long indexTotal = -1;
+
+    private long indexTotal() {
+        if (indexTotal < 0) {
+            long n = 0;
+            for (Bytes32 m : store.mailboxes()) {
+                n += store.index(m).size();
+            }
+            indexTotal = n;
+        }
+        return indexTotal;
     }
 
     /** {@code S}: stores an E, an I with one entry, or a B. */
@@ -123,12 +138,28 @@ public final class LocalStorage {
         if (store.deletion(e.key()) != null) {
             return Status.DUPLICATE;
         }
+        List<IndexPacket.Entry> updated = new ArrayList<>(entries);
         if (entries.size() >= config.maxIndexEntries()) {
+            // full: make room by dropping the entry with the least work, the
+            // oldest among those, if it has less work than the new one
+            IndexPacket.Entry weakest = null;
+            for (IndexPacket.Entry x : entries) {
+                if (weakest == null || x.pow().difficulty() < weakest.pow().difficulty()
+                        || x.pow().difficulty() == weakest.pow().difficulty() && x.time() < weakest.time()) {
+                    weakest = x;
+                }
+            }
+            if (weakest == null || weakest.pow().difficulty() >= e.pow().difficulty()) {
+                return Status.NO_SPACE;
+            }
+            updated.remove(weakest);
+            indexTotal--;
+        } else if (indexTotal() >= config.maxIndexTotal()) {
             return Status.NO_SPACE;
         }
-        List<IndexPacket.Entry> updated = new ArrayList<>(entries);
         updated.add(new IndexPacket.Entry(e.key(), e.dv(), t, e.pow()));
         store.putIndex(mbx, updated);
+        indexTotal++;
         return Status.SUCCESS;
     }
 
@@ -152,23 +183,27 @@ public final class LocalStorage {
         return Status.SUCCESS;
     }
 
-    /** {@code Q}: the stored packet, or status 2. For an Index, the oldest 100 entries (spec 7.3). */
+    /** {@code Q} for an E or a B, or the first page of an Index with no minimum. */
     public synchronized Reply retrieve(byte type, Bytes32 key) {
+        return retrieve(type, key, 0, IndexCursor.START);
+    }
+
+    /**
+     * {@code Q}: the stored packet, or status 2. For an Index, the newest
+     * {@value Protocol#INDEX_RESPONSE_MAX} entries with at least
+     * {@code minPow} that come after {@code after} (spec 7.3), so that a
+     * reader can page through all of them, and entries with old times
+     * cannot hide new ones.
+     */
+    public synchronized Reply retrieve(byte type, Bytes32 key, int minPow, IndexCursor after) {
         switch (type) {
             case DataPacket.TYPE_EMAIL: {
                 EmailPacket e = store.email(key);
                 return e == null ? Reply.of(Status.NO_DATA) : Reply.of(e);
             }
             case DataPacket.TYPE_INDEX: {
-                List<IndexPacket.Entry> entries = new ArrayList<>(store.index(key));
-                if (entries.isEmpty()) {
-                    return Reply.of(Status.NO_DATA);
-                }
-                entries.sort(Comparator.comparingLong(IndexPacket.Entry::time));
-                if (entries.size() > Protocol.INDEX_RESPONSE_MAX) {
-                    entries = entries.subList(0, Protocol.INDEX_RESPONSE_MAX);
-                }
-                return Reply.of(new IndexPacket(key, entries));
+                List<IndexPacket.Entry> entries = indexPage(key, minPow, after);
+                return entries.isEmpty() ? Reply.of(Status.NO_DATA) : Reply.of(new IndexPacket(key, entries));
             }
             case DataPacket.TYPE_BUNDLE: {
                 KeyBundle b = store.bundle(key);
@@ -223,6 +258,7 @@ public final class LocalStorage {
             }
         }
         store.putIndex(mbx, entries);
+        indexTotal = -1;
         return wrong ? Status.INVALID_PACKET : any ? Status.SUCCESS : Status.NO_DATA;
     }
 
@@ -246,6 +282,7 @@ public final class LocalStorage {
             List<IndexPacket.Entry> entries = new ArrayList<>(store.index(mbx));
             if (entries.removeIf(e -> e.key().equals(d.key()) && dv.constantTimeEquals(e.dv()))) {
                 store.putIndex(mbx, entries);
+                indexTotal = -1;
                 matched = true;
             }
         }
@@ -293,6 +330,7 @@ public final class LocalStorage {
             entries.removeIf(e -> e.time() + retention <= now);
             if (entries.size() != before) {
                 store.putIndex(mbx, entries);
+                indexTotal = -1;
                 n += before - entries.size();
             }
         }
@@ -313,6 +351,19 @@ public final class LocalStorage {
 
     synchronized EmailPacket email(Bytes32 key) {
         return store.email(key);
+    }
+
+    /** The entries a {@code Q} for this page of an Index answers with, newest first. */
+    synchronized List<IndexPacket.Entry> indexPage(Bytes32 mbx, int minPow, IndexCursor after) {
+        List<IndexPacket.Entry> entries = new ArrayList<>();
+        for (IndexPacket.Entry e : store.index(mbx)) {
+            if (e.pow().difficulty() >= minPow && after.admits(e)) {
+                entries.add(e);
+            }
+        }
+        entries.sort(IndexCursor::newestFirst);
+        return entries.size() > Protocol.INDEX_RESPONSE_MAX
+                ? new ArrayList<>(entries.subList(0, Protocol.INDEX_RESPONSE_MAX)) : entries;
     }
 
     synchronized List<IndexPacket.Entry> indexEntries(Bytes32 mbx) {

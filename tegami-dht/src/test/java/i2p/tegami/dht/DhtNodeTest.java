@@ -118,7 +118,7 @@ class DhtNodeTest {
         }
         List<IndexPacket.Entry> got = sim.await(ns.get(20).dht().retrieveIndex(mbx));
         assertEquals(5, got.size());
-        assertEquals(mails.get(0).key(), got.get(0).key(), "oldest first");
+        assertEquals(mails.get(4).key(), got.get(0).key(), "newest first");
         int confirmed = sim.await(ns.get(20).dht().deleteIndexEntries(mbx,
                 List.of(new IndexDeleteRequest.Item(mails.get(0).key(), mails.get(0).da()))));
         assertEquals(20, confirmed);

@@ -42,6 +42,7 @@ import i2p.tegami.protocol.data.DataPacket;
 import i2p.tegami.protocol.data.DataPackets;
 import i2p.tegami.protocol.data.DeletionInfo;
 import i2p.tegami.protocol.data.EmailPacket;
+import i2p.tegami.protocol.data.IndexCursor;
 import i2p.tegami.protocol.data.IndexPacket;
 import i2p.tegami.protocol.data.KeyBundle;
 import i2p.tegami.transport.Reply;
@@ -125,7 +126,7 @@ abstract class LocalStorageTest {
     }
 
     @Test
-    void indexReturnsTheOldestHundred() throws Exception {
+    void indexIsReadNewestFirstAPageAtATime() throws Exception {
         Bytes32 mbx = Bytes32.random(R);
         for (int i = 0; i < 150; i++) {
             Bytes32 key = Bytes32.random(R);
@@ -133,8 +134,62 @@ abstract class LocalStorageTest {
         }
         List<IndexPacket.Entry> e = ((IndexPacket) data(s.retrieve(DataPacket.TYPE_INDEX, mbx))).entries();
         assertEquals(100, e.size());
-        assertEquals(T0 + 1, e.get(0).time());
-        assertEquals(T0 + 100, e.get(99).time());
+        assertEquals(T0 + 150, e.get(0).time());
+        assertEquals(T0 + 51, e.get(99).time());
+        List<IndexPacket.Entry> rest = ((IndexPacket) data(s.retrieve(DataPacket.TYPE_INDEX, mbx, 0,
+                IndexCursor.after(e.get(99))))).entries();
+        assertEquals(50, rest.size());
+        assertEquals(T0 + 50, rest.get(0).time());
+        assertEquals(T0 + 1, rest.get(49).time());
+        assertEquals(Status.NO_DATA, s.retrieve(DataPacket.TYPE_INDEX, mbx, 0, IndexCursor.after(rest.get(49)))
+                .status());
+    }
+
+    @Test
+    void oldEntriesDoNotHideNewOnes() throws Exception {
+        // H1 of the M6 audit: a hundred entries with old times and no work
+        Bytes32 mbx = Bytes32.random(R);
+        for (int i = 0; i < 100; i++) {
+            s.store(IndexPacket.forStore(mbx, Bytes32.random(R), Bytes32.random(R), ProofOfWork.NONE),
+                    T0 - 86_400_000L * 90);
+        }
+        Bytes32 key = Bytes32.random(R);
+        ProofOfWork pow = ProofOfWork.compute(mbx, key, 4);
+        assertEquals(Status.SUCCESS, s.store(IndexPacket.forStore(mbx, key, Bytes32.random(R), pow), T0));
+        List<IndexPacket.Entry> e = ((IndexPacket) data(s.retrieve(DataPacket.TYPE_INDEX, mbx))).entries();
+        assertEquals(key, e.get(0).key(), "the new entry comes first");
+        e = ((IndexPacket) data(s.retrieve(DataPacket.TYPE_INDEX, mbx, 4, IndexCursor.START))).entries();
+        assertEquals(List.of(key), e.stream().map(IndexPacket.Entry::key).toList(), "only entries with the work asked for");
+    }
+
+    @Test
+    void aFullMailboxDropsItsWeakestEntryForOneWithMoreWork() throws Exception {
+        s = new LocalStorage(newStore(), DhtConfig.DEFAULT.withLimits(3, 100_000, 100_000, 1_000_000));
+        Bytes32 mbx = Bytes32.random(R);
+        for (int i = 0; i < 3; i++) {
+            s.store(IndexPacket.forStore(mbx, Bytes32.random(R), Bytes32.random(R), ProofOfWork.NONE), T0 + i);
+        }
+        assertEquals(Status.NO_SPACE, s.store(IndexPacket.forStore(mbx, Bytes32.random(R), Bytes32.random(R),
+                ProofOfWork.NONE), T0 + 5), "no more work than the weakest: refused");
+        Bytes32 key = Bytes32.random(R);
+        assertEquals(Status.SUCCESS, s.store(IndexPacket.forStore(mbx, key, Bytes32.random(R),
+                ProofOfWork.compute(mbx, key, 2)), T0 + 6));
+        List<IndexPacket.Entry> e = ((IndexPacket) data(s.retrieve(DataPacket.TYPE_INDEX, mbx))).entries();
+        assertEquals(3, e.size());
+        assertEquals(key, e.get(0).key());
+        assertEquals(T0 + 1, e.get(2).time(), "the oldest of the weakest went");
+    }
+
+    @Test
+    void allMailboxesTogetherHaveALimit() throws Exception {
+        // H2 of the M6 audit: made-up mailboxes cannot fill the disk
+        s = new LocalStorage(newStore(), DhtConfig.DEFAULT.withLimits(10, 2, 100_000, 1_000_000)); // 4 entries in all
+        for (int i = 0; i < 4; i++) {
+            assertEquals(Status.SUCCESS, s.store(IndexPacket.forStore(Bytes32.random(R), Bytes32.random(R),
+                    Bytes32.random(R), ProofOfWork.NONE), T0));
+        }
+        assertEquals(Status.NO_SPACE, s.store(IndexPacket.forStore(Bytes32.random(R), Bytes32.random(R),
+                Bytes32.random(R), ProofOfWork.NONE), T0));
     }
 
     @Test

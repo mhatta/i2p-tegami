@@ -152,4 +152,16 @@ class CommPacketTest {
         Response big = new Response(Bytes32.ZERO, Status.SUCCESS, new byte[Protocol.MAX_DGRAM]);
         assertThrows(IllegalStateException.class, big::encode);
     }
+
+    @Test
+    void anIndexRequestCarriesItsMinimumAndCursorAndOthersDoNot() throws Exception {
+        Bytes32 mbx = Bytes32.random(new java.security.SecureRandom());
+        Bytes32 cid = Bytes32.random(new java.security.SecureRandom());
+        var c = new i2p.tegami.protocol.data.IndexCursor(5, Bytes32.random(new java.security.SecureRandom()));
+        var q = (RetrieveRequest) CommPackets.decode(RetrieveRequest.index(cid, mbx, 7, c).encode(), ProtocolParams.DEFAULT);
+        org.junit.jupiter.api.Assertions.assertEquals(7, q.minPow());
+        org.junit.jupiter.api.Assertions.assertEquals(c, q.cursor());
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> new RetrieveRequest(cid, DataPacket.TYPE_EMAIL, mbx, 1, 0, Bytes32.ZERO));
+    }
 }

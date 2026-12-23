@@ -74,6 +74,16 @@ public record DhtConfig(int k, int alpha, int siblings, Duration lookupTimeout, 
         }
     }
 
+    /**
+     * Index entries kept for all mailboxes together. Each Email packet is
+     * named by one entry, so twice {@link #maxEmails} leaves room for
+     * entries whose packet went elsewhere, while a crowd of made-up
+     * mailboxes cannot fill the disk.
+     */
+    public long maxIndexTotal() {
+        return 2L * Math.max(1, maxEmails);
+    }
+
     public DhtConfig withReplicateInterval(Duration interval, Duration jitter) {
         return new DhtConfig(k, alpha, siblings, lookupTimeout, bucketRefresh, interval, jitter, replicatePause,
                 maxFailures, storeMinAck, powFloor, maxIndexEntries, maxEmails, maxBundles, maxDeletions, retention,
