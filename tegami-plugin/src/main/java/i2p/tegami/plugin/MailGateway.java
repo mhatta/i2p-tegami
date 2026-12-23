@@ -25,7 +25,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.Base64;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -33,7 +33,9 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
-import i2p.tegami.core.ReceivedMessage;
+import i2p.tegami.client.ClientException;
+import i2p.tegami.client.MessageSummary;
+import i2p.tegami.client.SentMail;
 import i2p.tegami.crypto.Address;
 import i2p.tegami.crypto.InvalidAddressException;
 import i2p.tegami.mailserver.MailBackend;
@@ -63,7 +65,7 @@ final class MailGateway implements MailBackend {
         String address;
         try {
             address = engine.mailLogin(user, password);
-        } catch (ApiException e) {
+        } catch (ClientException e) {
             throw new MailException(e.getMessage());
         } catch (IOException | RuntimeException e) {
             throw new MailException("Tegami cannot open its store: " + e.getMessage(), e);
@@ -73,11 +75,11 @@ final class MailGateway implements MailBackend {
 
     @Override
     public void activity() {
-        engine.touch();
+        engine.client().touch();
     }
 
     private static MailException failed(Exception e) {
-        return new MailException(e instanceof ApiException ? e.getMessage() : "Tegami: " + e.getMessage(), e);
+        return new MailException(e instanceof ClientException ? e.getMessage() : "Tegami: " + e.getMessage(), e);
     }
 
     private final class Acc implements Account {
@@ -139,7 +141,8 @@ final class MailGateway implements MailBackend {
             }
             try {
                 for (String r : recipients) {
-                    engine.sendMessage(anonymous ? null : address, address, r, message, h.get("subject"), !anonymous);
+                    engine.client().sendMessage(anonymous ? null : address, address, r, message, h.get("subject"),
+                            !anonymous);
                 }
             } catch (IOException | RuntimeException e) {
                 throw failed(e);
@@ -149,7 +152,7 @@ final class MailGateway implements MailBackend {
         /** UID bookkeeping, in the store; read and written under this gateway's lock. */
         @SuppressWarnings("unchecked")
         Map<String, Object> state() throws IOException {
-            Map<String, Object> s = engine.folders().imapState(address);
+            Map<String, Object> s = engine.document(Engine.imapState(address));
             if (!s.containsKey("validity")) {
                 s.put("validity", Instant.now().getEpochSecond());
             }
@@ -165,8 +168,12 @@ final class MailGateway implements MailBackend {
         }
 
         void save(Map<String, Object> s) throws IOException {
-            engine.folders().setImapState(address, s);
+            engine.client().setDocument(Engine.imapState(address), s);
         }
+    }
+
+    /** A mail in a folder; {@code size} is -1 if it is not known yet. */
+    private record Item(String id, long received, long size, boolean seen) {
     }
 
     private final class Fold implements Folder {
@@ -217,50 +224,43 @@ final class MailGateway implements MailBackend {
                     Map<String, Object> s = acc.state();
                     List<Object> trash = (List<Object>) s.get("trash");
                     List<Object> hidden = (List<Object>) s.get("hidden");
-                    List<Map<String, Object>> items = new ArrayList<>();
+                    List<Item> items = new ArrayList<>();
                     Set<String> present = new LinkedHashSet<>();
                     if (name.equals(SENT)) {
-                        for (Map<String, Object> r : engine.sent()) {
+                        for (SentMail r : engine.client().sent()) {
                             // its own mail, and the anonymous mail sent through this account
-                            if (!acc.address.equals(r.get("from")) && !acc.address.equals(r.get("via"))) {
-                                continue;
+                            if (acc.address.equals(r.from()) || acc.address.equals(r.via())) {
+                                items.add(new Item(r.id(), r.time(), -1, true));
                             }
-                            Map<String, Object> m = new LinkedHashMap<>();
-                            m.put("id", r.get("id"));
-                            m.put("received", r.get("time"));
-                            m.put("seen", true);
-                            items.add(m);
                         }
                     } else {
-                        for (Map<String, Object> m : engine.messages(acc.address)) {
-                            String id = (String) m.get("id");
+                        for (MessageSummary m : engine.client().messages(acc.address)) {
+                            String id = m.id();
                             present.add(id);
                             boolean inTrash = trash.contains(id);
                             if (name.equals(INBOX) ? !hidden.contains(id) : inTrash) {
-                                items.add(m);
+                                items.add(new Item(id, m.received(), m.size(), m.seen()));
                             }
                         }
                         trash.retainAll(present);
                         hidden.retainAll(present);
                     }
-                    items.sort((a, b) -> Long.compare(((Number) a.get("received")).longValue(),
-                            ((Number) b.get("received")).longValue()));
+                    items.sort(Comparator.comparingLong(Item::received));
                     Map<String, Object> uids = (Map<String, Object>) ((Map<String, Object>) s.get("uids")).get(name);
                     Map<String, Object> next = (Map<String, Object>) s.get("next");
                     long n = next.get(name) == null ? 1 : ((Number) next.get(name)).longValue();
                     Set<String> ids = new LinkedHashSet<>();
                     boolean changed = false;
                     List<Entry> out = new ArrayList<>();
-                    for (Map<String, Object> m : items) {
-                        String id = (String) m.get("id");
+                    for (Item m : items) {
+                        String id = m.id();
                         ids.add(id);
                         if (!uids.containsKey(id)) {
                             uids.put(id, n++);
                             changed = true;
                         }
-                        long size = m.get("size") instanceof Number z ? z.longValue() : content(id).length;
-                        out.add(new Entry(((Number) uids.get(id)).longValue(), id,
-                                ((Number) m.get("received")).longValue(), size, Boolean.TRUE.equals(m.get("seen"))));
+                        long size = m.size() >= 0 ? m.size() : content(id).length;
+                        out.add(new Entry(((Number) uids.get(id)).longValue(), id, m.received(), size, m.seen()));
                     }
                     changed |= uids.keySet().retainAll(ids);
                     if (changed || next.get(name) == null) {
@@ -281,8 +281,7 @@ final class MailGateway implements MailBackend {
                 if (name.equals(SENT)) {
                     return sentContent(id);
                 }
-                ReceivedMessage r = engine.message(acc.address, id);
-                return r.message();
+                return engine.client().message(acc.address, id).message();
             } catch (IOException | RuntimeException e) {
                 throw failed(e);
             }
@@ -290,19 +289,16 @@ final class MailGateway implements MailBackend {
 
         /** A sent mail as it was sent, or its headers alone when its content was not kept. */
         private byte[] sentContent(String id) throws IOException {
-            Map<String, Object> r = engine.folders().sent(id);
-            if (r == null) {
-                throw new ApiException(404, "no such mail");
+            byte[] message = engine.client().sentContent(id);
+            if (message != null) {
+                return message;
             }
-            Object m = r.get("message");
-            if (m instanceof String b64) {
-                return Base64.getDecoder().decode(b64);
-            }
-            String subject = r.get("subject") == null ? "" : r.get("subject").toString().replaceAll("[\\r\\n]", " ");
-            String text = "From: " + (r.get("from") == null ? "(anonymous)" : r.get("from") + "@tegami") + "\r\n"
-                    + "To: " + r.get("to") + "@tegami\r\n"
+            SentMail r = engine.client().sent(id);
+            String subject = r.subject() == null ? "" : r.subject().replaceAll("[\\r\\n]", " ");
+            String text = "From: " + (r.from() == null ? "(anonymous)" : r.from() + "@tegami") + "\r\n"
+                    + "To: " + r.to() + "@tegami\r\n"
                     + "Subject: " + subject + "\r\n"
-                    + "Date: " + DATE.format(Instant.ofEpochMilli(((Number) r.get("time")).longValue())) + "\r\n"
+                    + "Date: " + DATE.format(Instant.ofEpochMilli(r.time())) + "\r\n"
                     + "Content-Type: text/plain; charset=utf-8\r\n\r\n"
                     + "(Tegami keeps only the record of this mail, as set in its settings.)\r\n";
             return text.getBytes(StandardCharsets.UTF_8);
@@ -314,7 +310,7 @@ final class MailGateway implements MailBackend {
                 return;
             }
             try {
-                engine.setSeen(acc.address, id, seen);
+                engine.client().setSeen(acc.address, id, seen);
             } catch (IOException | RuntimeException e) {
                 throw failed(e);
             }
@@ -326,7 +322,7 @@ final class MailGateway implements MailBackend {
             synchronized (MailGateway.this) {
                 try {
                     if (name.equals(SENT)) {
-                        engine.folders().deleteSent(id);
+                        engine.client().deleteSent(id);
                         return;
                     }
                     Map<String, Object> s = acc.state();
@@ -339,7 +335,7 @@ final class MailGateway implements MailBackend {
                     } else if (name.equals(TRASH) && inInbox) {
                         trash.remove(id); // still in INBOX
                     } else {
-                        engine.deleteMessage(acc.address, id);
+                        engine.client().deleteMessage(acc.address, id);
                         trash.remove(id);
                         hidden.remove(id);
                     }

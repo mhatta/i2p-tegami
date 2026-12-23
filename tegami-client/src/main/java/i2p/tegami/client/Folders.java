@@ -18,7 +18,7 @@
  */
 
 
-package i2p.tegami.plugin;
+package i2p.tegami.client;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -33,13 +33,14 @@ import i2p.tegami.core.LocalStore;
 import i2p.tegami.crypto.DecryptionException;
 
 /**
- * What the web interface keeps besides the mail itself, as JSON documents in
+ * What an application keeps besides the mail itself, as JSON documents in
  * the encrypted {@link LocalStore} (spec 10):
  *
  * <pre>
  * contacts      [{"name": ..., "address": "tg1..."}]
  * seen          ["OWNER_MSID", ...]   messages that were opened
  * sent/ID       one sent mail: from, to, subject, time, status, error, signed, message (Base64)
+ * settings      keepSentContent, autoLockMinutes, relays, delayDeletions, confirmDelivery
  * </pre>
  */
 final class Folders {
@@ -89,7 +90,7 @@ final class Folders {
     @SuppressWarnings("unchecked")
     synchronized int autoLockMinutes() throws IOException {
         Object v = ((Map<String, Object>) read(SETTINGS, Map.of())).get("autoLockMinutes");
-        return v instanceof Number n ? n.intValue() : Engine.AUTO_LOCK_DEFAULT_MINUTES;
+        return v instanceof Number n ? n.intValue() : TegamiClient.AUTO_LOCK_DEFAULT_MINUTES;
     }
 
     @SuppressWarnings("unchecked")
@@ -113,30 +114,26 @@ final class Folders {
         write(SETTINGS, s);
     }
 
-    // ---- mail programs
+    // ---- documents of the application
 
-    /** The IMAP bookkeeping of an identity (UIDs, Trash); see MailGateway. */
-    @SuppressWarnings("unchecked")
-    synchronized Map<String, Object> imapState(String address) throws IOException {
-        return new LinkedHashMap<>((Map<String, Object>) read("imap_" + address, Map.of()));
+    synchronized Object document(String name) throws IOException {
+        return read(own(name), null);
     }
 
-    synchronized void setImapState(String address, Map<String, Object> state) throws IOException {
-        write("imap_" + address, state);
+    /** Writes a document, or deletes it for {@code null}. */
+    synchronized void setDocument(String name, Object value) throws IOException {
+        if (value == null) {
+            store.delete(own(name));
+        } else {
+            write(own(name), value);
+        }
     }
 
-    synchronized void deleteImapState(String address) throws IOException {
-        store.delete("imap_" + address);
-    }
-
-    /** The application passwords by ID: identity, label, created. */
-    @SuppressWarnings("unchecked")
-    synchronized Map<String, Object> appPasswords() throws IOException {
-        return new LinkedHashMap<>((Map<String, Object>) read("apppw_meta", Map.of()));
-    }
-
-    synchronized void setAppPasswords(Map<String, Object> all) throws IOException {
-        write("apppw_meta", all);
+    private static String own(String name) {
+        if (name.contains("/") || Set.of(CONTACTS, SEEN, SENT, SETTINGS, "state").contains(name)) {
+            throw new IllegalArgumentException("not a name for an application's document: " + name);
+        }
+        return name;
     }
 
     // ---- contacts

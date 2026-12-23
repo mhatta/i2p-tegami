@@ -40,6 +40,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import i2p.tegami.client.ClientConfig;
+import i2p.tegami.client.Json;
 import i2p.tegami.core.MailConfig;
 import i2p.tegami.crypto.store.KdfParameters;
 import i2p.tegami.protocol.ProtocolParams;
@@ -66,8 +68,8 @@ class EngineTest {
     Engine engine(String name, String builtins) throws Exception {
         Path nodes = tmp.resolve(name + "-builtins.txt");
         Files.writeString(nodes, builtins);
-        return new Engine(tmp.resolve(name), nodes, s, net.addNode(), ProtocolParams.DEFAULT, MailConfig.DEFAULT,
-                EngineTest::cheap, Duration.ofMinutes(5), 0);
+        return new Engine(new ClientConfig(tmp.resolve(name), nodes, 0, Duration.ofMinutes(5), EngineTest::cheap,
+                ProtocolParams.DEFAULT, MailConfig.DEFAULT), s, net.addNode());
     }
 
     @AfterEach

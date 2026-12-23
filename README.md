@@ -50,12 +50,14 @@ and can require relays. The setup screen says so too.
 | `tegami-transport` | I2CP/Datagram2 transport, simulated network, requests and responses with rate limits | M2 |
 | `tegami-dht` | S/Kademlia DHT: routing table, lookups, storage-node rules, replication, deletion | M3 |
 | `tegami-core` | Mail layer: identities and key rotation, sending, receiving, private mailboxes, encrypted local storage | M4 |
+| `tegami-client` | What the applications share: node and store, settings, received and sent mail, without a screen | M9 |
 | `tegami-daemon` | Headless node (`tegami-node`) and the measurement tool (`tegami-measure`) | M5 |
 | `tegami-mailserver` | Local SMTP and IMAP servers for mail programs, with STARTTLS | M8 |
 | `tegami-plugin` | I2P router plugin: JSON API and web interface in the router console | M6, M8 |
 | `tegami-testvectors` | Generator for the specification's test vectors | M0, M1 |
 
-A later milestone adds an Android app. To run a node, see
+The Android app (M9) is not written yet; it will call `tegami-client`
+directly, as the plugin does. To run a node, see
 docs/milestones/m5.md; to build, sign and install the plugin,
 docs/milestones/m6.md; on relays, docs/milestones/m7.md; to read and send
 Tegami mail with a mail program, docs/milestones/m8.md.

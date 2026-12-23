@@ -28,12 +28,22 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
+import i2p.tegami.client.ClientException;
+import i2p.tegami.client.ContactEntry;
+import i2p.tegami.client.Json;
+import i2p.tegami.client.MessageSummary;
+import i2p.tegami.client.Mime;
+import i2p.tegami.client.RelayMode;
+import i2p.tegami.client.SentMail;
+import i2p.tegami.client.Settings;
+import i2p.tegami.client.Status;
+import i2p.tegami.client.TegamiClient;
 import i2p.tegami.core.Identity;
 import i2p.tegami.core.ReceivedMessage;
 import i2p.tegami.crypto.Address;
-import i2p.tegami.crypto.InvalidAddressException;
 
 /**
  * The JSON API under {@code /tegami/api}. Every request except
@@ -71,9 +81,11 @@ final class Api {
     static final int MAX_BODY = 40 * 1024 * 1024;
 
     private final Engine engine;
+    private final TegamiClient client;
 
     Api(Engine engine) {
         this.engine = engine;
+        this.client = engine.client();
     }
 
     Object[] handle(String method, String path, String query, byte[] body, String token) {
@@ -93,43 +105,43 @@ final class Api {
             }
             Map<String, String> q = query(query);
             if (!"1".equals(q.get("background")) && !(method.equals("GET") && path.equals("/status"))) {
-                engine.touch(); // what the screen refreshes by itself does not keep the store open
+                client.touch(); // what the screen refreshes by itself does not keep the store open
             }
             Object result;
             switch (method + " " + path) {
                 case "GET /status" -> {
-                    Map<String, Object> s = engine.status();
+                    Map<String, Object> s = status();
                     s.put("token", engine.token());
                     result = s;
                 }
                 case "POST /setup" -> {
-                    engine.setup(password(body));
-                    result = engine.status();
+                    client.setup(password(body));
+                    result = status();
                 }
                 case "POST /unlock" -> {
-                    engine.unlock(password(body));
-                    result = engine.status();
+                    client.unlock(password(body));
+                    result = status();
                 }
                 case "POST /lock" -> {
-                    engine.lock();
-                    result = engine.status();
+                    client.lock();
+                    result = status();
                 }
                 case "GET /identities" -> {
                     List<Object> l = new ArrayList<>();
-                    for (Identity id : engine.mail().identities()) {
+                    for (Identity id : client.identities()) {
                         l.add(identity(id));
                     }
                     result = l;
                 }
                 case "POST /identities" -> {
-                    result = identity(engine.createIdentity(name(str(json(body), "name", true))));
+                    result = identity(client.createIdentity(name(str(json(body), "name", true))));
                 }
                 case "POST /identities/rename" -> {
                     Map<String, Object> j = json(body);
                     String name = name(str(j, "name", true));
                     String address = str(j, "identity", true);
-                    engine.renameIdentity(address, name);
-                    result = identity(engine.identity(address));
+                    client.renameIdentity(address, name);
+                    result = identity(client.identity(address));
                 }
                 case "POST /identities/delete" -> {
                     Map<String, Object> j = json(body);
@@ -137,65 +149,68 @@ final class Api {
                     result = Map.of("ok", true);
                 }
                 case "POST /identities/publish" -> {
-                    engine.republish(str(json(body), "identity", true));
+                    client.republish(str(json(body), "identity", true));
                     result = Map.of("ok", true);
                 }
-                case "GET /contacts" -> result = engine.folders().contacts();
+                case "GET /contacts" -> result = contacts();
                 case "POST /contacts" -> {
                     Map<String, Object> j = json(body);
-                    String name = str(j, "name", true).strip();
-                    String address = address(str(j, "address", true));
-                    engine.folders().putContact(name.isEmpty() ? address.substring(0, 12) : name, address);
-                    result = engine.folders().contacts();
+                    client.putContact(str(j, "name", true), str(j, "address", true));
+                    result = contacts();
                 }
                 case "POST /contacts/delete" -> {
-                    engine.folders().deleteContact(str(json(body), "address", true));
-                    result = engine.folders().contacts();
+                    client.deleteContact(str(json(body), "address", true));
+                    result = contacts();
                 }
-                case "GET /messages" -> result = engine.messages(need(q, "identity"));
-                case "GET /message" -> result = message(engine.message(need(q, "identity"), need(q, "id")),
+                case "GET /messages" -> {
+                    List<Object> l = new ArrayList<>();
+                    for (MessageSummary m : client.messages(need(q, "identity"))) {
+                        l.add(summary(m));
+                    }
+                    result = l;
+                }
+                case "GET /message" -> result = message(client.message(need(q, "identity"), need(q, "id")),
                         need(q, "id"));
                 case "GET /attachment" -> {
-                    ReceivedMessage r = engine.message(need(q, "identity"), need(q, "id"));
+                    ReceivedMessage r = client.message(need(q, "identity"), need(q, "id"));
                     return attachment(r.message(), need(q, "index"));
                 }
                 case "POST /message/seen" -> {
                     Map<String, Object> j = json(body);
-                    engine.setSeen(str(j, "identity", true), str(j, "id", true), !Boolean.FALSE.equals(j.get("seen")));
+                    client.setSeen(str(j, "identity", true), str(j, "id", true), !Boolean.FALSE.equals(j.get("seen")));
                     result = Map.of("ok", true);
                 }
                 case "POST /message/delete" -> {
                     Map<String, Object> j = json(body);
-                    engine.deleteMessage(str(j, "identity", true), str(j, "id", true));
+                    client.deleteMessage(str(j, "identity", true), str(j, "id", true));
                     result = Map.of("ok", true);
                 }
                 case "POST /check" -> {
-                    engine.check();
+                    client.check();
                     result = Map.of("ok", true);
                 }
                 case "POST /send" -> result = Map.of("id", send(json(body)));
-                case "GET /sent" -> result = engine.sent();
-                case "GET /sent/message" -> {
-                    Map<String, Object> rec = engine.folders().sent(id(need(q, "id")));
-                    if (rec == null) {
-                        throw new ApiException(404, "no such sent mail");
+                case "GET /sent" -> {
+                    List<Object> l = new ArrayList<>();
+                    for (SentMail m : client.sent()) {
+                        l.add(sent(m));
                     }
-                    Map<String, Object> m = rec.get("message") instanceof String b64
-                            ? message(Base64.getDecoder().decode(b64)) : new LinkedHashMap<>();
-                    m.putAll(rec);
-                    m.put("kept", m.remove("message") != null);
-                    m.put("id", need(q, "id"));
+                    result = l;
+                }
+                case "GET /sent/message" -> {
+                    String id = need(q, "id");
+                    SentMail rec = client.sent(id);
+                    byte[] raw = client.sentContent(id);
+                    Map<String, Object> m = raw == null ? new LinkedHashMap<>() : message(raw);
+                    m.putAll(sent(rec));
                     result = m;
                 }
                 case "GET /sent/attachment" -> {
-                    Map<String, Object> rec = engine.folders().sent(id(need(q, "id")));
-                    if (rec == null) {
-                        throw new ApiException(404, "no such sent mail");
-                    }
-                    if (!(rec.get("message") instanceof String b64)) {
+                    byte[] raw = client.sentContent(need(q, "id"));
+                    if (raw == null) {
                         throw new ApiException(404, "the content of this mail was not kept");
                     }
-                    return attachment(Base64.getDecoder().decode(b64), need(q, "index"));
+                    return attachment(raw, need(q, "index"));
                 }
                 case "GET /mailservers" -> result = engine.mailServers();
                 case "GET /apppasswords" -> result = engine.appPasswords();
@@ -216,32 +231,14 @@ final class Api {
                     engine.deleteAppPassword(id);
                     result = Map.of("ok", true);
                 }
-                case "GET /settings" -> result = engine.settings();
+                case "GET /settings" -> result = settings();
                 case "POST /settings" -> {
-                    Map<String, Object> j = json(body);
-                    if (j.containsKey("autoLockMinutes")) {
-                        if (!(j.get("autoLockMinutes") instanceof Number n) || n.doubleValue() != n.intValue()) {
-                            throw new ApiException(400, "autoLockMinutes must be a whole number");
-                        }
-                        result = engine.setAutoLockMinutes(n.intValue());
-                    }
-                    if (j.containsKey("relays") || j.containsKey("delayDeletions") || j.containsKey("confirmDelivery")) {
-                        result = engine.setPrivacy(j);
-                    }
-                    if (j.containsKey("keepSentContent")) {
-                        if (!(j.get("keepSentContent") instanceof Boolean keep)) {
-                            throw new ApiException(400, "keepSentContent must be true or false");
-                        }
-                        result = engine.setKeepSentContent(keep, Boolean.TRUE.equals(j.get("forgetOld")));
-                    } else if (!j.containsKey("autoLockMinutes") && !j.containsKey("relays")
-                            && !j.containsKey("delayDeletions") && !j.containsKey("confirmDelivery")) {
-                        throw new ApiException(400, "nothing to set");
-                    }
-                    result = engine.settings();
+                    set(json(body));
+                    result = settings();
                 }
-                case "POST /sent/retry" -> result = Map.of("id", engine.retry(id(str(json(body), "id", true))));
+                case "POST /sent/retry" -> result = Map.of("id", client.retry(str(json(body), "id", true)));
                 case "POST /sent/delete" -> {
-                    engine.folders().deleteSent(id(str(json(body), "id", true)));
+                    client.deleteSent(str(json(body), "id", true));
                     result = Map.of("ok", true);
                 }
                 default -> throw new ApiException(404, "no such API");
@@ -249,6 +246,8 @@ final class Api {
             return ok(result);
         } catch (ApiException e) {
             return error(e.status(), e.getMessage());
+        } catch (ClientException e) {
+            return error(status(e.reason()), e.getMessage());
         } catch (IOException | RuntimeException e) {
             System.getLogger(Api.class.getName()).log(System.Logger.Level.WARNING, "API " + path + " failed", e);
             return error(500, e.getClass().getSimpleName() + ": " + e.getMessage());
@@ -279,8 +278,154 @@ final class Api {
         }
         String subject = str(j, "subject", false);
         String text = str(j, "text", false);
-        return engine.send(from, str(j, "to", true), subject == null ? "" : subject, text == null ? "" : text, atts,
+        return client.send(from, str(j, "to", true), subject == null ? "" : subject, text == null ? "" : text, atts,
                 Boolean.TRUE.equals(j.get("signed")));
+    }
+
+    /** The HTTP status that says what a client's exception does. */
+    static int status(ClientException.Reason r) {
+        return switch (r) {
+            case PASSWORD_TOO_SHORT, BAD_ID, BAD_ADDRESS, ANONYMOUS_SIGNED, BAD_SETTING -> 400;
+            case WRONG_PASSWORD -> 403;
+            case NO_SUCH_IDENTITY, NO_SUCH_MESSAGE -> 404;
+            case ALREADY_SET_UP, NOT_SET_UP, BUSY, CONTENT_NOT_KEPT -> 409;
+            case TOO_LARGE, TOO_LARGE_FIRST_MAIL -> 413;
+            case LOCKED -> 423;
+            case TOO_MANY_ATTEMPTS -> 429;
+            case NOT_CONNECTED -> 503;
+        };
+    }
+
+    private Map<String, Object> status() {
+        Status c = client.status();
+        Map<String, Object> s = new LinkedHashMap<>();
+        s.put("version", engine.version());
+        Map<String, Object> n = new LinkedHashMap<>();
+        n.put("state", c.node().name().toLowerCase(Locale.ROOT));
+        n.put("error", c.nodeError());
+        if (c.destination() != null) {
+            n.put("destination", c.destination());
+            n.put("peers", c.peers());
+        }
+        s.put("node", n);
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("initialized", c.initialized());
+        m.put("unlocked", c.unlocked());
+        m.put("ready", c.ready());
+        m.put("checking", c.checking());
+        s.put("mail", m);
+        s.put("sendRate", engine.sendRate());
+        Map<String, Object> r = new LinkedHashMap<>();
+        r.put("mode", c.relays().mode().key());
+        r.put("known", c.relays().known());
+        r.put("needed", c.relays().needed());
+        r.put("inUse", c.relays().inUse());
+        r.put("relaying", c.relays().relaying());
+        s.put("relays", r);
+        return s;
+    }
+
+    private Map<String, Object> settings() throws IOException {
+        Settings c = client.settings();
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("keepSentContent", c.keepSentContent());
+        m.put("autoLockMinutes", c.autoLockMinutes());
+        m.put("relays", c.relays().key());
+        m.put("delayDeletions", c.delayDeletions());
+        m.put("confirmDelivery", c.confirmDelivery());
+        return m;
+    }
+
+    /** Changes the settings given; if one of them is not right, none. */
+    private void set(Map<String, Object> j) throws IOException {
+        RelayMode relays = RelayMode.of(j.get("relays"));
+        if (j.containsKey("relays") && relays == null) {
+            throw new ApiException(400, "relays is auto, always or off");
+        }
+        Boolean delay = bool(j, "delayDeletions");
+        Boolean confirm = bool(j, "confirmDelivery");
+        Boolean keep = bool(j, "keepSentContent");
+        Object minutes = j.get("autoLockMinutes");
+        if (j.containsKey("autoLockMinutes")
+                && !(minutes instanceof Number n && n.doubleValue() == n.intValue())) {
+            throw new ApiException(400, "autoLockMinutes must be a whole number");
+        }
+        if (relays == null && delay == null && confirm == null && keep == null && minutes == null) {
+            throw new ApiException(400, "nothing to set");
+        }
+        if (minutes != null) {
+            client.setAutoLockMinutes(((Number) minutes).intValue()); // first: it checks the range
+        }
+        if (relays != null) {
+            client.setRelays(relays);
+        }
+        if (delay != null) {
+            client.setDelayDeletions(delay);
+        }
+        if (confirm != null) {
+            client.setConfirmDelivery(confirm);
+        }
+        if (keep != null) {
+            client.setKeepSentContent(keep, Boolean.TRUE.equals(j.get("forgetOld")));
+        }
+    }
+
+    /** A setting that is true or false, or {@code null} if it is not given. */
+    private static Boolean bool(Map<String, Object> j, String key) {
+        if (!j.containsKey(key)) {
+            return null;
+        }
+        if (!(j.get(key) instanceof Boolean b)) {
+            throw new ApiException(400, key + " must be true or false");
+        }
+        return b;
+    }
+
+    private List<Object> contacts() throws IOException {
+        List<Object> l = new ArrayList<>();
+        for (ContactEntry c : client.contacts()) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("name", c.name());
+            m.put("address", c.address());
+            l.add(m);
+        }
+        return l;
+    }
+
+    private static Map<String, Object> summary(MessageSummary s) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", s.id());
+        m.put("from", s.from());
+        m.put("signer", s.signer());
+        m.put("subject", s.subject());
+        m.put("date", s.date());
+        m.put("received", s.received());
+        m.put("attachments", s.attachments());
+        m.put("size", s.size());
+        m.put("seen", s.seen());
+        return m;
+    }
+
+    /** The record of a sent mail; what is not known yet is left out. */
+    private static Map<String, Object> sent(SentMail s) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("from", s.from());
+        m.put("via", s.via());
+        m.put("to", s.to());
+        m.put("subject", s.subject());
+        m.put("signed", s.signed());
+        m.put("time", s.time());
+        m.put("status", s.state().name().toLowerCase(Locale.ROOT));
+        m.put("error", s.error());
+        m.put("fragments", s.fragments());
+        m.put("privateMailbox", s.privateMailbox());
+        m.put("delivered", s.delivered());
+        for (String k : List.of("via", "error", "fragments", "privateMailbox", "delivered")) {
+            m.remove(k, null);
+        }
+        m.put("kept", s.kept());
+        m.put("id", s.id());
+        return m;
     }
 
     /** An identity's name: 1 to 64 characters, trimmed. */
@@ -350,21 +495,6 @@ final class Api {
         }
         // always a download, never rendered: the content comes from someone else
         return new Object[] {200, "application/octet-stream", data, name};
-    }
-
-    private static String address(String s) {
-        try {
-            return Address.parseMailAddress(s).toString();
-        } catch (InvalidAddressException e) {
-            throw new ApiException(400, "bad address: " + e.getMessage());
-        }
-    }
-
-    private static String id(String s) {
-        if (s == null || !s.matches("[0-9a-f]{32}")) {
-            throw new ApiException(400, "bad id");
-        }
-        return s;
     }
 
     private static byte[] password(byte[] body) {

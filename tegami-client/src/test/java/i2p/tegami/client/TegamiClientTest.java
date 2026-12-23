@@ -1,0 +1,244 @@
+/*
+ * Copyright (C) 2026  Masayuki Hatta <mhatta@mhatta.org>
+ *
+ * This file is part of I2P-Tegami.
+ *
+ * I2P-Tegami is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * I2P-Tegami is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with I2P-Tegami.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package i2p.tegami.client;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.SecureRandom;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
+import org.junit.jupiter.api.io.TempDir;
+
+import i2p.tegami.client.ClientException.Reason;
+import i2p.tegami.core.MailConfig;
+import i2p.tegami.core.ReceivedMessage;
+import i2p.tegami.crypto.Address;
+import i2p.tegami.crypto.store.KdfParameters;
+import i2p.tegami.protocol.ProtocolParams;
+import i2p.tegami.transport.VirtualScheduler;
+import i2p.tegami.transport.sim.NetworkConditions;
+import i2p.tegami.transport.sim.SimNetwork;
+
+/**
+ * The client called directly, as the Android app does: no HTTP, no polling of
+ * its own. What the plugin's API adds is tested with the plugin (EngineTest).
+ */
+class TegamiClientTest {
+    static final SecureRandom R = new SecureRandom();
+    final VirtualScheduler s = new VirtualScheduler(1_797_400_000_000L);
+    final SimNetwork net = new SimNetwork(s, NetworkConditions.I2P_LIKE, 11);
+    @TempDir
+    Path tmp;
+    TegamiClient a;
+    TegamiClient b;
+
+    static KdfParameters cheap() {
+        byte[] salt = new byte[KdfParameters.SALT_SIZE];
+        R.nextBytes(salt);
+        return new KdfParameters(8, 1, 1, salt);
+    }
+
+    TegamiClient client(String name) {
+        return new TegamiClient(new ClientConfig(tmp.resolve(name), tmp.resolve("nodes.txt"), 0, null,
+                TegamiClientTest::cheap, ProtocolParams.DEFAULT, MailConfig.DEFAULT), s);
+    }
+
+    static byte[] utf8(String t) {
+        return t.getBytes(StandardCharsets.UTF_8);
+    }
+
+    static ClientException refused(Reason reason, Executable e) {
+        ClientException x = assertThrows(ClientException.class, e);
+        assertEquals(reason, x.reason(), x.getMessage());
+        return x;
+    }
+
+    @AfterEach
+    void close() {
+        for (TegamiClient c : new TegamiClient[] {a, b}) {
+            if (c != null) {
+                c.close();
+            }
+        }
+    }
+
+    @Test
+    void twoClientsWriteToEachOther() throws Exception {
+        a = client("a");
+        a.startNode(net.addNode());
+        Files.copy(tmp.resolve("a/node/destination.txt"), tmp.resolve("nodes.txt"));
+        b = client("b");
+        assertEquals(Status.NodeState.STARTING, b.status().node());
+        b.startNode(net.addNode());
+        assertEquals(Status.NodeState.RUNNING, b.status().node());
+        assertTrue(s.runUntil(() -> a.status().peers() > 0 && b.status().peers() > 0, 600_000));
+        a.setup(utf8("correct horse"));
+        b.setup(utf8("battery staple"));
+        a.setAutoLockMinutes(0);
+        b.setAutoLockMinutes(0);
+        assertTrue(a.status().ready());
+        String alice = a.createIdentity("Alice").address().toString();
+        String bob = b.createIdentity("Bob").address().toString();
+        assertTrue(s.runUntil(() -> a.identity(alice).published() > 0 && b.identity(bob).published() > 0, 3_600_000));
+
+        String id = a.send(alice, bob + "@tegami", "手紙", "こんにちは",
+                List.of(new Mime.Attachment("x.bin", null, new byte[] {1, 2, 3})), true);
+        assertEquals(SentMail.State.SENDING, a.sent(id).state());
+        assertNull(a.sent(id).fragments());
+        refused(Reason.BUSY, () -> a.retry(id));
+        refused(Reason.BUSY, () -> a.deleteIdentity(alice, utf8("correct horse")));
+        assertTrue(s.runUntil(() -> state(a, id) == SentMail.State.SENT, 3_600_000), () -> error(a, id));
+        assertTrue(a.sent(id).kept());
+        assertEquals("手紙", Mime.parse(a.sentContent(id)).subject());
+        a.setKeepSentContent(false, true);
+        assertFalse(a.sent(id).kept());
+        assertNull(a.sentContent(id));
+        refused(Reason.CONTENT_NOT_KEPT, () -> a.retry(id));
+
+        // polls only when told to, and says when it is done: what a background job needs
+        s.advance(3 * 3_600_000);
+        assertTrue(b.messages(bob).isEmpty(), "no polling of its own");
+        CompletableFuture<Void> check = b.check();
+        assertTrue(b.checking());
+        assertTrue(s.runUntil(check::isDone, 3_600_000));
+        assertFalse(check.isCompletedExceptionally());
+        MessageSummary m = b.messages(bob).get(0);
+        assertEquals(alice, m.signer());
+        assertEquals("手紙", m.subject());
+        assertEquals(1, m.attachments());
+        assertFalse(m.seen());
+        b.setSeen(bob, m.id(), true);
+        assertTrue(b.messages(bob).get(0).seen());
+        ReceivedMessage r = b.message(bob, m.id());
+        assertEquals("こんにちは", Mime.parse(r.message()).text());
+        assertArrayEquals(new byte[] {1, 2, 3}, Mime.attachment(r.message(), 0));
+        b.deleteMessage(bob, m.id());
+        assertTrue(b.messages(bob).isEmpty());
+        refused(Reason.NO_SUCH_MESSAGE, () -> b.message(bob, m.id()));
+    }
+
+    private static SentMail.State state(TegamiClient c, String id) {
+        try {
+            return c.sent(id).state();
+        } catch (java.io.IOException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private static String error(TegamiClient c, String id) {
+        try {
+            return c.sent(id).error();
+        } catch (java.io.IOException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    @Test
+    void whatTheUserCanDoSomethingAboutHasAReason() throws Exception {
+        a = client("a");
+        refused(Reason.LOCKED, () -> a.contacts());
+        refused(Reason.NOT_SET_UP, () -> a.unlock(utf8("correct horse")));
+        refused(Reason.PASSWORD_TOO_SHORT, () -> a.setup(utf8("short")));
+        a.setup(utf8("correct horse"));
+        refused(Reason.ALREADY_SET_UP, () -> a.setup(utf8("correct horse")));
+        refused(Reason.NOT_CONNECTED, () -> a.identities());
+        a.startNode(net.addNode());
+        String alice = a.createIdentity("Alice").address().toString();
+        refused(Reason.NO_SUCH_IDENTITY, () -> a.messages("tg1nobody"));
+        refused(Reason.BAD_ID, () -> a.message(alice, "x"));
+        refused(Reason.BAD_ID, () -> a.sent("../state"));
+        refused(Reason.NO_SUCH_MESSAGE, () -> a.sent("0".repeat(32)));
+        refused(Reason.BAD_ADDRESS, () -> a.send(alice, "nonsense", "", "", List.of(), true));
+        refused(Reason.BAD_ADDRESS, () -> a.putContact("x", "nonsense"));
+        refused(Reason.BAD_SETTING, () -> a.setAutoLockMinutes(2));
+        byte[] h = new byte[32];
+        R.nextBytes(h);
+        String nobody = Address.fromHash(h).toString();
+        refused(Reason.ANONYMOUS_SIGNED, () -> a.send(null, nobody, "", "", List.of(), true));
+        byte[] big = new byte[300_000];
+        R.nextBytes(big);
+        ClientException e = refused(Reason.TOO_LARGE_FIRST_MAIL,
+                () -> a.send(alice, nobody, "", "", List.of(new Mime.Attachment("big", null, big)), true));
+        assertTrue(e.detail() > 50 && e.detail() < 120, "about how many KiB fit: " + e.detail());
+        assertTrue(a.sent().isEmpty());
+
+        a.lock();
+        for (int i = 0; i < 3; i++) {
+            refused(Reason.WRONG_PASSWORD, () -> a.unlock(utf8("wrong horse")));
+        }
+        assertEquals(1, refused(Reason.TOO_MANY_ATTEMPTS, () -> a.unlock(utf8("correct horse"))).detail());
+        s.advance(1000);
+        a.unlock(utf8("correct horse"));
+    }
+
+    @Test
+    void aKeyKeptElsewhereOpensTheStore() throws Exception {
+        a = client("a");
+        a.setup(utf8("correct horse"));
+        a.putContact(" ", "tg1" + Address.fromHash(new byte[32]).toString().substring(3) + "@tegami");
+        assertEquals(12, a.contacts().get(0).name().length(), "named after its address");
+        byte[] key = a.masterKey();
+        a.lock();
+        refused(Reason.LOCKED, () -> a.masterKey());
+        assertFalse(a.unlockWithKey(() -> null));
+        byte[] given = key.clone();
+        assertTrue(a.unlockWithKey(() -> given));
+        assertArrayEquals(new byte[32], given, "wiped");
+        assertEquals(1, a.contacts().size());
+        a.close();
+        assertFalse(a.unlockWithKey(key::clone), "not after closing");
+    }
+
+    @Test
+    void settingsAndDocumentsOfTheApplicationAreKept() throws Exception {
+        a = client("a");
+        a.setup(utf8("correct horse"));
+        assertEquals(new Settings(true, 30, RelayMode.AUTO, true, false), a.settings());
+        a.setRelays(RelayMode.ALWAYS);
+        a.setDelayDeletions(false);
+        a.setConfirmDelivery(true);
+        a.setKeepSentContent(false, false);
+        a.setAutoLockMinutes(0);
+        a.setDocument("poll", Map.of("minutes", 60L));
+        for (String own : new String[] {"state", "settings", "contacts", "seen", "sent", "sent/x", "mail/x"}) {
+            assertThrows(IllegalArgumentException.class, () -> a.setDocument(own, Map.of()), own);
+        }
+        a.lock();
+        a.unlock(utf8("correct horse"));
+        assertEquals(new Settings(false, 0, RelayMode.ALWAYS, false, true), a.settings());
+        assertEquals(RelayMode.ALWAYS, a.status().relays().mode(), "in effect before the node runs");
+        assertEquals(Map.of("minutes", 60L), a.document("poll"));
+        a.setDocument("poll", null);
+        assertNull(a.document("poll"));
+    }
+}

@@ -18,7 +18,7 @@
  */
 
 
-package i2p.tegami.plugin;
+package i2p.tegami.client;
 
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -27,13 +27,13 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * JSON for the API (RFC 8259). Objects are {@link Map}s, arrays
+ * JSON (RFC 8259), for the documents in the store and the plugin's API. Objects are {@link Map}s, arrays
  * {@link List}s, numbers {@link Long} or {@link Double}. The parser is strict
  * and bounded: it rejects trailing data, nesting deeper than
  * {@value #MAX_DEPTH} and anything that is not JSON.
  */
-final class Json {
-    static final int MAX_DEPTH = 32;
+public final class Json {
+    public static final int MAX_DEPTH = 32;
 
     private final String s;
     private int i;
@@ -43,7 +43,7 @@ final class Json {
     }
 
     /** Thrown for text that is not valid JSON. */
-    static final class ParseException extends Exception {
+    public static final class ParseException extends Exception {
         private static final long serialVersionUID = 1L;
 
         ParseException(String message, int at) {
@@ -51,7 +51,7 @@ final class Json {
         }
     }
 
-    static Object parse(String text) throws ParseException {
+    public static Object parse(String text) throws ParseException {
         Json p = new Json(text);
         p.space();
         Object v = p.value(0);
@@ -64,7 +64,7 @@ final class Json {
 
     /** Parses a JSON object. */
     @SuppressWarnings("unchecked")
-    static Map<String, Object> object(String text) throws ParseException {
+    public static Map<String, Object> object(String text) throws ParseException {
         Object v = parse(text);
         if (!(v instanceof Map)) {
             throw new ParseException("not an object", 0);
@@ -271,7 +271,7 @@ final class Json {
 
     // ---- writing
 
-    static String write(Object v) {
+    public static String write(Object v) {
         StringBuilder b = new StringBuilder();
         write(b, v);
         return b.toString();

@@ -18,7 +18,7 @@
  */
 
 
-package i2p.tegami.plugin;
+package i2p.tegami.client;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;

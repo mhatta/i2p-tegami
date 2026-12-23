@@ -23,7 +23,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -34,10 +33,12 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
+import i2p.tegami.client.Json;
 import i2p.tegami.crypto.Aead;
 import i2p.tegami.crypto.Base32;
 import i2p.tegami.crypto.DecryptionException;
 import i2p.tegami.crypto.Hkdf;
+import i2p.tegami.crypto.PrivateFile;
 
 /**
  * Application passwords for mail programs (spec 11). Each one opens the
@@ -159,9 +160,6 @@ final class AppPasswords {
     }
 
     private void write(List<Object> all) throws IOException {
-        Path tmp = file.resolveSibling(FILE + ".tmp");
-        Files.writeString(tmp, Json.write(all), StandardCharsets.UTF_8);
-        Engine.ownerOnly(tmp);
-        Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        PrivateFile.write(file, Json.write(all).getBytes(StandardCharsets.UTF_8));
     }
 }

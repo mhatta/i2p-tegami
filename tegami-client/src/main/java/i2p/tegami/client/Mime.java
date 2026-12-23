@@ -18,7 +18,7 @@
  */
 
 
-package i2p.tegami.plugin;
+package i2p.tegami.client;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.Charset;
@@ -36,7 +36,7 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * The MIME the web interface needs (RFC 2045-2047, 2183, 2231): composing a
+ * The MIME the applications need (RFC 2045-2047, 2183, 2231): composing a
  * plain text mail with attachments, and reading back the headers, the text
  * and the attachments of a received one.
  *
@@ -44,7 +44,7 @@ import java.util.Map;
  * HTML; an HTML-only mail is shown with its tags removed. Nesting and the
  * number of parts are bounded.
  */
-final class Mime {
+public final class Mime {
     static final int MAX_DEPTH = 8;
     static final int MAX_PARTS = 200;
     /** Longest header of a part read; the rest of it is ignored. */
@@ -56,7 +56,7 @@ final class Mime {
     }
 
     /** A file to attach. */
-    record Attachment(String name, String type, byte[] data) {
+    public record Attachment(String name, String type, byte[] data) {
     }
 
     // ---- composing
@@ -67,7 +67,7 @@ final class Mime {
      * @param fromName display name for {@code From}, or {@code null}
      * @param from sender address ({@code tg1...@tegami}), or {@code null} for anonymous mail
      */
-    static byte[] compose(String fromName, String from, String to, String subject, String text,
+    public static byte[] compose(String fromName, String from, String to, String subject, String text,
             List<Attachment> attachments, long now, SecureRandom random) {
         StringBuilder h = new StringBuilder();
         if (from != null) {
@@ -198,13 +198,13 @@ final class Mime {
 
     // ---- reading
 
-    /** What the web interface shows of a message. */
-    record Parsed(String from, String to, String cc, String subject, String date, String text,
+    /** What an application shows of a message. */
+    public record Parsed(String from, String to, String cc, String subject, String date, String text,
             List<AttachmentInfo> attachments) {
     }
 
     /** An attachment, without its content. */
-    record AttachmentInfo(int index, String name, String type, int size) {
+    public record AttachmentInfo(int index, String name, String type, int size) {
     }
 
     private record Part(Map<String, String> headers, byte[] body) {
@@ -216,7 +216,7 @@ final class Mime {
     private record Leaf(String type, String charset, String name, boolean attachment, byte[] data) {
     }
 
-    static Parsed parse(byte[] raw) {
+    public static Parsed parse(byte[] raw) {
         Part top = part(raw);
         List<Leaf> leaves = new ArrayList<>();
         walk(top, 0, leaves);
@@ -241,7 +241,7 @@ final class Mime {
     }
 
     /** The content of attachment {@code index} as listed by {@link #parse}, or {@code null}. */
-    static byte[] attachment(byte[] raw, int index) {
+    public static byte[] attachment(byte[] raw, int index) {
         List<Leaf> leaves = new ArrayList<>();
         walk(part(raw), 0, leaves);
         boolean seenText = false;

@@ -53,4 +53,16 @@ public final class PrivateFile {
         }
         Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
     }
+
+    /** Makes a file or directory accessible to its owner only, where the file system knows owners. */
+    public static void restrict(Path p) {
+        try {
+            if (Files.exists(p) && Files.getFileStore(p).supportsFileAttributeView("posix")) {
+                Files.setPosixFilePermissions(p, PosixFilePermissions.fromString(
+                        Files.isDirectory(p) ? "rwx------" : "rw-------"));
+            }
+        } catch (IOException | UnsupportedOperationException e) {
+            System.getLogger(PrivateFile.class.getName()).log(System.Logger.Level.DEBUG, "cannot restrict " + p, e);
+        }
+    }
 }
