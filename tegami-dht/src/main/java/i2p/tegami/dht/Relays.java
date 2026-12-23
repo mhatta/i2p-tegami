@@ -1,0 +1,240 @@
+/*
+ * Copyright (C) 2026  Masayuki Hatta <mhatta@mhatta.org>
+ *
+ * This file is part of I2P-Tegami.
+ *
+ * I2P-Tegami is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * I2P-Tegami is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with I2P-Tegami.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package i2p.tegami.dht;
+
+import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+
+import i2p.tegami.protocol.Bytes32;
+import i2p.tegami.protocol.I2PDestination;
+import i2p.tegami.protocol.MalformedPacketException;
+import i2p.tegami.protocol.comm.CommPacket;
+import i2p.tegami.protocol.comm.FetchRequest;
+import i2p.tegami.protocol.comm.RelayRequest;
+import i2p.tegami.protocol.comm.Status;
+import i2p.tegami.protocol.data.IndexCursor;
+import i2p.tegami.protocol.data.NodeRecord;
+import i2p.tegami.protocol.relay.RelayLayer;
+import i2p.tegami.protocol.relay.ReturnData;
+import i2p.tegami.protocol.relay.ReturnHop;
+import i2p.tegami.protocol.relay.ReturnPath;
+
+/**
+ * Sending requests through relays (spec 9.3): picks relays at random from
+ * the routing table, evenly (not favouring the built-in nodes), never one
+ * twice in a path; wraps a request in one layer per relay; and, for a
+ * fetch, builds the return path and waits for the {@code K}. The node
+ * records of the candidates are fetched with {@code O} and kept until they
+ * are about to expire.
+ */
+public final class Relays {
+    /**
+     * @param sendHops     relays for a store or a deletion ({@code N_RELAY})
+     * @param fetchHops    relays to the fetch node, which is the last of them
+     * @param returnHops   relays of the return path
+     * @param sendDelay    the longest delay at each relay of a store, in seconds
+     * @param fetchDelay   the longest delay at each relay of a fetch, there and back, in seconds
+     * @param timeoutMillis how long a fetch waits for its answer
+     */
+    public record Settings(int sendHops, int fetchHops, int returnHops, int sendDelay, int fetchDelay,
+            long timeoutMillis) {
+        /** Two relays each way: no relay sees both who asks and what (spec 9.3). */
+        public static final Settings DEFAULT = new Settings(2, 2, 2, 5, 1, 90_000);
+
+        public Settings {
+            if (sendHops < 1 || fetchHops < 1 || returnHops < 1 || sendHops > 4 || fetchHops > 4
+                    || returnHops > 4 || sendDelay < 0 || fetchDelay < 0) {
+                throw new IllegalArgumentException("bad relay settings");
+            }
+        }
+
+        /** Relays to know before they are used: enough for the longest path. */
+        public int needed() {
+            return Math.max(sendHops, Math.max(fetchHops, returnHops));
+        }
+    }
+
+    /** No relays to use: too few nodes are known that relay. */
+    public static final class NoRelaysException extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        NoRelaysException(String m) {
+            super(m);
+        }
+    }
+
+    /** How long before its end a node record is no longer used. */
+    static final long RECORD_MARGIN_MILLIS = 3_600_000L;
+    /** How many peers are asked for their record at a time. */
+    static final int REFRESH_BATCH = 16;
+
+    private final DhtNode dht;
+    private final Settings settings;
+    private final SecureRandom random;
+    private final Map<I2PDestination, NodeRecord> records = new ConcurrentHashMap<>();
+    private final Map<I2PDestination, Long> asked = new ConcurrentHashMap<>();
+
+    public Relays(DhtNode dht, Settings settings, SecureRandom random) {
+        this.dht = dht;
+        this.settings = settings;
+        this.random = random;
+    }
+
+    public Settings settings() {
+        return settings;
+    }
+
+    /** Asks peers of the routing table that are not known yet for their node records. */
+    public CompletableFuture<Void> refresh() {
+        long now = dht.scheduler().now();
+        records.values().removeIf(r -> r.until() - RECORD_MARGIN_MILLIS <= now);
+        List<CompletableFuture<?>> fs = new ArrayList<>();
+        for (I2PDestination d : dht.routingTable().reachable(64, now)) {
+            if (records.containsKey(d) || d.equals(dht.localDestination())) {
+                continue;
+            }
+            Long t = asked.get(d);
+            if (t != null && now - t < 3_600_000L) {
+                continue; // asked within the hour: perhaps it does not relay
+            }
+            if (fs.size() >= REFRESH_BATCH) {
+                break;
+            }
+            asked.put(d, now);
+            fs.add(dht.nodeRecordOf(d).thenAccept(o -> o.ifPresent(r -> records.put(d, r))));
+        }
+        return CompletableFuture.allOf(fs.toArray(new CompletableFuture<?>[0]));
+    }
+
+    /** Known relays now. */
+    public int known() {
+        long now = dht.scheduler().now();
+        int n = 0;
+        for (NodeRecord r : records.values()) {
+            if (r.until() - RECORD_MARGIN_MILLIS > now && dht.routingTable().contains(r.destination())) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    /** Whether there are enough relays for every path. */
+    public boolean ready() {
+        return known() >= settings.needed();
+    }
+
+    private List<NodeRecord> pick(int n) {
+        long now = dht.scheduler().now();
+        List<NodeRecord> all = new ArrayList<>();
+        for (NodeRecord r : records.values()) {
+            if (r.until() - RECORD_MARGIN_MILLIS > now && dht.routingTable().contains(r.destination())) {
+                all.add(r);
+            }
+        }
+        if (all.size() < n) {
+            throw new NoRelaysException("only " + all.size() + " relays known, " + n + " needed");
+        }
+        Collections.shuffle(all, random);
+        return new ArrayList<>(all.subList(0, n));
+    }
+
+    private long delay(int max) {
+        return max == 0 ? 0 : random.nextInt(max + 1);
+    }
+
+    /** Sends {@code action} (S, D, X or G) through {@code hops} relays; done when the first relay took it. */
+    CompletableFuture<Void> send(CommPacket action, int hops, int maxDelay) {
+        List<NodeRecord> path;
+        try {
+            path = pick(hops);
+        } catch (NoRelaysException e) {
+            return CompletableFuture.failedFuture(e);
+        }
+        RelayRequest r = null;
+        for (int i = path.size() - 1; i >= 0; i--) {
+            RelayLayer layer = i == path.size() - 1
+                    ? RelayLayer.execute(delay(maxDelay), action)
+                    : RelayLayer.forward(delay(maxDelay), path.get(i + 1).destination(), r);
+            r = RelayRequest.unpadded(Bytes32.random(random), layer.seal(path.get(i).relayKemPublicKey(), random));
+        }
+        RelayRequest outer = r;
+        return dht.askQuietly(path.get(0).destination(), cid -> outer.repadded(cid, dht.params(), random))
+                .thenApply(resp -> {
+                    if (resp == null || resp.status() != Status.SUCCESS) {
+                        records.remove(path.get(0).destination());
+                        throw new NoRelaysException("the first relay did not take the request");
+                    }
+                    return null;
+                });
+    }
+
+    /** Sends a store or a deletion through relays. */
+    public CompletableFuture<Void> send(CommPacket action) {
+        return send(action, settings.sendHops(), settings.sendDelay());
+    }
+
+    /**
+     * Fetches through relays: {status, payload} from the fetch node's
+     * {@link ReturnData}.
+     */
+    public CompletableFuture<Object[]> fetch(byte dataType, Bytes32 key, int minPow, IndexCursor after) {
+        List<NodeRecord> back;
+        try {
+            back = pick(settings.returnHops());
+        } catch (NoRelaysException e) {
+            return CompletableFuture.failedFuture(e);
+        }
+        List<byte[]> keys = new ArrayList<>();
+        List<ReturnPath.Leg> legs = new ArrayList<>();
+        for (int i = 0; i < back.size(); i++) {
+            byte[] k = new byte[ReturnHop.KEY_SIZE];
+            random.nextBytes(k);
+            keys.add(k);
+            boolean last = i == back.size() - 1;
+            I2PDestination next = last ? dht.localDestination() : back.get(i + 1).destination();
+            legs.add(new ReturnPath.Leg(back.get(i).relayKemPublicKey(),
+                    new ReturnHop(last, next, k, delay(settings.fetchDelay()))));
+        }
+        byte[] ret = ReturnPath.build(legs, dht.params(), random);
+        FetchRequest g = new FetchRequest(Bytes32.random(random), dataType, key, minPow,
+                after == null ? IndexCursor.START : after, back.get(0).destination(), ret);
+        CompletableFuture<byte[]> answer = new CompletableFuture<>();
+        dht.relayService().expect(keys, answer);
+        dht.scheduler().schedule(settings.timeoutMillis(),
+                () -> answer.completeExceptionally(new NoRelaysException("no answer through the relays")));
+        send(g, settings.fetchHops(), settings.fetchDelay()).whenComplete((v, e) -> {
+            if (e != null) {
+                answer.completeExceptionally(e);
+            }
+        });
+        return answer.thenApply(plain -> {
+            try {
+                return ReturnData.decode(plain);
+            } catch (MalformedPacketException e) {
+                throw new NoRelaysException("a malformed answer: " + e.getMessage());
+            }
+        });
+    }
+}

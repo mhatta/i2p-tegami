@@ -47,6 +47,9 @@ import i2p.tegami.protocol.comm.EmailDeleteRequest;
 import i2p.tegami.protocol.comm.FindCloseNodes;
 import i2p.tegami.protocol.comm.IndexDeleteRequest;
 import i2p.tegami.protocol.comm.NodeRecordRequest;
+import i2p.tegami.protocol.comm.FetchRequest;
+import i2p.tegami.protocol.comm.RelayReturn;
+import i2p.tegami.protocol.comm.RelayRequest;
 import i2p.tegami.protocol.comm.PeerListRequest;
 import i2p.tegami.protocol.comm.Response;
 import i2p.tegami.protocol.comm.RetrieveRequest;
@@ -83,7 +86,7 @@ import i2p.tegami.transport.Scheduler;
  * <p>All results are futures completed on the scheduler's threads; none
  * completes exceptionally except where noted.
  */
-public final class DhtNode implements AutoCloseable {
+public final class DhtNode implements AutoCloseable, MailNetwork {
     private static final System.Logger LOG = System.getLogger(DhtNode.class.getName());
     /** Parallel Q requests when one good answer is enough. */
     private static final int RETRIEVE_PARALLEL = 3;
@@ -153,11 +156,66 @@ public final class DhtNode implements AutoCloseable {
         this.self = messenger.localDestination();
         this.table = new RoutingTable(self, config, scheduler.now());
         this.storage = new LocalStorage(store, config);
+        this.relay = new RelayService(this, params, new java.security.SecureRandom());
         messenger.setRequestHandler(this::handle);
     }
 
     public I2PDestination localDestination() {
         return self;
+    }
+
+    private final RelayService relay;
+
+    /** Makes this node a relay with {@code keys} (spec 8.3); its {@code O} answers then carry their record. */
+    public void enableRelaying(RelayKeys keys) {
+        relay.setKeys(keys);
+    }
+
+    /** Whether this node relays for others. */
+    public boolean relaying() {
+        return relay.keys() != null;
+    }
+
+    RelayService relayService() {
+        return relay;
+    }
+
+    Scheduler scheduler() {
+        return scheduler;
+    }
+
+    ProtocolParams params() {
+        return params;
+    }
+
+    /** The node record of {@code peer}, checked (spec 6.2), or empty. */
+    CompletableFuture<Optional<NodeRecord>> nodeRecordOf(I2PDestination peer) {
+        return askQuietly(peer, NodeRecordRequest::new).thenApply(r -> {
+            NodeRecord n = r == null ? null : as(r, NodeRecord.class);
+            if (n == null || !n.destination().equals(peer)) {
+                return Optional.<NodeRecord>empty();
+            }
+            try {
+                n.verify(scheduler.now());
+                return Optional.of(n);
+            } catch (i2p.tegami.protocol.InvalidPacketException e) {
+                return Optional.<NodeRecord>empty();
+            }
+        });
+    }
+
+    /** Any deletion record of {@code key} from the closest nodes, for a fetch with DTYP T (spec 9.8). */
+    public CompletableFuture<Optional<DeletionInfo>> retrieveDeletion(Bytes32 key) {
+        return findClosest(key).thenCompose(nodes -> askAll(nodes, cid -> new DeletionQuery(cid, key))
+                .thenApply(rs -> {
+                    for (Response r : rs) {
+                        DeletionInfo t = r == null ? null : as(r, DeletionInfo.class);
+                        if (t != null && t.entries().stream().anyMatch(e -> e.key().equals(key))) {
+                            return Optional.of(t);
+                        }
+                    }
+                    return Optional.empty();
+                }));
     }
 
     public RoutingTable routingTable() {
@@ -199,10 +257,20 @@ public final class DhtNode implements AutoCloseable {
             return Reply.of(peerList(table.reachable(config.k() + 1, now), from));
         }
         if (req instanceof NodeRecordRequest) {
-            NodeRecord r = nodeRecord.get();
+            RelayKeys k = relay.keys();
+            NodeRecord r = k != null ? k.record(now) : nodeRecord.get();
             return r == null ? Reply.of(Status.NO_DATA) : Reply.of(r);
         }
-        return null; // R, K, G: relaying is M7
+        if (req instanceof RelayRequest r) {
+            return relay.onRelay(from, r, now);
+        }
+        if (req instanceof RelayReturn k) {
+            return relay.onReturn(from, k, now);
+        }
+        if (req instanceof FetchRequest) {
+            return Reply.of(Status.INVALID_PACKET); // a G comes only inside the last layer of an R (spec 8.3)
+        }
+        return null;
     }
 
     private PeerList peerList(List<I2PDestination> ds, I2PDestination exclude) {
