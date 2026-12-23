@@ -147,6 +147,56 @@ class TegamiClientTest {
         refused(Reason.NO_SUCH_MESSAGE, () -> b.message(bob, m.id()));
     }
 
+    @Test
+    void savedMailIsThereWithoutTheRouter() throws Exception {
+        a = client("a");
+        a.setup(utf8("correct horse"));
+        assertFalse(a.status().ready());
+        String alice = a.createIdentity("Alice").address().toString();
+        a.putContact("Alice", alice);
+        a.startNode(net.addNode());
+        Files.copy(tmp.resolve("a/node/destination.txt"), tmp.resolve("nodes.txt"));
+        b = client("b");
+        b.startNode(net.addNode());
+        assertTrue(a.status().ready());
+        a.setAutoLockMinutes(0);
+        assertTrue(s.runUntil(() -> a.identity(alice).published() > 0, 3_600_000),
+                "an identity made before the node ran is published once it has peers");
+        a.send(alice, alice, "to myself", "x", List.of(), true);
+        assertTrue(s.runUntil(() -> state(a, only(a)) == SentMail.State.SENT, 3_600_000), () -> error(a, only(a)));
+        CompletableFuture<Void> check = a.check();
+        assertTrue(s.runUntil(check::isDone, 3_600_000));
+        assertEquals(1, a.messages(alice).size());
+        a.close();
+
+        a = client("a"); // the router is off
+        a.unlock(utf8("correct horse"));
+        assertEquals(Status.NodeState.STARTING, a.status().node());
+        assertFalse(a.status().ready());
+        s.advance(2 * 3_600_000);
+        MessageSummary m = a.messages(alice).get(0);
+        assertEquals("to myself", m.subject());
+        assertEquals("x", Mime.parse(a.message(alice, m.id()).message()).text());
+        assertEquals(1, a.sent().size());
+        assertEquals("Alice", a.contacts().get(0).name());
+        refused(Reason.NOT_CONNECTED, () -> a.check());
+        refused(Reason.NOT_CONNECTED, () -> a.retry(only(a)));
+        assertEquals(SentMail.State.SENT, a.sent(only(a)).state(), "refused, not failed");
+        a.deleteMessage(alice, m.id());
+        assertTrue(a.messages(alice).isEmpty());
+        a.startNode(net.addNode());
+        assertTrue(a.status().ready(), "without opening the store again");
+        assertTrue(s.runUntil(a.check()::isDone, 3_600_000));
+    }
+
+    private static String only(TegamiClient c) {
+        try {
+            return c.sent().get(0).id();
+        } catch (java.io.IOException e) {
+            throw new AssertionError(e);
+        }
+    }
+
     private static SentMail.State state(TegamiClient c, String id) {
         try {
             return c.sent(id).state();
@@ -171,9 +221,10 @@ class TegamiClientTest {
         refused(Reason.PASSWORD_TOO_SHORT, () -> a.setup(utf8("short")));
         a.setup(utf8("correct horse"));
         refused(Reason.ALREADY_SET_UP, () -> a.setup(utf8("correct horse")));
-        refused(Reason.NOT_CONNECTED, () -> a.identities());
-        a.startNode(net.addNode());
         String alice = a.createIdentity("Alice").address().toString();
+        refused(Reason.NOT_CONNECTED, () -> a.check());
+        refused(Reason.NOT_CONNECTED, () -> a.send(alice, alice, "", "", List.of(), true));
+        a.startNode(net.addNode());
         refused(Reason.NO_SUCH_IDENTITY, () -> a.messages("tg1nobody"));
         refused(Reason.BAD_ID, () -> a.message(alice, "x"));
         refused(Reason.BAD_ID, () -> a.sent("../state"));

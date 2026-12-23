@@ -68,7 +68,8 @@ import i2p.tegami.transport.i2cp.I2cpTransport;
 /**
  * A Tegami client without a screen: a DHT node and, once the local store is
  * open, a mail client on it. The plugin and the Android app are screens on
- * top of this.
+ * top of this. Saved mail, identities, contacts and settings are there
+ * whether the node runs or not; sending and {@link #check} need it.
  *
  * <p>Every method may be called from any thread. Those that read or write the
  * store take a while, {@link #setup} and {@link #unlock} up to seconds
@@ -224,7 +225,7 @@ public final class TegamiClient implements AutoCloseable {
                 node = n;
                 nodeState = Status.NodeState.RUNNING;
                 nodeError = null;
-                startMail();
+                startUpkeep();
                 return;
             }
         }
@@ -232,8 +233,11 @@ public final class TegamiClient implements AutoCloseable {
         n.close();
     }
 
-    /** The network the mail client uses: through this node's relays, as the settings say. */
+    /** The network the mail client uses: through this node's relays, as the settings say; {@code null} before it runs. */
     private synchronized MailNetwork network() {
+        if (node == null) {
+            return null;
+        }
         if (network == null || network.relays() != node.relays()) {
             network = new RelayedNetwork(node.dht(), node.relays(),
                     () -> relayMode != RelayMode.OFF, () -> relayMode == RelayMode.AUTO);
@@ -244,7 +248,8 @@ public final class TegamiClient implements AutoCloseable {
     /** What a screen shows of the client. */
     public synchronized Status status() {
         return new Status(nodeState, nodeError, node == null ? null : node.destination().b32(),
-                node == null ? 0 : node.dht().routingTable().size(), initialized(), store != null, mail != null,
+                node == null ? 0 : node.dht().routingTable().size(), initialized(), store != null,
+                mail != null && node != null,
                 !checking.isDone(), new Status.RelayStatus(relayMode, node == null ? 0 : node.relays().known(),
                         Relays.Settings.DEFAULT.needed(), network != null && network.relayed(),
                         node != null && node.dht().relaying()));
@@ -347,20 +352,29 @@ public final class TegamiClient implements AutoCloseable {
         startMail();
     }
 
+    /** The mail client reads saved mail without the node; the rest waits for {@link #startUpkeep}. */
     private void startMail() {
-        if (store == null || node == null || mail != null || closed) {
+        if (store == null || mail != null || closed) {
             return;
         }
         try {
-            mail = new MailClient(network(), scheduler, store, config.mail(), config.params(), random);
+            mail = new MailClient(new LateNetwork(this::network), scheduler, store, config.mail(), config.params(), random);
             applyPrivacySettings();
-            mail.start(config.poll());
-            MailClient m = mail;
-            scheduler.schedule(DELIVERY_CHECK_MS, () -> deliveryRound(m));
+            startUpkeep();
         } catch (IOException | MailException e) {
             LOG.log(Level.SEVERE, "cannot start the mail client", e);
             mail = null;
         }
+    }
+
+    /** Starts polling, key rotation and asking about deliveries, once there are both a mail client and a node. */
+    private void startUpkeep() {
+        if (mail == null || node == null) {
+            return;
+        }
+        mail.start(config.poll());
+        MailClient m = mail;
+        scheduler.schedule(DELIVERY_CHECK_MS, () -> deliveryRound(m));
     }
 
     /** Asks about deliveries every hour while {@code m} is the running client. */
@@ -404,9 +418,20 @@ public final class TegamiClient implements AutoCloseable {
                 throw new ClientException(Reason.LOCKED, "locked");
             }
             if (mail == null) {
-                throw new ClientException(Reason.NOT_CONNECTED, "not connected to I2P yet");
+                throw new IllegalStateException("the mail store could not be read; see the log");
             }
             return mail;
+        }
+    }
+
+    /** The mail client, for what needs the network. */
+    private MailClient connectedMail() {
+        synchronized (this) {
+            MailClient m = mail();
+            if (node == null) {
+                throw new ClientException(Reason.NOT_CONNECTED, "not connected to I2P yet");
+            }
+            return m;
         }
     }
 
@@ -602,7 +627,7 @@ public final class TegamiClient implements AutoCloseable {
         throw new ClientException(Reason.NO_SUCH_IDENTITY, "no such identity");
     }
 
-    /** Creates an identity and publishes its key bundle. */
+    /** Creates an identity; its key bundle is published once the node has peers. */
     public Identity createIdentity(String name) {
         MailClient m = mail();
         Identity id = m.createIdentity(name);
@@ -620,7 +645,7 @@ public final class TegamiClient implements AutoCloseable {
             if (closed || mail != m) {
                 return;
             }
-            if (node.dht().routingTable().size() == 0) {
+            if (node == null || node.dht().routingTable().size() == 0) {
                 scheduler.schedule(PUBLISH_WAIT_MS, () -> publish(m, id));
                 return;
             }
@@ -733,7 +758,7 @@ public final class TegamiClient implements AutoCloseable {
         folders().setSeen(key(id, parseId(msid)), seen);
     }
 
-    /** Deletes a message from this device and from the network. */
+    /** Deletes a message from this device; the network was told to delete it when it was received. */
     public void deleteMessage(String address, String msid) throws IOException {
         Identity id = identity(address);
         Bytes32 m = parseId(msid);
@@ -752,7 +777,7 @@ public final class TegamiClient implements AutoCloseable {
      * @return completes when every mailbox was read, or could not be read
      */
     public CompletableFuture<Void> check() {
-        MailClient m = mail();
+        MailClient m = connectedMail();
         CompletableFuture<Void> done;
         synchronized (this) {
             if (!checking.isDone()) {
@@ -918,7 +943,7 @@ public final class TegamiClient implements AutoCloseable {
 
     private String dispatch(String id, Identity from, Address rcpt, byte[] message, boolean signed,
             Map<String, Object> rec) throws IOException {
-        MailClient m = mail();
+        MailClient m = connectedMail();
         Folders f = folders();
         CompletableFuture<MailClient.SendResult> sending;
         synchronized (this) {
