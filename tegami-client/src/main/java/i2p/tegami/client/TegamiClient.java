@@ -29,7 +29,6 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -38,6 +37,8 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 import i2p.tegami.client.ClientException.Reason;
 import i2p.tegami.core.Identity;
@@ -47,6 +48,7 @@ import i2p.tegami.core.MailException;
 import i2p.tegami.core.MessageTooLargeException;
 import i2p.tegami.core.ReceivedMessage;
 import i2p.tegami.crypto.Address;
+import i2p.tegami.crypto.Bytes;
 import i2p.tegami.crypto.InvalidAddressException;
 import i2p.tegami.crypto.PrivateFile;
 import i2p.tegami.crypto.store.MasterKey;
@@ -74,7 +76,7 @@ import i2p.tegami.transport.i2cp.I2cpTransport;
  * something about is thrown as a {@link ClientException}.
  */
 public final class TegamiClient implements AutoCloseable {
-    private static final System.Logger LOG = System.getLogger(TegamiClient.class.getName());
+    private static final Logger LOG = Logger.getLogger(TegamiClient.class.getName());
 
     /** How often to ask whether sent mail was delivered, if that is turned on. */
     private static final long DELIVERY_CHECK_MS = 3_600_000;
@@ -192,7 +194,7 @@ public final class TegamiClient implements AutoCloseable {
                     if (closed) {
                         return;
                     }
-                    LOG.log(System.Logger.Level.WARNING, "cannot start the DHT node; trying again in a minute", e);
+                    LOG.log(Level.WARNING, "cannot start the DHT node; trying again in a minute", e);
                     nodeState = Status.NodeState.FAILED;
                     nodeError = String.valueOf(e.getMessage());
                 }
@@ -356,7 +358,7 @@ public final class TegamiClient implements AutoCloseable {
             MailClient m = mail;
             scheduler.schedule(DELIVERY_CHECK_MS, () -> deliveryRound(m));
         } catch (IOException | MailException e) {
-            LOG.log(System.Logger.Level.ERROR, "cannot start the mail client", e);
+            LOG.log(Level.SEVERE, "cannot start the mail client", e);
             mail = null;
         }
     }
@@ -427,7 +429,7 @@ public final class TegamiClient implements AutoCloseable {
             }
             if (store != null && autoLockMinutes > 0
                     && scheduler.now() - lastActivity >= autoLockMinutes * 60_000L) {
-                LOG.log(System.Logger.Level.INFO, "locking the mail store after " + autoLockMinutes
+                LOG.log(Level.INFO, "locking the mail store after " + autoLockMinutes
                         + " minutes without activity");
                 lock();
             }
@@ -493,7 +495,7 @@ public final class TegamiClient implements AutoCloseable {
                         ? Duration.ZERO : DELETION_DELAY);
             }
         } catch (IOException | RuntimeException e) {
-            LOG.log(System.Logger.Level.WARNING, "cannot read the privacy settings; using the defaults", e);
+            LOG.log(Level.WARNING, "cannot read the privacy settings; using the defaults", e);
         }
     }
 
@@ -625,7 +627,7 @@ public final class TegamiClient implements AutoCloseable {
         }
         m.publishBundle(id).whenComplete((v, e) -> {
             if (e != null) {
-                LOG.log(System.Logger.Level.WARNING, "could not publish the key bundle of " + id
+                LOG.log(Level.WARNING, "could not publish the key bundle of " + id
                         + "; trying again at the next hourly maintenance", e);
             }
         });
@@ -696,7 +698,7 @@ public final class TegamiClient implements AutoCloseable {
                     p = Mime.parse(r.message());
                 } catch (RuntimeException e) {
                     // one odd mail must not hide the others
-                    LOG.log(System.Logger.Level.WARNING, "cannot read the MIME structure of " + msid, e);
+                    LOG.log(Level.WARNING, "cannot read the MIME structure of " + msid, e);
                     p = new Mime.Parsed(null, null, null, "(unreadable)", null, "", List.of());
                 }
                 s = new MessageSummary(msid.toHex(), p.from(), r.signer() == null ? null : r.signer().toString(),
@@ -760,7 +762,7 @@ public final class TegamiClient implements AutoCloseable {
             for (Identity id : m.identities()) {
                 fs.add(m.poll(id).handle((r, e) -> {
                     if (e != null) {
-                        LOG.log(System.Logger.Level.INFO, "polling " + id + " failed", e);
+                        LOG.log(Level.INFO, "polling " + id + " failed", e);
                     }
                     return null;
                 }));
@@ -780,7 +782,7 @@ public final class TegamiClient implements AutoCloseable {
     private static Bytes32 parseId(String hex) {
         try {
             return Bytes32.fromHex(hex);
-        } catch (IllegalArgumentException | IllegalStateException | NullPointerException e) {
+        } catch (IllegalArgumentException | NullPointerException e) {
             throw new ClientException(Reason.BAD_ID, "bad message id");
         }
     }
@@ -820,13 +822,13 @@ public final class TegamiClient implements AutoCloseable {
                                 f.putSent(id, r);
                             }
                         } catch (IOException e) {
-                            LOG.log(System.Logger.Level.WARNING, "cannot record a delivery", e);
+                            LOG.log(Level.WARNING, "cannot record a delivery", e);
                         }
                     }
                 });
             }
         } catch (IOException | RuntimeException e) {
-            LOG.log(System.Logger.Level.WARNING, "cannot check deliveries", e);
+            LOG.log(Level.WARNING, "cannot check deliveries", e);
         }
     }
 
@@ -887,7 +889,7 @@ public final class TegamiClient implements AutoCloseable {
         rec.put("message", Base64.getEncoder().encodeToString(message));
         byte[] id = new byte[16];
         random.nextBytes(id);
-        return dispatch(HexFormat.of().formatHex(id), from, rcpt, message, signed, rec);
+        return dispatch(Bytes.toHex(id), from, rcpt, message, signed, rec);
     }
 
     /** Sends a recorded mail again. */
@@ -994,23 +996,31 @@ public final class TegamiClient implements AutoCloseable {
         if (e != null) {
             Throwable c = e instanceof CompletionException && e.getCause() != null
                     ? e.getCause() : e;
-            LOG.log(System.Logger.Level.WARNING, "sending " + id + " failed: " + c.getMessage());
+            LOG.log(Level.WARNING, "sending " + id + " failed: " + c.getMessage());
             rec.put("error", c.getMessage());
         } else {
             rec.put("fragments", r.fragments());
             rec.put("privateMailbox", r.privateMailbox());
             if (confirmDelivery && !r.keys().isEmpty()) {
                 // what the sender needs to ask for deletion records later (spec 9.8)
-                rec.put("confirmKeys", r.keys().stream().map(Bytes32::toHex).toList());
-                rec.put("confirmDvs", r.dvs().stream().map(Bytes32::toHex).toList());
+                rec.put("confirmKeys", hex(r.keys()));
+                rec.put("confirmDvs", hex(r.dvs()));
             }
             dropContentUnlessKept(rec, f);
         }
         try {
             f.putSent(id, rec);
         } catch (IOException ex) {
-            LOG.log(System.Logger.Level.WARNING, "cannot update sent mail " + id, ex);
+            LOG.log(Level.WARNING, "cannot update sent mail " + id, ex);
         }
+    }
+
+    private static List<String> hex(List<Bytes32> all) {
+        List<String> out = new ArrayList<>();
+        for (Bytes32 b : all) {
+            out.add(b.toHex());
+        }
+        return out;
     }
 
     /** Removes the content of a sent mail if the settings say not to keep it; keeps it if they cannot be read. */
@@ -1020,7 +1030,7 @@ public final class TegamiClient implements AutoCloseable {
                 rec.remove("message");
             }
         } catch (IOException ex) {
-            LOG.log(System.Logger.Level.WARNING, "cannot read the settings", ex);
+            LOG.log(Level.WARNING, "cannot read the settings", ex);
         }
     }
 
@@ -1095,12 +1105,12 @@ public final class TegamiClient implements AutoCloseable {
                 return;
             }
             closed = true;
-            LOG.log(System.Logger.Level.INFO, "stopping");
+            LOG.log(Level.INFO, "stopping");
             try {
                 lock();
             } catch (RuntimeException | LinkageError e) {
                 // the node below must be closed whatever happens here
-                LOG.log(System.Logger.Level.WARNING, "error closing the mail store", e);
+                LOG.log(Level.WARNING, "error closing the mail store", e);
             }
             n = node;
             node = null;
@@ -1124,6 +1134,6 @@ public final class TegamiClient implements AutoCloseable {
                 Thread.currentThread().interrupt();
             }
         }
-        LOG.log(System.Logger.Level.INFO, "stopped" + (n != null ? ", I2CP session closed" : ""));
+        LOG.log(Level.INFO, "stopped" + (n != null ? ", I2CP session closed" : ""));
     }
 }

@@ -29,6 +29,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
+import i2p.tegami.crypto.Bytes;
 import i2p.tegami.crypto.CompositeSignature;
 import i2p.tegami.crypto.XWing;
 import i2p.tegami.protocol.I2PDestination;
@@ -147,13 +148,13 @@ public final class RelayKeys {
             return;
         }
         ByteArrayOutputStream o = new ByteArrayOutputStream();
-        o.writeBytes(MAGIC);
-        o.writeBytes(mldsaSeed);
+        Bytes.append(o, MAGIC);
+        Bytes.append(o, mldsaSeed);
         ByteBuffer n = ByteBuffer.allocate(4).putInt(kems.size());
-        o.writeBytes(n.array());
+        Bytes.append(o, n.array());
         for (Kem k : kems) {
-            o.writeBytes(ByteBuffer.allocate(16).putLong(k.from()).putLong(k.until()).array());
-            o.writeBytes(k.seed());
+            Bytes.append(o, ByteBuffer.allocate(16).putLong(k.from()).putLong(k.until()).array());
+            Bytes.append(o, k.seed());
         }
         i2p.tegami.crypto.PrivateFile.write(file, o.toByteArray());
     }

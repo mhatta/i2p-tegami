@@ -26,6 +26,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 import i2p.tegami.dht.DhtNode;
 import i2p.tegami.dht.Node;
@@ -50,7 +52,7 @@ import i2p.tegami.transport.i2cp.I2cpTransport;
  * configuration file and the admin interface.
  */
 public final class NodeDaemon implements AutoCloseable {
-    private static final System.Logger LOG = System.getLogger(NodeDaemon.class.getName());
+    private static final Logger LOG = Logger.getLogger(NodeDaemon.class.getName());
     static final String VERSION = NodeDaemon.class.getPackage().getImplementationVersion() == null ? "dev"
             : NodeDaemon.class.getPackage().getImplementationVersion();
 
@@ -162,7 +164,7 @@ public final class NodeDaemon implements AutoCloseable {
             try {
                 admin.close();
             } catch (RuntimeException | LinkageError e) {
-                LOG.log(System.Logger.Level.WARNING, "error closing the admin interface", e);
+                LOG.log(Level.WARNING, "error closing the admin interface", e);
             }
         }
         node.close();

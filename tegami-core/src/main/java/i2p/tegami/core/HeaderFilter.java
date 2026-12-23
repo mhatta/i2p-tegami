@@ -34,6 +34,7 @@ import java.util.Set;
 
 import i2p.tegami.crypto.Address;
 import i2p.tegami.crypto.Base32;
+import i2p.tegami.crypto.Bytes;
 import i2p.tegami.protocol.Bytes32;
 
 /**
@@ -86,10 +87,10 @@ public final class HeaderFilter {
         byte[] encode() {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             for (String[] f : fields) {
-                out.writeBytes((f[0] + ": " + f[1] + "\r\n").getBytes(StandardCharsets.ISO_8859_1));
+                Bytes.append(out, (f[0] + ": " + f[1] + "\r\n").getBytes(StandardCharsets.ISO_8859_1));
             }
-            out.writeBytes("\r\n".getBytes(StandardCharsets.ISO_8859_1));
-            out.writeBytes(body);
+            Bytes.append(out, "\r\n".getBytes(StandardCharsets.ISO_8859_1));
+            Bytes.append(out, body);
             return out.toByteArray();
         }
     }

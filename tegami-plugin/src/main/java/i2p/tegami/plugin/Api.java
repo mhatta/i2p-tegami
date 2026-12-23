@@ -30,6 +30,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 import i2p.tegami.client.ClientException;
 import i2p.tegami.client.ContactEntry;
@@ -249,7 +251,7 @@ final class Api {
         } catch (ClientException e) {
             return error(status(e.reason()), e.getMessage());
         } catch (IOException | RuntimeException e) {
-            System.getLogger(Api.class.getName()).log(System.Logger.Level.WARNING, "API " + path + " failed", e);
+            Logger.getLogger(Api.class.getName()).log(Level.WARNING, "API " + path + " failed", e);
             return error(500, e.getClass().getSimpleName() + ": " + e.getMessage());
         }
     }

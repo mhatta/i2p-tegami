@@ -31,6 +31,8 @@ import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.LongSupplier;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 import i2p.tegami.crypto.Bytes;
 
@@ -54,7 +56,7 @@ import i2p.tegami.crypto.Bytes;
  */
 public class PasswordCache implements PasswordHolder {
     private static final long CHECK_INTERVAL_MILLIS = 60_000;
-    private static final System.Logger LOG = System.getLogger(PasswordCache.class.getName());
+    private static final Logger LOG = Logger.getLogger(PasswordCache.class.getName());
 
     private final File derivParamsFile;
     private final Duration cacheDuration;
@@ -256,7 +258,7 @@ public class PasswordCache implements PasswordHolder {
             try {
                 checkExpiry();
             } catch (RuntimeException e) { // keep the thread running
-                LOG.log(System.Logger.Level.ERROR, "Exception caught in PasswordCache loop", e);
+                LOG.log(Level.SEVERE, "Exception caught in PasswordCache loop", e);
             }
         }
     }

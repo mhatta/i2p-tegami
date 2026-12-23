@@ -19,9 +19,11 @@
 
 package i2p.tegami.crypto;
 
+import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 
 import org.bouncycastle.util.Arrays;
+import org.bouncycastle.util.encoders.DecoderException;
 import org.bouncycastle.util.encoders.Hex;
 
 /**
@@ -139,8 +141,21 @@ public final class Bytes {
         return Hex.toHexString(data);
     }
 
-    /** Parses hexadecimal (either case). */
+    /**
+     * Parses hexadecimal (either case).
+     *
+     * @throws IllegalArgumentException if it is not
+     */
     public static byte[] fromHex(String hex) {
-        return Hex.decodeStrict(hex);
+        try {
+            return Hex.decodeStrict(hex);
+        } catch (DecoderException e) {
+            throw new IllegalArgumentException("not hexadecimal", e);
+        }
+    }
+
+    /** Appends all of {@code b}; as {@code writeBytes}, which Android 8.0 lacks. */
+    public static void append(ByteArrayOutputStream out, byte[] b) {
+        out.write(b, 0, b.length);
     }
 }

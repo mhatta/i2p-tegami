@@ -23,10 +23,12 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 /** Wall-clock time and a small thread pool. */
 public final class RealScheduler implements Scheduler, AutoCloseable {
-    private static final System.Logger LOG = System.getLogger(RealScheduler.class.getName());
+    private static final Logger LOG = Logger.getLogger(RealScheduler.class.getName());
 
     private final ScheduledThreadPoolExecutor executor;
 
@@ -61,7 +63,7 @@ public final class RealScheduler implements Scheduler, AutoCloseable {
             try {
                 task.run();
             } catch (RuntimeException e) {
-                LOG.log(System.Logger.Level.ERROR, "task failed", e);
+                LOG.log(Level.SEVERE, "task failed", e);
             }
         };
     }

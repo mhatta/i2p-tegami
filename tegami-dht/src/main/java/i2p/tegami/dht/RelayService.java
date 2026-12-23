@@ -29,6 +29,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 
+import i2p.tegami.crypto.Bytes;
 import i2p.tegami.crypto.DecryptionException;
 import i2p.tegami.protocol.Bytes32;
 import i2p.tegami.protocol.I2PDestination;
@@ -49,6 +50,7 @@ import i2p.tegami.protocol.data.IndexPacket;
 import i2p.tegami.protocol.relay.RelayLayer;
 import i2p.tegami.protocol.relay.ReturnData;
 import i2p.tegami.protocol.relay.ReturnPath;
+import i2p.tegami.transport.Futures;
 import i2p.tegami.transport.Reply;
 
 /**
@@ -176,7 +178,7 @@ final class RelayService {
             try {
                 done = work.get();
             } catch (RuntimeException e) {
-                done = CompletableFuture.failedFuture(e);
+                done = Futures.failed(e);
             }
             done.whenComplete((v, e) -> release(from, to));
         });
@@ -227,7 +229,7 @@ final class RelayService {
                             : Optional.of(IndexPages.encode(g.key(), page)));
             default -> got = CompletableFuture.completedFuture(Optional.empty());
         }
-        return got.handle((o, e) -> e != null || o == null || o.isEmpty()
+        return got.handle((o, e) -> e != null || o == null || !o.isPresent()
                 ? ReturnData.encode(ReturnData.NO_DATA, new byte[0], random)
                 : ReturnData.encode(ReturnData.FOUND, o.get(), random));
     }
@@ -298,7 +300,7 @@ final class RelayService {
 
     private static String digest(byte[] b) {
         try {
-            return java.util.HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(b));
+            return Bytes.toHex(MessageDigest.getInstance("SHA-256").digest(b));
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }

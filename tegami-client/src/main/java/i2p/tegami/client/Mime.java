@@ -29,11 +29,12 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Base64;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+
+import i2p.tegami.crypto.Bytes;
 
 /**
  * The MIME the applications need (RFC 2045-2047, 2183, 2231): composing a
@@ -80,29 +81,29 @@ public final class Mime {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         String body = text == null ? "" : text.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\r\n");
         if (attachments.isEmpty()) {
-            out.writeBytes(ascii(h));
+            Bytes.append(out, ascii(h));
             textPart(out, body);
             return out.toByteArray();
         }
         byte[] b = new byte[12];
         random.nextBytes(b);
-        String boundary = "tegami-" + HexFormat.of().formatHex(b);
+        String boundary = "tegami-" + Bytes.toHex(b);
         h.append("Content-Type: multipart/mixed; boundary=\"").append(boundary).append("\"\r\n");
-        out.writeBytes(ascii(h));
-        out.writeBytes(ascii("\r\nThis is a multipart message in MIME format.\r\n"));
-        out.writeBytes(ascii("--" + boundary + "\r\n"));
+        Bytes.append(out, ascii(h));
+        Bytes.append(out, ascii("\r\nThis is a multipart message in MIME format.\r\n"));
+        Bytes.append(out, ascii("--" + boundary + "\r\n"));
         textPart(out, body);
         for (Attachment a : attachments) {
-            out.writeBytes(ascii("\r\n--" + boundary + "\r\n"));
+            Bytes.append(out, ascii("\r\n--" + boundary + "\r\n"));
             String type = a.type() == null || !a.type().matches("[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+")
                     ? "application/octet-stream" : a.type().toLowerCase(Locale.ROOT);
-            out.writeBytes(ascii("Content-Type: " + type + "\r\n"));
-            out.writeBytes(ascii("Content-Disposition: attachment; " + filenameParam(a.name()) + "\r\n"));
-            out.writeBytes(ascii("Content-Transfer-Encoding: base64\r\n\r\n"));
-            out.writeBytes(ascii(Base64.getMimeEncoder(76, new byte[] {'\r', '\n'}).encodeToString(a.data())));
-            out.writeBytes(ascii("\r\n"));
+            Bytes.append(out, ascii("Content-Type: " + type + "\r\n"));
+            Bytes.append(out, ascii("Content-Disposition: attachment; " + filenameParam(a.name()) + "\r\n"));
+            Bytes.append(out, ascii("Content-Transfer-Encoding: base64\r\n\r\n"));
+            Bytes.append(out, ascii(Base64.getMimeEncoder(76, new byte[] {'\r', '\n'}).encodeToString(a.data())));
+            Bytes.append(out, ascii("\r\n"));
         }
-        out.writeBytes(ascii("--" + boundary + "--\r\n"));
+        Bytes.append(out, ascii("--" + boundary + "--\r\n"));
         return out.toByteArray();
     }
 
@@ -114,10 +115,10 @@ public final class Mime {
             }
         }
         if (plain) {
-            out.writeBytes(ascii("Content-Type: text/plain; charset=US-ASCII\r\n"
+            Bytes.append(out, ascii("Content-Type: text/plain; charset=US-ASCII\r\n"
                     + "Content-Transfer-Encoding: 7bit\r\n\r\n" + body));
         } else {
-            out.writeBytes(ascii("Content-Type: text/plain; charset=UTF-8\r\n"
+            Bytes.append(out, ascii("Content-Type: text/plain; charset=UTF-8\r\n"
                     + "Content-Transfer-Encoding: base64\r\n\r\n"
                     + Base64.getMimeEncoder(76, new byte[] {'\r', '\n'})
                             .encodeToString(body.getBytes(StandardCharsets.UTF_8))));

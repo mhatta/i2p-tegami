@@ -64,6 +64,14 @@ public record IndexCursor(long time, Bytes32 key) {
     }
 
     static int compareUnsigned(Bytes32 a, Bytes32 b) {
-        return java.util.Arrays.compareUnsigned(a.bytes(), b.bytes());
+        byte[] x = a.bytes();
+        byte[] y = b.bytes();
+        for (int i = 0; i < x.length; i++) {
+            int c = Integer.compare(x[i] & 0xFF, y[i] & 0xFF);
+            if (c != 0) {
+                return c;
+            }
+        }
+        return 0;
     }
 }

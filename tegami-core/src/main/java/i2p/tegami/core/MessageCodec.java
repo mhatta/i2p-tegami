@@ -28,6 +28,7 @@ import java.util.zip.DataFormatException;
 import java.util.zip.Deflater;
 import java.util.zip.Inflater;
 
+import i2p.tegami.crypto.Bytes;
 import i2p.tegami.crypto.CompositeSignature;
 import i2p.tegami.protocol.Bytes32;
 import i2p.tegami.protocol.InvalidPacketException;
@@ -128,7 +129,7 @@ final class MessageCodec {
             if (f == null) {
                 throw new MailException("fragment missing");
             }
-            all.writeBytes(f.message());
+            Bytes.append(all, f.message());
         }
         byte[] msg = all.toByteArray();
         int calg = byId[0].calg();

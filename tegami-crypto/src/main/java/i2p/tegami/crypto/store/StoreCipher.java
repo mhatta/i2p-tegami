@@ -132,7 +132,7 @@ public final class StoreCipher {
         check(header, VERSION, HEADER_SIZE);
         byte[] fname;
         try {
-            fname = java.util.HexFormat.of().parseHex(diskName);
+            fname = Bytes.fromHex(diskName);
         } catch (IllegalArgumentException e) {
             throw new DecryptionException("not a store file name");
         }

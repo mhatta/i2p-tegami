@@ -40,6 +40,7 @@ import i2p.tegami.protocol.relay.RelayLayer;
 import i2p.tegami.protocol.relay.ReturnData;
 import i2p.tegami.protocol.relay.ReturnHop;
 import i2p.tegami.protocol.relay.ReturnPath;
+import i2p.tegami.transport.Futures;
 
 /**
  * Sending requests through relays (spec 9.3): picks relays at random from
@@ -194,7 +195,7 @@ public final class Relays {
         try {
             return send(action, pick(hops), maxDelay);
         } catch (NoRelaysException e) {
-            return CompletableFuture.failedFuture(e);
+            return Futures.failed(e);
         }
     }
 
@@ -233,7 +234,7 @@ public final class Relays {
         try {
             all = pick(Math.max(settings.returnHops() + 1, settings.fetchHops()), Integer.MAX_VALUE);
         } catch (NoRelaysException e) {
-            return CompletableFuture.failedFuture(e);
+            return Futures.failed(e);
         }
         List<List<NodeRecord>> paths = paths(all, settings.fetchHops(), settings.returnHops());
         List<NodeRecord> there = paths.get(0);

@@ -28,6 +28,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 import java.util.stream.Stream;
 
 import i2p.tegami.protocol.Bytes32;
@@ -57,7 +59,7 @@ import i2p.tegami.protocol.data.KeyBundle;
  * that cannot be read at start-up is skipped and reported.
  */
 public final class FilePacketStore implements PacketStore {
-    private static final System.Logger LOG = System.getLogger(FilePacketStore.class.getName());
+    private static final Logger LOG = Logger.getLogger(FilePacketStore.class.getName());
 
     private final Path emailDir;
     private final Path indexDir;
@@ -133,7 +135,7 @@ public final class FilePacketStore implements PacketStore {
             return t;
         } catch (IOException | MalformedPacketException e) {
             skipped++;
-            LOG.log(System.Logger.Level.WARNING, "skipping unreadable DHT file " + f + ": " + e.getMessage());
+            LOG.log(Level.WARNING, "skipping unreadable DHT file " + f + ": " + e.getMessage());
             return null;
         }
     }

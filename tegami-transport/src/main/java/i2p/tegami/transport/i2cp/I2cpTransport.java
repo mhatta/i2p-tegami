@@ -28,6 +28,8 @@ import java.nio.file.Path;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 import net.i2p.I2PAppContext;
 import net.i2p.I2PException;
@@ -62,7 +64,7 @@ import i2p.tegami.transport.TransportException;
  * with an EdDSA signing key on first use and readable only by the owner.
  */
 public final class I2cpTransport implements Transport {
-    private static final System.Logger LOG = System.getLogger(I2cpTransport.class.getName());
+    private static final Logger LOG = Logger.getLogger(I2cpTransport.class.getName());
     private static final int PORT = 0;
 
     /**
@@ -230,7 +232,7 @@ public final class I2cpTransport implements Transport {
         try {
             session.destroySession();
         } catch (I2PSessionException e) {
-            LOG.log(System.Logger.Level.DEBUG, "closing I2CP session", e);
+            LOG.log(Level.FINE, "closing I2CP session", e);
         }
         if (attempted) {
             try {
@@ -260,7 +262,7 @@ public final class I2cpTransport implements Transport {
                 }
             } catch (I2PSessionException | DataFormatException | I2PInvalidDatagramException
                     | MalformedPacketException e) {
-                LOG.log(System.Logger.Level.DEBUG, "dropping datagram", e);
+                LOG.log(Level.FINE, "dropping datagram", e);
             }
         }
 
@@ -276,14 +278,14 @@ public final class I2cpTransport implements Transport {
         @Override
         public void disconnected(I2PSession s) {
             if (!closing) {
-                LOG.log(System.Logger.Level.WARNING, "I2CP session disconnected");
+                LOG.log(Level.WARNING, "I2CP session disconnected");
             }
         }
 
         @Override
         public void errorOccurred(I2PSession s, String message, Throwable error) {
             if (!closing) {
-                LOG.log(System.Logger.Level.WARNING, "I2CP error: " + message, error);
+                LOG.log(Level.WARNING, "I2CP error: " + message, error);
             }
         }
     }

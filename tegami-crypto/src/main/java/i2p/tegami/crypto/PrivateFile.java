@@ -28,6 +28,8 @@ import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.FileAttribute;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Set;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 /**
  * Writes files that hold secret keys: readable by their owner only from the
@@ -62,7 +64,7 @@ public final class PrivateFile {
                         Files.isDirectory(p) ? "rwx------" : "rw-------"));
             }
         } catch (IOException | UnsupportedOperationException e) {
-            System.getLogger(PrivateFile.class.getName()).log(System.Logger.Level.DEBUG, "cannot restrict " + p, e);
+            Logger.getLogger(PrivateFile.class.getName()).log(Level.FINE, "cannot restrict " + p, e);
         }
     }
 }

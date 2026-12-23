@@ -34,6 +34,8 @@ import java.util.concurrent.CompletionException;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 import i2p.tegami.protocol.Bytes32;
 import i2p.tegami.protocol.I2PDestination;
@@ -87,7 +89,7 @@ import i2p.tegami.transport.Scheduler;
  * completes exceptionally except where noted.
  */
 public final class DhtNode implements AutoCloseable, MailNetwork {
-    private static final System.Logger LOG = System.getLogger(DhtNode.class.getName());
+    private static final Logger LOG = Logger.getLogger(DhtNode.class.getName());
     /** Parallel Q requests when one good answer is enough. */
     private static final int RETRIEVE_PARALLEL = 3;
 
@@ -868,7 +870,7 @@ public final class DhtNode implements AutoCloseable, MailNetwork {
     private void replicateAndReschedule() {
         replicateNow().whenComplete((r, e) -> {
             if (e != null) {
-                LOG.log(System.Logger.Level.WARNING, "replication failed", e);
+                LOG.log(Level.WARNING, "replication failed", e);
             }
             long base = config.replicateInterval().toMillis();
             long jitter = config.replicateJitter().toMillis();

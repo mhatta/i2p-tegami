@@ -32,6 +32,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Random;
 import java.util.Set;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 import i2p.tegami.protocol.I2PDestination;
 import i2p.tegami.protocol.ProtocolParams;
@@ -57,7 +59,7 @@ import i2p.tegami.transport.Transport;
  * every 10 minutes and on shutdown.
  */
 public final class Node implements AutoCloseable {
-    private static final System.Logger LOG = System.getLogger(Node.class.getName());
+    private static final Logger LOG = Logger.getLogger(Node.class.getName());
     public static final long SAVE_PEERS_MS = 10 * 60_000L;
     /** While the routing table is empty, the node tries to join again this often. */
     static final long REJOIN_MS = 2 * 60_000L;
@@ -92,8 +94,8 @@ public final class Node implements AutoCloseable {
         this.scheduler = scheduler;
         this.transport = transport;
         Files.createDirectories(dataDir);
-        Files.writeString(dataDir.resolve("destination.txt"),
-                BuiltinNodes.encode(transport.localDestination()) + "\n", StandardCharsets.US_ASCII);
+        Files.write(dataDir.resolve("destination.txt"),
+                (BuiltinNodes.encode(transport.localDestination()) + "\n").getBytes(StandardCharsets.US_ASCII));
         this.messenger = new Messenger(transport, scheduler, params, new SecureRandom(), RateLimits.DEFAULT,
                 Messenger.DEFAULT_TIMEOUT, Messenger.DEFAULT_MAX_PENDING);
         messenger.setSendRate(sendRate);
@@ -134,7 +136,7 @@ public final class Node implements AutoCloseable {
             long sent = now.sent() - (was == null ? 0 : was.sent());
             long timeouts = now.timeouts() - (was == null ? 0 : was.timeouts());
             long limited = now.rateLimited() - (was == null ? 0 : was.rateLimited());
-            LOG.log(System.Logger.Level.INFO, "routing table " + dht.routingTable().size() + " peers; last "
+            LOG.log(Level.INFO, "routing table " + dht.routingTable().size() + " peers; last "
                     + STATS_MS / 60_000 + " min: " + sent + " requests and answers sent, " + timeouts
                     + " timed out, " + limited + " refused by our rate limit");
             scheduleStats();
@@ -150,8 +152,8 @@ public final class Node implements AutoCloseable {
 
     private void join() throws IOException {
         List<I2PDestination> seeds = seeds();
-        LOG.log(System.Logger.Level.INFO, "joining through " + seeds.size() + " known nodes");
-        dht.bootstrap(seeds).whenComplete((n, e) -> LOG.log(System.Logger.Level.INFO,
+        LOG.log(Level.INFO, "joining through " + seeds.size() + " known nodes");
+        dht.bootstrap(seeds).whenComplete((n, e) -> LOG.log(Level.INFO,
                 e == null ? "joined; routing table has " + n + " peers" : "joining failed: " + e));
     }
 
@@ -164,7 +166,7 @@ public final class Node implements AutoCloseable {
                 try {
                     join();
                 } catch (IOException e) {
-                    LOG.log(System.Logger.Level.WARNING, "cannot read the known nodes: " + e.getMessage());
+                    LOG.log(Level.WARNING, "cannot read the known nodes: " + e.getMessage());
                 }
             }
             scheduleRejoin();
@@ -179,14 +181,15 @@ public final class Node implements AutoCloseable {
                 out.addAll(BuiltinNodes.read(r));
             }
         } else {
-            LOG.log(System.Logger.Level.WARNING, "no built-in nodes file at " + builtinNodes);
+            LOG.log(Level.WARNING, "no built-in nodes file at " + builtinNodes);
         }
         Path peers = dataDir.resolve("peers.txt");
         if (Files.exists(peers)) {
             try {
-                out.addAll(BuiltinNodes.read(new StringReader(Files.readString(peers, StandardCharsets.US_ASCII))));
+                out.addAll(BuiltinNodes.read(new StringReader(
+                        new String(Files.readAllBytes(peers), StandardCharsets.US_ASCII))));
             } catch (IOException e) {
-                LOG.log(System.Logger.Level.WARNING, "ignoring unreadable " + peers + ": " + e.getMessage());
+                LOG.log(Level.WARNING, "ignoring unreadable " + peers + ": " + e.getMessage());
             }
         }
         out.remove(transport.localDestination());
@@ -211,10 +214,10 @@ public final class Node implements AutoCloseable {
         Path f = dataDir.resolve("peers.txt");
         try {
             Path tmp = f.resolveSibling("peers.txt.tmp");
-            Files.writeString(tmp, b, StandardCharsets.US_ASCII);
+            Files.write(tmp, b.toString().getBytes(StandardCharsets.US_ASCII));
             Files.move(tmp, f, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } catch (IOException e) {
-            LOG.log(System.Logger.Level.WARNING, "cannot save peers: " + e.getMessage());
+            LOG.log(Level.WARNING, "cannot save peers: " + e.getMessage());
         }
     }
 
@@ -268,7 +271,7 @@ public final class Node implements AutoCloseable {
         try {
             step.run();
         } catch (RuntimeException | LinkageError e) {
-            LOG.log(System.Logger.Level.WARNING, "error " + what, e);
+            LOG.log(Level.WARNING, "error " + what, e);
         }
     }
 }

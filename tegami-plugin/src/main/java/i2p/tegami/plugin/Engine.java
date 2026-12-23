@@ -32,6 +32,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 import i2p.tegami.client.ClientConfig;
 import i2p.tegami.client.ClientException;
@@ -56,7 +58,7 @@ import i2p.tegami.transport.i2cp.I2cpConfig;
  * {@code mail/apppasswords}.
  */
 public final class Engine implements Function<Object[], Object[]>, AutoCloseable {
-    private static final System.Logger LOG = System.getLogger(Engine.class.getName());
+    private static final Logger LOG = Logger.getLogger(Engine.class.getName());
 
     /** Configuration keys for {@link #Engine(Map)}. */
     public static final String DATA_DIR = "dataDir";
@@ -203,7 +205,7 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
             mailServerError = e.getMessage();
         }
         if (mailServerError != null) {
-            LOG.log(System.Logger.Level.WARNING, "mail servers: " + mailServerError);
+            LOG.log(Level.WARNING, "mail servers: " + mailServerError);
         }
     }
 
@@ -336,7 +338,7 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
                     try {
                         server.close();
                     } catch (IOException e) {
-                        LOG.log(System.Logger.Level.DEBUG, "closing a mail server", e);
+                        LOG.log(Level.FINE, "closing a mail server", e);
                     }
                 }
             }

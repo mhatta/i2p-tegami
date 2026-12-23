@@ -2,6 +2,9 @@
 //
 // Every module targets Java 17 bytecode (`--release 17`) so that it runs on the
 // JVM that current I2P requires and on Android. Builds are expected to use JDK 21.
+// What the Android app uses (crypto, protocol, transport, dht, core, client) keeps
+// to the classes of Android 8.0 (API 26), besides what D8 adds: records, List.of
+// and the like, String.strip and isBlank.
 //
 // Archives are made reproducible: no file timestamps, a fixed entry order and
 // fixed permissions, so that two builds of the same commit produce identical

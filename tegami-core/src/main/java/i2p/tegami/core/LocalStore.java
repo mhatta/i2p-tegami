@@ -27,9 +27,13 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.FileTime;
 import java.security.SecureRandom;
+import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.TreeSet;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import i2p.tegami.crypto.DecryptionException;
@@ -59,7 +63,7 @@ import i2p.tegami.crypto.store.StoreCipher;
  * the names in the clear, is converted when it is opened.
  */
 public final class LocalStore implements AutoCloseable {
-    private static final System.Logger LOG = System.getLogger(LocalStore.class.getName());
+    private static final Logger LOG = Logger.getLogger(LocalStore.class.getName());
     static final String DERIVPARAMS = "derivparams";
     static final String STATE = "state";
     static final String FILES = "files";
@@ -145,18 +149,18 @@ public final class LocalStore implements AutoCloseable {
                 try {
                     Files.deleteIfExists(d);
                 } catch (DirectoryNotEmptyException e) {
-                    LOG.log(System.Logger.Level.WARNING, "files that could not be converted are left in " + d);
+                    LOG.log(Level.WARNING, "files that could not be converted are left in " + d);
                 }
             }
         }
         write(STATE, plain);
-        LOG.log(System.Logger.Level.INFO, "the mail store was converted to version 2");
+        LOG.log(Level.INFO, "the mail store was converted to version 2");
     }
 
     private void convert(Path from, String prefix) throws IOException {
         List<Path> all;
         try (Stream<Path> s = Files.list(from)) {
-            all = s.filter(Files::isRegularFile).toList();
+            all = s.filter(Files::isRegularFile).collect(Collectors.toList());
         }
         for (Path f : all) {
             String name = prefix + f.getFileName();
@@ -175,7 +179,7 @@ public final class LocalStore implements AutoCloseable {
             try {
                 plain = StoreCipher.decryptV1(mk, old);
             } catch (DecryptionException e) {
-                LOG.log(System.Logger.Level.WARNING, "cannot read " + f + "; it is left as it is", e);
+                LOG.log(Level.WARNING, "cannot read " + f + "; it is left as it is", e);
                 continue;
             }
             FileTime time = Files.getLastModifiedTime(f);
@@ -245,7 +249,7 @@ public final class LocalStore implements AutoCloseable {
         }
         List<Path> all;
         try (Stream<Path> s = Files.list(d)) {
-            all = s.toList();
+            all = s.collect(Collectors.toList());
         }
         for (Path f : all) {
             String n = f.getFileName().toString();
@@ -254,9 +258,9 @@ public final class LocalStore implements AutoCloseable {
                 continue;
             }
             try (InputStream in = Files.newInputStream(f)) {
-                out.add(StoreCipher.name(mk, n, in.readNBytes(StoreCipher.HEADER_SIZE)));
+                out.add(StoreCipher.name(mk, n, header(in)));
             } catch (DecryptionException e) {
-                LOG.log(System.Logger.Level.WARNING, "ignoring " + f + ": " + e.getMessage());
+                LOG.log(Level.WARNING, "ignoring " + f + ": " + e.getMessage());
             }
         }
         return out;
@@ -271,5 +275,15 @@ public final class LocalStore implements AutoCloseable {
     public synchronized void close() {
         mk.destroy();
         names = null;
+    }
+
+    /** The first bytes of a store file; fewer if it is shorter. */
+    private static byte[] header(InputStream in) throws IOException {
+        byte[] h = new byte[StoreCipher.HEADER_SIZE];
+        int n = 0;
+        for (int r; n < h.length && (r = in.read(h, n, h.length - n)) > 0; ) {
+            n += r;
+        }
+        return Arrays.copyOf(h, n);
     }
 }

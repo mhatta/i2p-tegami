@@ -39,6 +39,7 @@ import i2p.tegami.protocol.data.EmailPacket;
 import i2p.tegami.protocol.data.IndexCursor;
 import i2p.tegami.protocol.data.KeyBundle;
 import i2p.tegami.protocol.relay.ReturnData;
+import i2p.tegami.transport.Futures;
 
 /**
  * The mail layer's DHT operations through relays (spec 9.3), so that the
@@ -127,7 +128,7 @@ public final class RelayedNetwork implements MailNetwork {
                 return dht.store(packet);
             }
         } catch (Relays.NoRelaysException e) {
-            return CompletableFuture.failedFuture(e);
+            return Futures.failed(e);
         }
         Bytes32 key = DhtNode.keyOf(packet);
         // the last relay stores it in its own name; this node only sees the first one take it
@@ -177,7 +178,7 @@ public final class RelayedNetwork implements MailNetwork {
                 return dht.retrieveBundle(bkey);
             }
         } catch (Relays.NoRelaysException e) {
-            return CompletableFuture.failedFuture(e);
+            return Futures.failed(e);
         }
         long now = dht.scheduler().now();
         return fetch(DataPacket.TYPE_BUNDLE, bkey, 0, IndexCursor.START).thenApply(r -> packet(r)
@@ -200,7 +201,7 @@ public final class RelayedNetwork implements MailNetwork {
                 return dht.retrieveEmailAt(key);
             }
         } catch (Relays.NoRelaysException e) {
-            return CompletableFuture.failedFuture(e);
+            return Futures.failed(e);
         }
         return fetch(DataPacket.TYPE_EMAIL, key, 0, IndexCursor.START).thenApply(r -> {
             Optional<EmailPacket> e = packet(r).filter(p -> p instanceof EmailPacket x && verified(x, key))
@@ -225,7 +226,7 @@ public final class RelayedNetwork implements MailNetwork {
                 return dht.retrieveIndex(mbx, minPow, after);
             }
         } catch (Relays.NoRelaysException e) {
-            return CompletableFuture.failedFuture(e);
+            return Futures.failed(e);
         }
         return fetch(DataPacket.TYPE_INDEX, mbx, minPow, after).thenApply(r -> {
             if ((Integer) r[0] != ReturnData.FOUND) {
@@ -246,7 +247,7 @@ public final class RelayedNetwork implements MailNetwork {
                 return dht.deleteEmail(key, da, nodes);
             }
         } catch (Relays.NoRelaysException e) {
-            return CompletableFuture.failedFuture(e);
+            return Futures.failed(e);
         }
         return send(new EmailDeleteRequest(cid(), key, da)).thenApply(v -> 1);
     }
@@ -258,7 +259,7 @@ public final class RelayedNetwork implements MailNetwork {
                 return dht.deleteIndexEntries(mbx, items);
             }
         } catch (Relays.NoRelaysException e) {
-            return CompletableFuture.failedFuture(e);
+            return Futures.failed(e);
         }
         return send(new IndexDeleteRequest(cid(), mbx, items)).thenApply(v -> items.size());
     }
@@ -270,11 +271,11 @@ public final class RelayedNetwork implements MailNetwork {
                 return dht.queryDeletion(key, dv);
             }
         } catch (Relays.NoRelaysException e) {
-            return CompletableFuture.failedFuture(e);
+            return Futures.failed(e);
         }
         return fetch(DataPacket.TYPE_DELETION, key, 0, IndexCursor.START).thenApply(r -> {
             Optional<DataPacket> p = packet(r);
-            if (p.isEmpty() || !(p.get() instanceof DeletionInfo t)) {
+            if (!p.isPresent() || !(p.get() instanceof DeletionInfo t)) {
                 return Optional.<DeletionInfo.Entry>empty();
             }
             for (DeletionInfo.Entry e : t.entries()) {

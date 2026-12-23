@@ -27,6 +27,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 import i2p.tegami.protocol.Bytes32;
 import i2p.tegami.protocol.I2PDestination;
@@ -60,7 +62,7 @@ import i2p.tegami.protocol.comm.UnsupportedVersionException;
  * transport's own thread.
  */
 public final class Messenger implements AutoCloseable {
-    private static final System.Logger LOG = System.getLogger(Messenger.class.getName());
+    private static final Logger LOG = Logger.getLogger(Messenger.class.getName());
 
     public static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(30);
     public static final int DEFAULT_MAX_PENDING = 10_000;
@@ -233,7 +235,7 @@ public final class Messenger implements AutoCloseable {
                 transport.send(to, bytes);
                 sent.incrementAndGet();
             } catch (TransportException e) {
-                LOG.log(System.Logger.Level.DEBUG, "could not send packet", e);
+                LOG.log(Level.FINE, "could not send packet", e);
             }
         };
         long now = scheduler.now();
@@ -316,7 +318,7 @@ public final class Messenger implements AutoCloseable {
         try {
             rep = h.handle(from, p);
         } catch (RuntimeException e) {
-            LOG.log(System.Logger.Level.WARNING, "request handler failed", e);
+            LOG.log(Level.WARNING, "request handler failed", e);
             rep = Reply.of(Status.GENERAL_ERROR);
         }
         if (rep != null) {
@@ -376,7 +378,7 @@ public final class Messenger implements AutoCloseable {
                 transport.send(to, bytes);
                 sent.incrementAndGet();
             } catch (TransportException e) {
-                LOG.log(System.Logger.Level.DEBUG, "could not send response", e);
+                LOG.log(Level.FINE, "could not send response", e);
             }
         });
     }

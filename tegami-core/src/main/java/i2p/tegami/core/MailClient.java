@@ -29,6 +29,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 import i2p.tegami.crypto.Address;
 import i2p.tegami.crypto.DecryptionException;
@@ -50,6 +52,7 @@ import i2p.tegami.protocol.data.IndexCursor;
 import i2p.tegami.protocol.data.IndexPacket;
 import i2p.tegami.protocol.data.KeyBundle;
 import i2p.tegami.protocol.data.MailHeader;
+import i2p.tegami.transport.Futures;
 import i2p.tegami.transport.Scheduler;
 
 /**
@@ -81,7 +84,7 @@ import i2p.tegami.transport.Scheduler;
  * <p>Results are futures completed on the scheduler's threads.
  */
 public final class MailClient implements AutoCloseable {
-    private static final System.Logger LOG = System.getLogger(MailClient.class.getName());
+    private static final Logger LOG = Logger.getLogger(MailClient.class.getName());
     /** Fragments stored at the same time when sending. */
     static final int PARALLEL_FRAGMENTS = 4;
 
@@ -251,7 +254,7 @@ public final class MailClient implements AutoCloseable {
                         signed ? from.signingKey() : null, pair, pairFrom, params,
                         priv ? params.maxFragments() : params.pubMaxFragments(), random);
             } catch (MailException e) {
-                return CompletableFuture.failedFuture(e);
+                return Futures.failed(e);
             }
             if (signed) {
                 c.myPair = pair;
@@ -315,10 +318,10 @@ public final class MailClient implements AutoCloseable {
                 return CompletableFuture.completedFuture(null);
             }
             if (attempt + 1 >= config.storeAttempts()) {
-                return CompletableFuture.failedFuture(new MailException("store failed after "
+                return Futures.failed(new MailException("store failed after "
                         + config.storeAttempts() + " attempts (last: " + r + ")"));
             }
-            LOG.log(System.Logger.Level.WARNING, "storing " + p.getClass().getSimpleName() + " "
+            LOG.log(Level.WARNING, "storing " + p.getClass().getSimpleName() + " "
                     + r.key().toHex().substring(0, 12) + " failed (" + r + "); trying again in "
                     + (config.retryDelay().toMillis() << attempt) / 1000 + " s");
             return delay(config.retryDelay().toMillis() << attempt).thenCompose(v -> storeWithRetry(p, attempt + 1));
@@ -567,7 +570,7 @@ public final class MailClient implements AutoCloseable {
                 out.add(new Deferred(Bytes32.of(m), Bytes32.of(k), Bytes32.of(d), b.getLong()));
             }
         } catch (IOException | DecryptionException | RuntimeException e) {
-            LOG.log(System.Logger.Level.WARNING, "cannot read the deletions that wait; they are dropped", e);
+            LOG.log(Level.WARNING, "cannot read the deletions that wait; they are dropped", e);
         }
         return out;
     }
@@ -581,7 +584,7 @@ public final class MailClient implements AutoCloseable {
         try {
             store.write(DEFERRED, b.array());
         } catch (IOException e) {
-            LOG.log(System.Logger.Level.WARNING, "cannot save the deletions that wait", e);
+            LOG.log(Level.WARNING, "cannot save the deletions that wait", e);
         }
     }
 
@@ -652,7 +655,7 @@ public final class MailClient implements AutoCloseable {
     private CompletableFuture<Boolean> fetch(Identity id, IndexPacket.Entry entry, List<ReceivedMessage> got,
             Deletions del) {
         return dht.retrieveEmailAt(entry.key()).thenCompose(located -> {
-            if (located.value().isEmpty()) {
+            if (!located.value().isPresent()) {
                 if (scheduler.now() - entry.time() < MISSING_GRACE_MILLIS) {
                     return CompletableFuture.completedFuture(false); // perhaps later
                 }
@@ -713,7 +716,7 @@ public final class MailClient implements AutoCloseable {
                 }
             }
         } catch (IOException e) {
-            LOG.log(System.Logger.Level.DEBUG, "could not clean up incomplete mail", e);
+            LOG.log(Level.FINE, "could not clean up incomplete mail", e);
         }
     }
 
@@ -746,7 +749,7 @@ public final class MailClient implements AutoCloseable {
             try {
                 a = MessageCodec.assemble(fs, id.ah());
             } catch (MailException ex) {
-                LOG.log(System.Logger.Level.WARNING, "discarding message " + msid + ": " + ex.getMessage());
+                LOG.log(Level.WARNING, "discarding message " + msid + ": " + ex.getMessage());
                 for (String n : names) {
                     store.delete(n);
                 }
@@ -759,7 +762,7 @@ public final class MailClient implements AutoCloseable {
             String name = "mail/" + owner(id) + "_" + msid.toHex();
             if (store.exists(name)) {
                 // An MSID is no secret: replies carry it in References. Mail that came once is not replaced.
-                LOG.log(System.Logger.Level.WARNING, "discarding a second message " + msid);
+                LOG.log(Level.WARNING, "discarding a second message " + msid);
                 for (String n : names) {
                     store.delete(n);
                 }
@@ -812,7 +815,7 @@ public final class MailClient implements AutoCloseable {
                 try {
                     out.add(Bytes32.fromHex(n.substring(prefix.length())));
                 } catch (IllegalArgumentException e) {
-                    LOG.log(System.Logger.Level.WARNING, "ignoring " + n);
+                    LOG.log(Level.WARNING, "ignoring " + n);
                 }
             }
         }
@@ -859,7 +862,7 @@ public final class MailClient implements AutoCloseable {
         List<CompletableFuture<Void>> fs = new ArrayList<>();
         for (Identity id : publish) {
             fs.add(publishBundle(id).exceptionally(e -> {
-                LOG.log(System.Logger.Level.WARNING, "could not publish the bundle of " + id, e);
+                LOG.log(Level.WARNING, "could not publish the bundle of " + id, e);
                 return null;
             }));
         }

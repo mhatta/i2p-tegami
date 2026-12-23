@@ -36,17 +36,17 @@ public final class ByteWriter {
     }
 
     public ByteWriter u8(int v) {
-        out.writeBytes(Bytes.u8(v));
+        Bytes.append(out, Bytes.u8(v));
         return this;
     }
 
     public ByteWriter u16(int v) {
-        out.writeBytes(Bytes.u16(v));
+        Bytes.append(out, Bytes.u16(v));
         return this;
     }
 
     public ByteWriter u32(long v) {
-        out.writeBytes(Bytes.u32(v));
+        Bytes.append(out, Bytes.u32(v));
         return this;
     }
 
@@ -54,17 +54,17 @@ public final class ByteWriter {
         if (v < 0) {
             throw new IllegalArgumentException("u64 field must not be negative");
         }
-        out.writeBytes(Bytes.u64(v));
+        Bytes.append(out, Bytes.u64(v));
         return this;
     }
 
     public ByteWriter bytes(byte[] b) {
-        out.writeBytes(b);
+        Bytes.append(out, b);
         return this;
     }
 
     public ByteWriter bytes32(Bytes32 b) {
-        out.writeBytes(b.bytes());
+        Bytes.append(out, b.bytes());
         return this;
     }
 
@@ -80,7 +80,7 @@ public final class ByteWriter {
 
     /** {@code n} zero bytes. */
     public ByteWriter zeros(int n) {
-        out.writeBytes(new byte[n]);
+        Bytes.append(out, new byte[n]);
         return this;
     }
 
