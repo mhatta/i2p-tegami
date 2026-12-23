@@ -24,8 +24,8 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.nio.file.Path;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -55,7 +55,7 @@ class I2cpTransportLifecycleTest {
         I2cpTransport t = I2cpTransport.create(config(), tmp.resolve("a.key"));
         t.close();
         assertThrows(TransportException.class, t::connect);
-        reopens(tmp.resolve("a.key"));
+        I2cpTransport.open(config(), tmp.resolve("a.key")).close();
     }
 
     @Test
@@ -88,59 +88,39 @@ class I2cpTransportLifecycleTest {
             t.close();
             connecting.get(2, TimeUnit.MINUTES);
             // the closed session is gone: the same destination opens again
-            reopens(key);
+            I2cpTransport.open(config(), key).close();
         }
     }
 
     /**
-     * Opens the destination again and closes it. A session left in the router
-     * shows at once as "duplicate destination", which fails the test. But the
-     * router drops a closed session's tunnel pools a little after it lets the
-     * destination in again, and a session that comes back too soon can be left
-     * with no tunnels (I2P then waits 5 minutes). So wait a moment first, and
-     * if tunnels still do not come, close that attempt and try again.
+     * The Java router, 50 ms after it refused a session, removes whatever
+     * session the destination has by then. Opened again right after a
+     * refusal, the destination must still get its tunnels.
      */
-    static void reopens(Path key) throws Exception {
-        TransportException last = null;
-        for (int attempt = 0; attempt < 3; attempt++) {
-            Thread.sleep(2_000);
+    @Test
+    void reopensRightAfterARefusedSession() throws Exception {
+        Path key = tmp.resolve("c.key");
+        for (int i = 0; i < 5; i++) {
+            Transport first = I2cpTransport.open(config(), key);
+            try {
+                I2cpTransport.open(config(), key).close();
+            } catch (TransportException e) {
+                // refused; a router may also accept it
+            }
+            first.close();
             I2cpTransport t = I2cpTransport.create(config(), key);
-            CompletableFuture<TransportException> connecting = CompletableFuture.supplyAsync(() -> {
+            CompletableFuture<Void> connecting = CompletableFuture.runAsync(() -> {
                 try {
                     t.connect();
-                    return null;
                 } catch (TransportException e) {
-                    return e;
+                    throw new CompletionException(e);
                 }
             });
-            TransportException failed;
             try {
-                failed = connecting.get(60, TimeUnit.SECONDS);
-            } catch (TimeoutException e) {
-                t.close();
                 connecting.get(2, TimeUnit.MINUTES);
-                continue;
+            } finally {
+                t.close();
             }
-            t.close();
-            if (failed == null) {
-                return;
-            }
-            if (rootMessage(failed).contains("duplicate")) {
-                throw failed;
-            }
-            last = failed;
         }
-        if (last != null) {
-            throw last;
-        }
-        throw new AssertionError("no tunnels for the reopened destination after 3 tries");
-    }
-
-    private static String rootMessage(Throwable e) {
-        StringBuilder all = new StringBuilder();
-        for (Throwable c = e; c != null; c = c.getCause()) {
-            all.append(c.getMessage()).append('\n');
-        }
-        return all.toString();
     }
 }

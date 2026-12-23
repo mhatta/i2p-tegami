@@ -67,6 +67,16 @@ public final class I2cpTransport implements Transport {
     private static final System.Logger LOG = System.getLogger(I2cpTransport.class.getName());
     private static final int PORT = 0;
 
+    /**
+     * How long {@link #close()} waits for the router to finish with the
+     * session. The Java router lets go of a session a moment after the client
+     * has closed it, and until then refuses the destination as a duplicate.
+     * Worse, 50 ms after it has refused a session it removes whatever session
+     * and tunnels the destination has by then, so one opened in between never
+     * gets tunnels, and I2P waits 5 minutes for them.
+     */
+    private static final long CLOSE_WAIT_MS = 200;
+
     private final I2PAppContext context;
     private final I2PSession session;
     private final I2PDestination local;
@@ -81,6 +91,8 @@ public final class I2cpTransport implements Transport {
             });
     private volatile DatagramHandler handler;
     private volatile boolean closing;
+    /** Whether the router may know this session. */
+    private volatile boolean attempted;
 
     private final I2cpConfig config;
 
@@ -148,6 +160,7 @@ public final class I2cpTransport implements Transport {
         if (closing) {
             throw new TransportException("I2CP session closed before it connected");
         }
+        attempted = true;
         try {
             session.connect();
         } catch (I2PSessionException e) {
@@ -219,6 +232,7 @@ public final class I2cpTransport implements Transport {
         this.handler = handler;
     }
 
+    /** Closes the session; when this returns, the same destination can be opened again. */
     @Override
     public void close() {
         closing = true;
@@ -226,6 +240,13 @@ public final class I2cpTransport implements Transport {
             session.destroySession();
         } catch (I2PSessionException e) {
             LOG.log(System.Logger.Level.DEBUG, "closing I2CP session", e);
+        }
+        if (attempted) {
+            try {
+                Thread.sleep(CLOSE_WAIT_MS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
         }
     }
 
