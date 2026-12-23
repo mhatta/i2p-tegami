@@ -91,7 +91,7 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
      */
     public Engine(Map<String, String> config) {
         this(new ClientConfig(Path.of(config.get(DATA_DIR)), Path.of(config.get(BUILTIN_NODES)),
-                Long.parseLong(config.getOrDefault(SEND_RATE, "0")), POLL), new RealScheduler(4),
+                Long.parseLong(config.getOrDefault(SEND_RATE, "0")), POLL, ClientConfig.AutoLock.STORE), new RealScheduler(4),
                 config.getOrDefault(VERSION, "dev"));
         I2cpConfig hostPort = I2cpConfig.parse(config.getOrDefault(I2CP, "127.0.0.1:7654"));
         Map<String, String> options = new HashMap<>();

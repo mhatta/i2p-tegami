@@ -28,7 +28,7 @@ public final class ClientException extends RuntimeException {
 
     /** What went wrong. */
     public enum Reason {
-        /** The store is locked. */
+        /** The store or the screen is locked. */
         LOCKED,
         /** The node is not running yet. */
         NOT_CONNECTED,

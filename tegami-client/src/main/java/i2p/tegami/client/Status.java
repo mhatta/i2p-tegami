@@ -27,12 +27,14 @@ package i2p.tegami.client;
  * @param destination the node's {@code .b32.i2p} name, or {@code null} while it is not running
  * @param peers the peers in the node's routing table
  * @param initialized whether there is a store
- * @param unlocked whether the store is open
- * @param ready whether mail can be sent and read: the store is open and the node runs
+ * @param unlocked whether the store and the screen are open
+ * @param screenLocked whether the store is open and only the screen is locked
+ * @param ready whether mail can be sent: {@code unlocked}, and the node runs
+ * @param password whether the store has a password; if not, a key kept elsewhere opens it
  * @param checking whether a {@link TegamiClient#check} is under way
  */
 public record Status(NodeState node, String nodeError, String destination, int peers, boolean initialized,
-        boolean unlocked, boolean ready, boolean checking, RelayStatus relays) {
+        boolean unlocked, boolean screenLocked, boolean ready, boolean password, boolean checking, RelayStatus relays) {
 
     /** The state of the DHT node. */
     public enum NodeState {

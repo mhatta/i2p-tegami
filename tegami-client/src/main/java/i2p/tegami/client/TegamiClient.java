@@ -103,6 +103,8 @@ public final class TegamiClient implements AutoCloseable {
     private String nodeError;
     private RelayedNetwork network;
     private LocalStore store;
+    /** The store is open and mail is fetched, but nothing of it is shown; see {@link #lockScreen}. */
+    private boolean screenLocked;
     private Folders folders;
     private MailClient mail;
     /** What {@link #messages} read before; {@code seen} is not kept here. */
@@ -248,8 +250,8 @@ public final class TegamiClient implements AutoCloseable {
     /** What a screen shows of the client. */
     public synchronized Status status() {
         return new Status(nodeState, nodeError, node == null ? null : node.destination().b32(),
-                node == null ? 0 : node.dht().routingTable().size(), initialized(), store != null,
-                mail != null && node != null,
+                node == null ? 0 : node.dht().routingTable().size(), initialized(), store != null && !screenLocked,
+                store != null && screenLocked, mail != null && node != null && !screenLocked, hasPassword(),
                 !checking.isDone(), new Status.RelayStatus(relayMode, node == null ? 0 : node.relays().known(),
                         Relays.Settings.DEFAULT.needed(), network != null && network.relayed(),
                         node != null && node.dht().relaying()));
@@ -263,6 +265,10 @@ public final class TegamiClient implements AutoCloseable {
     }
 
     private boolean initialized() {
+        return hasPassword() || Files.exists(mailDir().resolve("state"));
+    }
+
+    private boolean hasPassword() {
         return Files.exists(mailDir().resolve("derivparams"));
     }
 
@@ -278,12 +284,31 @@ public final class TegamiClient implements AutoCloseable {
         PrivateFile.restrict(mailDir());
     }
 
-    /** Opens the store; nothing happens if it is open. */
+    /**
+     * Creates the store without a password. The caller keeps the key where
+     * the platform keeps keys, such as the Android Keystore, and opens the
+     * store with {@link #unlockWithKey}.
+     *
+     * @param masterKey {@value MasterKey#SIZE} random bytes; the caller wipes them
+     */
+    public synchronized void setupWithKey(byte[] masterKey) throws IOException {
+        if (initialized()) {
+            throw new ClientException(Reason.ALREADY_SET_UP, "a store exists already; unlock it");
+        }
+        open(LocalStore.withKey(mailDir(), MasterKey.ofBytes(masterKey), random));
+        PrivateFile.restrict(mailDir());
+    }
+
+    /** Opens the store, and the screen if that is locked; nothing happens if both are open. */
     public synchronized void unlock(byte[] password) throws IOException {
-        if (!initialized()) {
-            throw new ClientException(Reason.NOT_SET_UP, "no store yet; set a password first");
+        if (!hasPassword()) {
+            throw new ClientException(Reason.NOT_SET_UP, "no store with a password yet");
         }
         if (store != null) {
+            if (screenLocked) {
+                checkPassword(password);
+                unlockScreen();
+            }
             return;
         }
         checkUnlockAllowed();
@@ -313,6 +338,9 @@ public final class TegamiClient implements AutoCloseable {
         if (closed) {
             return false;
         }
+        if (!initialized()) {
+            throw new ClientException(Reason.NOT_SET_UP, "no store yet");
+        }
         checkUnlockAllowed();
         byte[] mk = source.masterKey();
         if (mk == null) {
@@ -320,20 +348,50 @@ public final class TegamiClient implements AutoCloseable {
             return false;
         }
         try {
-            failedUnlocks = 0;
             if (store == null) {
                 open(LocalStore.withKey(mailDir(), MasterKey.ofBytes(mk), random));
+            } else if (!isMasterKey(mk)) {
+                passwordFailed();
+                return false;
             }
         } finally {
             Arrays.fill(mk, (byte) 0);
         }
-        lastActivity = scheduler.now();
+        failedUnlocks = 0;
+        unlockScreen();
         return true;
+    }
+
+    private boolean isMasterKey(byte[] mk) {
+        byte[] own = store.masterKeyBytes();
+        try {
+            return Bytes.constantTimeEquals(own, mk);
+        } finally {
+            Arrays.fill(own, (byte) 0);
+        }
+    }
+
+    private void unlockScreen() {
+        screenLocked = false;
+        lastActivity = scheduler.now();
+    }
+
+    /**
+     * Shows nothing of the store until it is unlocked again, but goes on
+     * fetching and sending mail: the key stays in memory. Only
+     * {@link #status}, {@link #check} and {@link #unseen} answer meanwhile.
+     * {@link #lock} closes the store altogether.
+     */
+    public synchronized void lockScreen() {
+        if (store != null) {
+            screenLocked = true;
+            summaries.clear();
+        }
     }
 
     /** The master key of the open store, to keep it elsewhere. The caller wipes it. */
     public synchronized byte[] masterKey() {
-        if (store == null) {
+        if (store == null || screenLocked) {
             throw new ClientException(Reason.LOCKED, "locked");
         }
         return store.masterKeyBytes();
@@ -341,6 +399,7 @@ public final class TegamiClient implements AutoCloseable {
 
     private void open(LocalStore s) {
         store = s;
+        screenLocked = false;
         folders = new Folders(s);
         summaries.clear();
         lastActivity = scheduler.now();
@@ -390,6 +449,7 @@ public final class TegamiClient implements AutoCloseable {
         scheduler.schedule(DELIVERY_CHECK_MS, () -> deliveryRound(m));
     }
 
+    /** Closes the store: no mail is fetched until it is opened again, and the key is gone from memory. */
     public synchronized void lock() {
         if (mail != null) {
             mail.close();
@@ -400,12 +460,13 @@ public final class TegamiClient implements AutoCloseable {
             store = null;
         }
         folders = null;
+        screenLocked = false;
         summaries.clear();
     }
 
     private Folders folders() {
         synchronized (this) {
-            if (folders == null) {
+            if (folders == null || screenLocked) {
                 throw new ClientException(Reason.LOCKED, "locked");
             }
             return folders;
@@ -414,7 +475,7 @@ public final class TegamiClient implements AutoCloseable {
 
     private MailClient mail() {
         synchronized (this) {
-            if (store == null) {
+            if (store == null || screenLocked) {
                 throw new ClientException(Reason.LOCKED, "locked");
             }
             if (mail == null) {
@@ -425,14 +486,23 @@ public final class TegamiClient implements AutoCloseable {
     }
 
     /** The mail client, for what needs the network. */
-    private MailClient connectedMail() {
-        synchronized (this) {
-            MailClient m = mail();
-            if (node == null) {
-                throw new ClientException(Reason.NOT_CONNECTED, "not connected to I2P yet");
-            }
-            return m;
+    private synchronized MailClient connectedMail() {
+        return connected(mail());
+    }
+
+    private synchronized MailClient connected(MailClient m) {
+        if (node == null) {
+            throw new ClientException(Reason.NOT_CONNECTED, "not connected to I2P yet");
         }
+        return m;
+    }
+
+    /** The mail client whether the screen is locked or not, for what shows nothing of the mail. */
+    private synchronized MailClient mailBehindTheScreen() {
+        if (mail == null) {
+            throw new ClientException(Reason.LOCKED, "locked");
+        }
+        return mail;
     }
 
     // ---- locking when idle, and slowing down password guesses
@@ -443,7 +513,8 @@ public final class TegamiClient implements AutoCloseable {
     }
 
     /**
-     * Locks the store after {@code autoLockMinutes} without activity, so that
+     * Locks the store, or the screen alone ({@link ClientConfig#autoLock}),
+     * after {@code autoLockMinutes} without activity, so that
      * a screen left open, or a script of another console application,
      * cannot use it for ever after one unlock.
      */
@@ -452,11 +523,16 @@ public final class TegamiClient implements AutoCloseable {
             if (closed) {
                 return;
             }
-            if (store != null && autoLockMinutes > 0
+            if (store != null && !screenLocked && autoLockMinutes > 0
                     && scheduler.now() - lastActivity >= autoLockMinutes * 60_000L) {
-                LOG.log(Level.INFO, "locking the mail store after " + autoLockMinutes
-                        + " minutes without activity");
-                lock();
+                boolean screenOnly = config.autoLock() == ClientConfig.AutoLock.SCREEN;
+                LOG.log(Level.INFO, "locking the " + (screenOnly ? "screen" : "mail store") + " after "
+                        + autoLockMinutes + " minutes without activity");
+                if (screenOnly) {
+                    lockScreen();
+                } else {
+                    lock();
+                }
             }
         }
         scheduler.schedule(IDLE_CHECK_MS, this::lockWhenIdle);
@@ -482,8 +558,11 @@ public final class TegamiClient implements AutoCloseable {
         }
     }
 
-    /** Checks the password of the store without opening it again. */
+    /** Checks the password of the store without opening it again; a store without one takes any. */
     public synchronized void checkPassword(byte[] password) throws IOException {
+        if (!hasPassword()) {
+            return;
+        }
         checkUnlockAllowed();
         try {
             LocalStore.open(mailDir(), password, random).close();
@@ -772,13 +851,15 @@ public final class TegamiClient implements AutoCloseable {
     /**
      * Reads every mailbox of every identity now, in the background, unless a
      * check started here is still running: a long mail takes a while to fetch,
-     * and a second poll would fetch the same packets again.
+     * and a second poll would fetch the same packets again. Works while the
+     * screen is locked.
      *
      * @return completes when every mailbox was read, or could not be read
      */
     public CompletableFuture<Void> check() {
-        MailClient m = connectedMail();
+        MailClient m = connected(mailBehindTheScreen());
         CompletableFuture<Void> done;
+        Folders f;
         synchronized (this) {
             if (!checking.isDone()) {
                 return checking;
@@ -795,9 +876,30 @@ public final class TegamiClient implements AutoCloseable {
             done = CompletableFuture.allOf(
                     fs.toArray(new CompletableFuture<?>[0]));
             checking = done;
+            f = folders;
         }
-        checkDeliveries(m, folders());
+        checkDeliveries(m, f);
         return done;
+    }
+
+    /** How many received messages were not opened yet, for a notification; also while the screen is locked. */
+    public int unseen() throws IOException {
+        MailClient m;
+        Folders f;
+        synchronized (this) {
+            m = mailBehindTheScreen();
+            f = folders;
+        }
+        Set<String> seen = f.seen();
+        int n = 0;
+        for (Identity id : m.identities()) {
+            for (Bytes32 msid : m.messageIds(id)) {
+                if (!seen.contains(key(id, msid))) {
+                    n++;
+                }
+            }
+        }
+        return n;
     }
 
     public synchronized boolean checking() {

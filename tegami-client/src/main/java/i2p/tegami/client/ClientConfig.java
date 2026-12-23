@@ -40,14 +40,23 @@ import i2p.tegami.protocol.ProtocolParams;
  * @param sendRate bytes a second of outgoing datagrams, 0 for no limit
  * @param poll how often to look for new mail ({@code POLL_INTERVAL}), or {@code null} to look only when
  *     {@link TegamiClient#check} is called
+ * @param autoLock what is locked after a while without activity
  * @param kdf makes the Argon2id parameters of a new store
  */
-public record ClientConfig(Path dataDir, Path builtinNodes, long sendRate, Duration poll,
+public record ClientConfig(Path dataDir, Path builtinNodes, long sendRate, Duration poll, AutoLock autoLock,
         Supplier<KdfParameters> kdf, ProtocolParams params, MailConfig mail) {
 
+    /** What is locked after a while without activity. */
+    public enum AutoLock {
+        /** The store: no mail is fetched, and the key is gone from memory (the plugin). */
+        STORE,
+        /** The screen alone: mail is still fetched, and the key stays in memory (the Android app). */
+        SCREEN
+    }
+
     /** With the default parameters. */
-    public ClientConfig(Path dataDir, Path builtinNodes, long sendRate, Duration poll) {
-        this(dataDir, builtinNodes, sendRate, poll, () -> KdfParameters.generateDefault(new SecureRandom()),
+    public ClientConfig(Path dataDir, Path builtinNodes, long sendRate, Duration poll, AutoLock autoLock) {
+        this(dataDir, builtinNodes, sendRate, poll, autoLock, () -> KdfParameters.generateDefault(new SecureRandom()),
                 ProtocolParams.DEFAULT, MailConfig.DEFAULT);
     }
 }

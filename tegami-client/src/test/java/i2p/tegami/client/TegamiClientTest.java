@@ -70,7 +70,7 @@ class TegamiClientTest {
 
     TegamiClient client(String name) {
         return new TegamiClient(new ClientConfig(tmp.resolve(name), tmp.resolve("nodes.txt"), 0, null,
-                TegamiClientTest::cheap, ProtocolParams.DEFAULT, MailConfig.DEFAULT), s);
+                ClientConfig.AutoLock.SCREEN, TegamiClientTest::cheap, ProtocolParams.DEFAULT, MailConfig.DEFAULT), s);
     }
 
     static byte[] utf8(String t) {
@@ -105,7 +105,6 @@ class TegamiClientTest {
         a.setup(utf8("correct horse"));
         b.setup(utf8("battery staple"));
         a.setAutoLockMinutes(0);
-        b.setAutoLockMinutes(0);
         assertTrue(a.status().ready());
         String alice = a.createIdentity("Alice").address().toString();
         String bob = b.createIdentity("Bob").address().toString();
@@ -127,11 +126,17 @@ class TegamiClientTest {
 
         // polls only when told to, and says when it is done: what a background job needs
         s.advance(3 * 3_600_000);
-        assertTrue(b.messages(bob).isEmpty(), "no polling of its own");
+        assertEquals(0, b.unseen(), "no polling of its own");
+        // after half an hour the screen is locked, but mail still comes
+        assertTrue(b.status().screenLocked());
+        assertFalse(b.status().unlocked());
         CompletableFuture<Void> check = b.check();
         assertTrue(b.checking());
         assertTrue(s.runUntil(check::isDone, 3_600_000));
         assertFalse(check.isCompletedExceptionally());
+        assertEquals(1, b.unseen());
+        refused(Reason.LOCKED, () -> b.messages(bob));
+        b.unlock(utf8("battery staple"));
         MessageSummary m = b.messages(bob).get(0);
         assertEquals(alice, m.signer());
         assertEquals("手紙", m.subject());
@@ -139,6 +144,7 @@ class TegamiClientTest {
         assertFalse(m.seen());
         b.setSeen(bob, m.id(), true);
         assertTrue(b.messages(bob).get(0).seen());
+        assertEquals(0, b.unseen());
         ReceivedMessage r = b.message(bob, m.id());
         assertEquals("こんにちは", Mime.parse(r.message()).text());
         assertArrayEquals(new byte[] {1, 2, 3}, Mime.attachment(r.message(), 0));
@@ -268,6 +274,55 @@ class TegamiClientTest {
         assertEquals(1, a.contacts().size());
         a.close();
         assertFalse(a.unlockWithKey(key::clone), "not after closing");
+    }
+
+    @Test
+    void aLockedScreenShowsNothingUntilItIsUnlocked() throws Exception {
+        a = client("a");
+        a.setup(utf8("correct horse"));
+        String alice = a.createIdentity("Alice").address().toString();
+        byte[] key = a.masterKey();
+        a.lockScreen();
+        for (Executable e : new Executable[] {() -> a.identities(), () -> a.messages(alice), () -> a.contacts(),
+            () -> a.sent(), () -> a.settings(), () -> a.document("x"), () -> a.masterKey(),
+            () -> a.createIdentity("B"), () -> a.setAutoLockMinutes(0)}) {
+            refused(Reason.LOCKED, e);
+        }
+        refused(Reason.NOT_CONNECTED, () -> a.check());
+        assertEquals(0, a.unseen());
+        refused(Reason.WRONG_PASSWORD, () -> a.unlock(utf8("wrong horse")));
+        assertFalse(a.unlockWithKey(() -> new byte[32]), "another key");
+        assertTrue(a.status().screenLocked());
+        assertTrue(a.unlockWithKey(key::clone));
+        assertEquals(1, a.identities().size());
+        a.lockScreen();
+        a.unlock(utf8("correct horse"));
+        assertTrue(a.status().unlocked());
+
+        a.lock();
+        a.lockScreen();
+        assertFalse(a.status().screenLocked(), "nothing is open");
+        refused(Reason.LOCKED, () -> a.unseen());
+    }
+
+    @Test
+    void aStoreWithoutAPassword() throws Exception {
+        a = client("a");
+        refused(Reason.NOT_SET_UP, () -> a.unlockWithKey(() -> new byte[32]));
+        assertFalse(a.status().initialized(), "opening makes no store");
+        byte[] key = new byte[32];
+        R.nextBytes(key);
+        a.setupWithKey(key);
+        assertTrue(a.status().initialized());
+        assertFalse(a.status().password());
+        refused(Reason.ALREADY_SET_UP, () -> a.setup(utf8("correct horse")));
+        String alice = a.createIdentity("Alice").address().toString();
+        a.lock();
+        refused(Reason.NOT_SET_UP, () -> a.unlock(utf8("correct horse")));
+        assertThrows(java.io.IOException.class, () -> a.unlockWithKey(() -> new byte[32]));
+        assertTrue(a.unlockWithKey(key::clone));
+        a.deleteIdentity(alice, null);
+        assertTrue(a.identities().isEmpty());
     }
 
     @Test

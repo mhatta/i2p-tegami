@@ -68,8 +68,8 @@ class EngineTest {
     Engine engine(String name, String builtins) throws Exception {
         Path nodes = tmp.resolve(name + "-builtins.txt");
         Files.writeString(nodes, builtins);
-        return new Engine(new ClientConfig(tmp.resolve(name), nodes, 0, Duration.ofMinutes(5), EngineTest::cheap,
-                ProtocolParams.DEFAULT, MailConfig.DEFAULT), s, net.addNode());
+        return new Engine(new ClientConfig(tmp.resolve(name), nodes, 0, Duration.ofMinutes(5),
+                ClientConfig.AutoLock.STORE, EngineTest::cheap, ProtocolParams.DEFAULT, MailConfig.DEFAULT), s, net.addNode());
     }
 
     @AfterEach
