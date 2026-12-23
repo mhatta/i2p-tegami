@@ -41,6 +41,8 @@ import i2p.tegami.dht.DhtConfig;
 import i2p.tegami.dht.DhtNode;
 import i2p.tegami.dht.FilePacketStore;
 import i2p.tegami.dht.Peer;
+import i2p.tegami.dht.RelayKeys;
+import i2p.tegami.dht.Relays;
 import i2p.tegami.protocol.I2PDestination;
 import i2p.tegami.protocol.ProtocolParams;
 import i2p.tegami.transport.Messenger;
@@ -107,6 +109,30 @@ public final class NodeDaemon implements AutoCloseable {
         this.dht = new DhtNode(messenger, scheduler, FilePacketStore.open(config.dataDir().resolve("dht"), params),
                 DhtConfig.DEFAULT, params, new Random(new SecureRandom().nextLong()), () -> null);
         this.admin = config.adminPort() == 0 ? null : new AdminServer(config.adminPort(), routes());
+        // every node relays for others (M7): the more relays, the less any one of them sees
+        byte[] seed = transport.signingSeed();
+        if (seed != null) {
+            dht.enableRelaying(RelayKeys.load(config.dataDir().resolve("relay.keys"), transport.localDestination(),
+                    seed, new SecureRandom()));
+        }
+        this.relays = new Relays(dht, Relays.Settings.DEFAULT, new SecureRandom());
+    }
+
+    private final Relays relays;
+
+    /** The relays this node knows, for its own mail (M7); their records are refreshed every ten minutes. */
+    public Relays relays() {
+        return relays;
+    }
+
+    static final long RELAY_REFRESH_MS = 600_000;
+    private final Scheduler.Cancellable[] relayRefresh = new Scheduler.Cancellable[1];
+
+    private void scheduleRelayRefresh(long delay) {
+        relayRefresh[0] = scheduler.schedule(delay, () -> {
+            relays.refresh();
+            scheduleRelayRefresh(RELAY_REFRESH_MS);
+        });
     }
 
     /** Opens the I2CP session and starts the node. */
@@ -138,6 +164,7 @@ public final class NodeDaemon implements AutoCloseable {
         scheduleSave();
         scheduleRejoin();
         scheduleStats();
+        scheduleRelayRefresh(60_000);
     }
 
     /** Logs the routing table and the requests of the last interval, to see a node's health in its log. */
@@ -254,6 +281,8 @@ public final class NodeDaemon implements AutoCloseable {
         s.put("destination", transport.localDestination().b32());
         s.put("uptimeSeconds", (scheduler.now() - started) / 1000);
         s.put("routingTable", dht.routingTable().size());
+        s.put("relaying", dht.relaying());
+        s.put("relaysKnown", relays.known());
         int[] c = dht.storage().counts();
         Map<String, Object> st = new LinkedHashMap<>();
         st.put("emailPackets", c[0]);
@@ -302,6 +331,9 @@ public final class NodeDaemon implements AutoCloseable {
         }
         if (stats[0] != null) {
             stats[0].cancel();
+        }
+        if (relayRefresh[0] != null) {
+            relayRefresh[0].cancel();
         }
         // each step on its own: whatever fails, the I2CP session is closed,
         // or it would stay in the router (and in its local tunnels) for good
