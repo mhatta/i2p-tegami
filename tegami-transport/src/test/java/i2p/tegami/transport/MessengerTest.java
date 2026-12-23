@@ -149,11 +149,24 @@ class MessengerTest {
         assertEquals(RateLimiter.Decision.REFUSE, l.check(d, t + 500));
         assertEquals(RateLimiter.Decision.ALLOW, l.check(d, t + 1000), "one token after one second");
         assertEquals(RateLimiter.Decision.REFUSE_AND_NOTIFY, l.check(d, t + 1000));
-        for (int i = 0; i < 10; i++) {
-            l.check(TransportContractTest.someDestination(), t);
-        }
+        var e = TransportContractTest.someDestination();
+        var f = TransportContractTest.someDestination();
+        assertEquals(RateLimiter.Decision.ALLOW, l.check(e, t + 1000));
+        assertEquals(RateLimiter.Decision.ALLOW, l.check(f, t + 1000));
         assertEquals(3, l.trackedSenders());
-        assertEquals(RateLimiter.Decision.ALLOW, l.check(d, t), "forgotten sender starts with a full bucket");
+        // the table is full of senders still paying back: newcomers share one bucket (2 tokens)
+        int allowed = 0;
+        for (int i = 0; i < 10; i++) {
+            if (l.check(TransportContractTest.someDestination(), t + 1000) == RateLimiter.Decision.ALLOW) {
+                allowed++;
+            }
+        }
+        assertEquals(2, allowed, "a crowd of new destinations gets no more than one sender");
+        assertEquals(3, l.trackedSenders());
+        assertEquals(RateLimiter.Decision.REFUSE, l.check(d, t + 1000), "d is not forgotten while it owes");
+        // once the eldest has rested, it makes room
+        assertEquals(RateLimiter.Decision.ALLOW, l.check(TransportContractTest.someDestination(), t + 60_000));
+        assertEquals(3, l.trackedSenders());
         assertEquals(RateLimiter.Decision.ALLOW, new RateLimiter(RateLimits.UNLIMITED).check(d, 0));
     }
 

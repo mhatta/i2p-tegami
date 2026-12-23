@@ -19,6 +19,7 @@
 
 package i2p.tegami.transport;
 
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -45,6 +46,7 @@ public final class RateLimiter {
 
     private final RateLimits limits;
     private final Map<I2PDestination, Bucket> buckets;
+    private final Bucket overflow = new Bucket();
 
     private static final class Bucket {
         double tokens;
@@ -54,28 +56,47 @@ public final class RateLimiter {
 
     public RateLimiter(RateLimits limits) {
         this.limits = limits;
-        this.buckets = new LinkedHashMap<>(256, 0.75f, true) {
-            private static final long serialVersionUID = 1L;
-
-            @Override
-            protected boolean removeEldestEntry(Map.Entry<I2PDestination, Bucket> eldest) {
-                return size() > limits.maxTrackedSenders();
-            }
-        };
+        overflow.tokens = limits.burst();
+        this.buckets = new LinkedHashMap<>(256, 0.75f, true);
     }
 
-    /** Takes one token from {@code sender}'s bucket at time {@code now}. */
+    /**
+     * Senders who have not been seen for a while are forgotten only once their
+     * bucket would be full again: forgetting one earlier would hand it a full
+     * bucket, and a crowd of destinations could cycle through the table to
+     * escape the limit. While the table is full of active senders, newcomers
+     * share one bucket.
+     */
+    private Bucket bucketFor(I2PDestination sender, long now) {
+        Bucket b = buckets.get(sender);
+        if (b != null) {
+            return b;
+        }
+        if (buckets.size() >= limits.maxTrackedSenders()) {
+            Iterator<Map.Entry<I2PDestination, Bucket>> it = buckets.entrySet().iterator();
+            Bucket eldest = it.hasNext() ? it.next().getValue() : null;
+            if (eldest == null || !rested(eldest, now)) {
+                return overflow;
+            }
+            it.remove();
+        }
+        b = new Bucket();
+        b.tokens = limits.burst();
+        b.updated = now;
+        buckets.put(sender, b);
+        return b;
+    }
+
+    private boolean rested(Bucket b, long now) {
+        return b.tokens + Math.max(0, now - b.updated) / 1000.0 * limits.perSecond() >= limits.burst();
+    }
+
     public synchronized Decision check(I2PDestination sender, long now) {
         if (limits.burst() == Integer.MAX_VALUE) {
             return Decision.ALLOW;
         }
-        Bucket b = buckets.get(sender);
-        if (b == null) {
-            b = new Bucket();
-            b.tokens = limits.burst();
-            b.updated = now;
-            buckets.put(sender, b);
-        } else if (now > b.updated) {
+        Bucket b = bucketFor(sender, now);
+        if (now > b.updated) {
             b.tokens = Math.min(limits.burst(), b.tokens + (now - b.updated) / 1000.0 * limits.perSecond());
             b.updated = now;
         }
