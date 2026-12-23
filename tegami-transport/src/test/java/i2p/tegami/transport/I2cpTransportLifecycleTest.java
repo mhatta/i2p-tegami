@@ -25,6 +25,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import java.nio.file.Path;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -54,7 +55,7 @@ class I2cpTransportLifecycleTest {
         I2cpTransport t = I2cpTransport.create(config(), tmp.resolve("a.key"));
         t.close();
         assertThrows(TransportException.class, t::connect);
-        I2cpTransport.open(config(), tmp.resolve("a.key")).close();
+        reopens(tmp.resolve("a.key"));
     }
 
     @Test
@@ -87,7 +88,59 @@ class I2cpTransportLifecycleTest {
             t.close();
             connecting.get(2, TimeUnit.MINUTES);
             // the closed session is gone: the same destination opens again
-            I2cpTransport.open(config(), key).close();
+            reopens(key);
         }
+    }
+
+    /**
+     * Opens the destination again and closes it. A session left in the router
+     * shows at once as "duplicate destination", which fails the test. But the
+     * router drops a closed session's tunnel pools a little after it lets the
+     * destination in again, and a session that comes back too soon can be left
+     * with no tunnels (I2P then waits 5 minutes). So wait a moment first, and
+     * if tunnels still do not come, close that attempt and try again.
+     */
+    static void reopens(Path key) throws Exception {
+        TransportException last = null;
+        for (int attempt = 0; attempt < 3; attempt++) {
+            Thread.sleep(2_000);
+            I2cpTransport t = I2cpTransport.create(config(), key);
+            CompletableFuture<TransportException> connecting = CompletableFuture.supplyAsync(() -> {
+                try {
+                    t.connect();
+                    return null;
+                } catch (TransportException e) {
+                    return e;
+                }
+            });
+            TransportException failed;
+            try {
+                failed = connecting.get(60, TimeUnit.SECONDS);
+            } catch (TimeoutException e) {
+                t.close();
+                connecting.get(2, TimeUnit.MINUTES);
+                continue;
+            }
+            t.close();
+            if (failed == null) {
+                return;
+            }
+            if (rootMessage(failed).contains("duplicate")) {
+                throw failed;
+            }
+            last = failed;
+        }
+        if (last != null) {
+            throw last;
+        }
+        throw new AssertionError("no tunnels for the reopened destination after 3 tries");
+    }
+
+    private static String rootMessage(Throwable e) {
+        StringBuilder all = new StringBuilder();
+        for (Throwable c = e; c != null; c = c.getCause()) {
+            all.append(c.getMessage()).append('\n');
+        }
+        return all.toString();
     }
 }
