@@ -45,7 +45,9 @@ import i2p.tegami.protocol.relay.ReturnPath;
  * Sending requests through relays (spec 9.3): picks relays at random from
  * the routing table, evenly (not favouring the built-in nodes), never one
  * twice in a path; wraps a request in one layer per relay; and, for a
- * fetch, builds the return path and waits for the {@code K}. The node
+ * fetch, builds the return path and waits for the {@code K}. The fetch node
+ * is never on the return path: the last relay there knows who asked, and
+ * the fetch node knows for what. The node
  * records of the candidates are fetched with {@code O} and kept until they
  * are about to expire.
  */
@@ -72,7 +74,7 @@ public final class Relays {
 
         /** Relays to know before they are used: enough for the longest path. */
         public int needed() {
-            return Math.max(sendHops, Math.max(fetchHops, returnHops));
+            return Math.max(sendHops, Math.max(fetchHops, returnHops + 1));
         }
     }
 
@@ -145,7 +147,30 @@ public final class Relays {
         return known() >= settings.needed();
     }
 
+    /**
+     * The way there and the way back of a fetch, from relays in random
+     * order. The fetch node (the last there) is on neither way otherwise.
+     * With few relays the others are used both ways, first the one that
+     * learns who asks in any case.
+     */
+    static <T> List<List<T>> paths(List<T> all, int there, int back) {
+        T fetchNode = all.get(0);
+        List<T> b = new ArrayList<>(all.subList(1, 1 + back));
+        List<T> others = new ArrayList<>(all.subList(1 + back, all.size()));
+        for (int i = b.size() - 1; i >= 0; i--) {
+            others.add(b.get(i));
+        }
+        List<T> t = new ArrayList<>(others.subList(0, there - 1));
+        t.add(fetchNode);
+        return List.of(t, b);
+    }
+
     private List<NodeRecord> pick(int n) {
+        return pick(n, n);
+    }
+
+    /** At least {@code n} relays, at most {@code most}, in random order. */
+    private List<NodeRecord> pick(int n, int most) {
         long now = dht.scheduler().now();
         List<NodeRecord> all = new ArrayList<>();
         for (NodeRecord r : records.values()) {
@@ -157,7 +182,7 @@ public final class Relays {
             throw new NoRelaysException("only " + all.size() + " relays known, " + n + " needed");
         }
         Collections.shuffle(all, random);
-        return new ArrayList<>(all.subList(0, n));
+        return new ArrayList<>(all.subList(0, Math.min(most, all.size())));
     }
 
     private long delay(int max) {
@@ -166,12 +191,14 @@ public final class Relays {
 
     /** Sends {@code action} (S, D, X or G) through {@code hops} relays; done when the first relay took it. */
     CompletableFuture<Void> send(CommPacket action, int hops, int maxDelay) {
-        List<NodeRecord> path;
         try {
-            path = pick(hops);
+            return send(action, pick(hops), maxDelay);
         } catch (NoRelaysException e) {
             return CompletableFuture.failedFuture(e);
         }
+    }
+
+    private CompletableFuture<Void> send(CommPacket action, List<NodeRecord> path, int maxDelay) {
         RelayRequest r = null;
         for (int i = path.size() - 1; i >= 0; i--) {
             RelayLayer layer = i == path.size() - 1
@@ -183,7 +210,9 @@ public final class Relays {
         return dht.askQuietly(path.get(0).destination(), cid -> outer.repadded(cid, dht.params(), random))
                 .thenApply(resp -> {
                     if (resp == null || resp.status() != Status.SUCCESS) {
-                        records.remove(path.get(0).destination());
+                        if (resp == null || resp.status() != Status.RATE_LIMITED) {
+                            records.remove(path.get(0).destination()); // a busy relay stays known
+                        }
                         throw new NoRelaysException("the first relay did not take the request");
                     }
                     return null;
@@ -200,12 +229,15 @@ public final class Relays {
      * {@link ReturnData}.
      */
     public CompletableFuture<Object[]> fetch(byte dataType, Bytes32 key, int minPow, IndexCursor after) {
-        List<NodeRecord> back;
+        List<NodeRecord> all;
         try {
-            back = pick(settings.returnHops());
+            all = pick(Math.max(settings.returnHops() + 1, settings.fetchHops()), Integer.MAX_VALUE);
         } catch (NoRelaysException e) {
             return CompletableFuture.failedFuture(e);
         }
+        List<List<NodeRecord>> paths = paths(all, settings.fetchHops(), settings.returnHops());
+        List<NodeRecord> there = paths.get(0);
+        List<NodeRecord> back = paths.get(1);
         List<byte[]> keys = new ArrayList<>();
         List<ReturnPath.Leg> legs = new ArrayList<>();
         for (int i = 0; i < back.size(); i++) {
@@ -224,7 +256,7 @@ public final class Relays {
         dht.relayService().expect(keys, answer);
         dht.scheduler().schedule(settings.timeoutMillis(),
                 () -> answer.completeExceptionally(new NoRelaysException("no answer through the relays")));
-        send(g, settings.fetchHops(), settings.fetchDelay()).whenComplete((v, e) -> {
+        send(g, there, settings.fetchDelay()).whenComplete((v, e) -> {
             if (e != null) {
                 answer.completeExceptionally(e);
             }

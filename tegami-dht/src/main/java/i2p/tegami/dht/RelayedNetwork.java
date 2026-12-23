@@ -44,7 +44,8 @@ import i2p.tegami.protocol.relay.ReturnData;
  * The mail layer's DHT operations through relays (spec 9.3), so that the
  * storage nodes see a relay, not this node, store, read and delete. Each
  * operation that fails through one set of relays is tried once more through
- * others. When too few relays are known, {@code fallback} decides: with
+ * others. A relay can take a packet and drop it, so a store counts only once
+ * the packet has been read back through other relays. When too few relays are known, {@code fallback} decides: with
  * {@code true} the operation goes directly, as without relays; with
  * {@code false} it fails.
  */
@@ -129,8 +130,44 @@ public final class RelayedNetwork implements MailNetwork {
             return CompletableFuture.failedFuture(e);
         }
         Bytes32 key = DhtNode.keyOf(packet);
-        // the last relay stores it in its own name; the first one taking it is all this node sees
-        return send(new StoreRequest(cid(), packet)).thenApply(v -> new DhtNode.StoreResult(key, 1, 1, 1));
+        // the last relay stores it in its own name; this node only sees the first one take it
+        return send(new StoreRequest(cid(), packet)).thenCompose(v -> confirm(packet, key, 0));
+    }
+
+    /** When to look whether a store has arrived, after the last look: the relays wait up to 10 s together. */
+    private static final long[] CONFIRM_AFTER_MILLIS = {8_000, 8_000, 15_000};
+
+    private CompletableFuture<DhtNode.StoreResult> confirm(DataPacket packet, Bytes32 key, int look) {
+        if (look == CONFIRM_AFTER_MILLIS.length) {
+            return CompletableFuture.completedFuture(new DhtNode.StoreResult(key, 0, 1, 1,
+                    java.util.Map.of("not found after a store through relays", 1)));
+        }
+        CompletableFuture<Void> wait = new CompletableFuture<>();
+        dht.scheduler().schedule(CONFIRM_AFTER_MILLIS[look], () -> wait.complete(null));
+        return wait.thenCompose(v -> stored(packet)).exceptionally(e -> false)
+                .thenCompose(ok -> ok ? CompletableFuture.completedFuture(new DhtNode.StoreResult(key, 1, 1, 1))
+                        : confirm(packet, key, look + 1));
+    }
+
+    /** Whether {@code packet} can be read from the DHT, or was already read and deleted. */
+    private CompletableFuture<Boolean> stored(DataPacket packet) {
+        if (packet instanceof KeyBundle b) {
+            return retrieveBundle(b.bkey()).thenApply(o -> o.isPresent() && o.get().from() >= b.from());
+        }
+        if (packet instanceof EmailPacket e) {
+            return retrieveEmailAt(e.key()).thenCompose(l -> l.value().isPresent()
+                    ? CompletableFuture.completedFuture(true) : deleted(e.key(), e.dv()));
+        }
+        i2p.tegami.protocol.data.IndexPacket i = (i2p.tegami.protocol.data.IndexPacket) packet;
+        i2p.tegami.protocol.data.IndexPacket.Entry x = i.entries().get(0);
+        // a full first page may have pushed it to a later one: not looked for further
+        return retrieveIndex(i.mailbox(), 0, IndexCursor.START).thenCompose(page -> page.next().isPresent()
+                || page.entries().stream().anyMatch(y -> y.key().equals(x.key()))
+                        ? CompletableFuture.completedFuture(true) : deleted(x.key(), x.dv()));
+    }
+
+    private CompletableFuture<Boolean> deleted(Bytes32 key, Bytes32 dv) {
+        return queryDeletion(key, dv).thenApply(Optional::isPresent);
     }
 
     @Override

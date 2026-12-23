@@ -66,6 +66,15 @@ final class RelayService {
     static final int SEEN_MAX = 200_000;
     /** The longest delay a relay waits; a layer asking for more waits this long. */
     static final long MAX_DELAY_SECONDS = 600;
+    /**
+     * How many packets a relay carries at once (waiting for their delay or
+     * for the next node's answer), in all, from one sender and to one node:
+     * they are kept in memory, up to {@link #MAX_DELAY_SECONDS}, and to one
+     * node they share a queue with this node's own requests. More are
+     * refused with status 9, and the sender takes another relay.
+     */
+    static final int MAX_CARRIED = 1000;
+    static final int MAX_CARRIED_PER_PEER = 100;
 
     private final DhtNode dht;
     private final ProtocolParams params;
@@ -77,6 +86,9 @@ final class RelayService {
     record Pending(List<byte[]> keys, CompletableFuture<byte[]> result) {
     }
 
+    private int carried;
+    private final Map<I2PDestination, Integer> carriedFrom = new java.util.HashMap<>();
+    private final Map<I2PDestination, Integer> carriedTo = new java.util.HashMap<>();
     private final Map<Long, Pending> pending = new LinkedHashMap<>();
     private long nextPending;
 
@@ -113,9 +125,6 @@ final class RelayService {
         if (k == null) {
             return Reply.of(Status.INVALID_PACKET); // this node does not relay
         }
-        if (!firstTime("R" + digest(r.sealed()), now)) {
-            return Reply.of(Status.DUPLICATE);
-        }
         RelayLayer layer = null;
         for (byte[] seed : k.openingSeeds(now)) {
             try {
@@ -131,31 +140,79 @@ final class RelayService {
             return Reply.of(Status.INVALID_PACKET);
         }
         RelayLayer l = layer;
-        dht.scheduler().schedule(Math.min(l.delaySeconds(), MAX_DELAY_SECONDS) * 1000, () -> {
+        return carry(from, l.next(), "R" + digest(r.sealed()), l.delaySeconds(), now, () -> {
             if (l.action() == RelayLayer.FORWARD) {
                 RelayRequest inner = (RelayRequest) l.inner();
-                dht.askQuietly(l.next(), cid -> inner.repadded(cid, params, random));
-            } else {
-                execute(l.inner());
+                return dht.askQuietly(l.next(), cid -> inner.repadded(cid, params, random));
             }
+            return execute(l.inner());
+        });
+    }
+
+    /**
+     * Does {@code work} after the delay, unless the packet was seen before or
+     * this relay carries enough already.
+     *
+     * @param to the next node, or {@code null} if this is the last relay
+     */
+    private Reply carry(I2PDestination from, I2PDestination to, String id, long delaySeconds, long now,
+            java.util.function.Supplier<CompletableFuture<?>> work) {
+        synchronized (this) {
+            if (carried >= MAX_CARRIED || carriedFrom.getOrDefault(from, 0) >= MAX_CARRIED_PER_PEER
+                    || to != null && carriedTo.getOrDefault(to, 0) >= MAX_CARRIED_PER_PEER) {
+                return Reply.of(Status.RATE_LIMITED);
+            }
+            if (!firstTime(id, now)) {
+                return Reply.of(Status.DUPLICATE);
+            }
+            carried++;
+            carriedFrom.merge(from, 1, Integer::sum);
+            if (to != null) {
+                carriedTo.merge(to, 1, Integer::sum);
+            }
+        }
+        dht.scheduler().schedule(Math.min(delaySeconds, MAX_DELAY_SECONDS) * 1000, () -> {
+            CompletableFuture<?> done;
+            try {
+                done = work.get();
+            } catch (RuntimeException e) {
+                done = CompletableFuture.failedFuture(e);
+            }
+            done.whenComplete((v, e) -> release(from, to));
         });
         return Reply.of(Status.SUCCESS);
     }
 
-    /** What the last relay does: the request, in its own name (spec 8.3). */
-    private void execute(CommPacket inner) {
-        if (inner instanceof StoreRequest s) {
-            dht.store(s.data());
-        } else if (inner instanceof EmailDeleteRequest d) {
-            dht.deleteEmail(d.key(), d.da());
-        } else if (inner instanceof IndexDeleteRequest x) {
-            dht.deleteIndexEntries(x.mailbox(), x.items());
-        } else if (inner instanceof FetchRequest g) {
-            fetch(g).thenAccept(data -> dht.askQuietly(g.first(),
-                    cid -> new RelayReturn(cid, g.returnPath(), data)));
-        } else if (inner instanceof DeletionQuery) {
-            // a Y with nowhere to answer: a fetch with DTYP T is the way to ask through relays
+    private synchronized void release(I2PDestination from, I2PDestination to) {
+        carried--;
+        carriedFrom.computeIfPresent(from, (d, n) -> n > 1 ? n - 1 : null);
+        if (to != null) {
+            carriedTo.computeIfPresent(to, (d, n) -> n > 1 ? n - 1 : null);
         }
+    }
+
+    /** Packets carried now. */
+    synchronized int carried() {
+        return carried;
+    }
+
+    /** What the last relay does: the request, in its own name (spec 8.3). */
+    private CompletableFuture<?> execute(CommPacket inner) {
+        if (inner instanceof StoreRequest s) {
+            return dht.store(s.data());
+        }
+        if (inner instanceof EmailDeleteRequest d) {
+            return dht.deleteEmail(d.key(), d.da());
+        }
+        if (inner instanceof IndexDeleteRequest x) {
+            return dht.deleteIndexEntries(x.mailbox(), x.items());
+        }
+        if (inner instanceof FetchRequest g) {
+            return fetch(g).thenCompose(data -> dht.askQuietly(g.first(),
+                    cid -> new RelayReturn(cid, g.returnPath(), data)));
+        }
+        // a Y with nowhere to answer: a fetch with DTYP T is the way to ask through relays
+        return CompletableFuture.completedFuture(null);
     }
 
     /** The DATA of the K that answers {@code g}. */
@@ -186,9 +243,6 @@ final class RelayService {
             return Reply.of(Status.INVALID_PACKET);
         }
         byte[] ret = k.returnPath();
-        if (!firstTime("K" + digest(java.util.Arrays.copyOf(ret, ReturnPath.BLOCK_SIZE)), now)) {
-            return Reply.of(Status.DUPLICATE); // a return path is used once (spec 8.3)
-        }
         ReturnPath.Processed p = null;
         for (byte[] seed : rk.openingSeeds(now)) {
             try {
@@ -204,9 +258,10 @@ final class RelayService {
             return Reply.of(Status.INVALID_PACKET);
         }
         ReturnPath.Processed q = p;
-        dht.scheduler().schedule(Math.min(q.hop().delaySeconds(), MAX_DELAY_SECONDS) * 1000,
+        // a return path is used once (spec 8.3)
+        String id = "K" + digest(java.util.Arrays.copyOf(ret, ReturnPath.BLOCK_SIZE));
+        return carry(from, q.hop().next(), id, q.hop().delaySeconds(), now,
                 () -> dht.askQuietly(q.hop().next(), cid -> new RelayReturn(cid, q.returnPath(), q.data())));
-        return Reply.of(Status.SUCCESS);
     }
 
     /** Whether DATA opens with the layer keys of one of this node's fetches; completes it if so. */

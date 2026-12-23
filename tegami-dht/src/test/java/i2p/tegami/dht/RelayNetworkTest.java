@@ -129,4 +129,50 @@ class RelayNetworkTest {
         assertEquals(Status.SUCCESS, first);
         assertEquals(Status.DUPLICATE, again, "a replayed layer is refused");
     }
+
+    @Test
+    void theFetchNodeIsNeverOnTheWayBack() {
+        List<List<Integer>> few = Relays.paths(List.of(1, 2, 3), 2, 2);
+        assertEquals(List.of(List.of(3, 1), List.of(2, 3)), few, "3 learns who asks either way; 1 never does");
+        List<List<Integer>> enough = Relays.paths(List.of(1, 2, 3, 4, 5), 2, 2);
+        assertEquals(List.of(List.of(4, 1), List.of(2, 3)), enough);
+        List<List<Integer>> longer = Relays.paths(List.of(1, 2, 3, 4), 4, 1);
+        assertEquals(List.of(List.of(3, 4, 2, 1), List.of(2)), longer);
+    }
+
+    @Test
+    void aStoreThatRelaysDropIsNoticed() throws Exception {
+        List<SimDht.Node> ns = relayingNetwork(12);
+        RelayedNetwork a = client(ns.get(0), false);
+        sim.await(a.relays().refresh());
+        for (SimDht.Node x : ns.subList(1, 12)) {
+            // takes every R and does nothing with it
+            x.messenger().setRequestHandler((from, p) -> p instanceof RelayRequest
+                    ? i2p.tegami.transport.Reply.of(Status.SUCCESS) : x.dht().handle(from, p));
+        }
+        assertFalse(sim.await(a.store(TestPackets.mail().packet())).ok(), "taken, but never stored");
+    }
+
+    @Test
+    void aRelayCarriesOnlySoMuch() throws Exception {
+        List<SimDht.Node> ns = relayingNetwork(4);
+        SimDht.Node relay = ns.get(1);
+        RelayService service = relay.dht().relayService();
+        byte[] kem = service.keys().record(sim.scheduler.now()).relayKemPublicKey();
+        long now = sim.scheduler.now();
+        StoreRequest s = new StoreRequest(Bytes32.random(R), TestPackets.mail().packet());
+        int taken = 0;
+        for (int i = 0; i < RelayService.MAX_CARRIED_PER_PEER + 20; i++) {
+            RelayRequest r = RelayRequest.unpadded(Bytes32.random(R),
+                    RelayLayer.execute(4_000_000_000L, s).seal(kem, new SecureRandom()));
+            if (service.onRelay(ns.get(0).destination(), r, now).status() == Status.SUCCESS) {
+                taken++;
+            }
+        }
+        assertEquals(RelayService.MAX_CARRIED_PER_PEER, taken);
+        RelayRequest other = RelayRequest.unpadded(Bytes32.random(R), RelayLayer.execute(0, s).seal(kem, new SecureRandom()));
+        assertEquals(Status.SUCCESS, service.onRelay(ns.get(2).destination(), other, now).status(), "others are served");
+        sim.run(RelayService.MAX_DELAY_SECONDS * 1000 + 120_000);
+        assertEquals(0, service.carried(), "everything is let go in the end");
+    }
 }
