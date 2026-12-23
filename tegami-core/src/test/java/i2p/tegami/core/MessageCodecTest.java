@@ -120,5 +120,15 @@ class MessageCodecTest {
         byte[] bomb = MessageCodec.deflate(zeros);
         assertTrue(bomb.length < 100_000);
         assertThrows(MailException.class, () -> MessageCodec.inflate(bomb));
+        byte[] small = MessageCodec.deflate(new byte[MessageCodec.FREE_SIZE + 1]);
+        assertThrows(MailException.class, () -> MessageCodec.inflate(small), "5 KB that would become 4 MB");
+    }
+
+    @Test
+    void mailThatLooksLikeABombIsSentUncompressed() throws Exception {
+        byte[] zeros = new byte[MessageCodec.FREE_SIZE + 1];
+        List<Fragment> fs = encode(zeros, alice, null);
+        assertEquals(Fragment.CALG_NONE, fs.get(0).calg());
+        assertEquals(zeros.length, MessageCodec.assemble(fs, me).message().length);
     }
 }

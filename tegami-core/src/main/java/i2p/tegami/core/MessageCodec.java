@@ -44,6 +44,9 @@ import i2p.tegami.protocol.data.MailHeader;
 final class MessageCodec {
     /** Upper bound on an inflated message, against compression bombs. */
     static final int MAX_MESSAGE = 64 << 20;
+    /** Up to this size any compression ratio is taken; above it, at most {@link #MAX_RATIO}. */
+    static final int FREE_SIZE = 4 << 20;
+    static final int MAX_RATIO = 50;
 
     private MessageCodec() {
     }
@@ -59,7 +62,9 @@ final class MessageCodec {
             CompositeSignature.PrivateKey signer, Bytes32 pairSecret, long pairFrom, ProtocolParams params,
             int maxFragments, SecureRandom random) throws MailException {
         byte[] deflated = deflate(message);
-        int calg = deflated.length < message.length ? Fragment.CALG_DEFLATE : Fragment.CALG_NONE;
+        // one the recipient would take for a compression bomb goes uncompressed
+        boolean bomb = message.length > FREE_SIZE && message.length > (long) deflated.length * MAX_RATIO;
+        int calg = deflated.length < message.length && !bomb ? Fragment.CALG_DEFLATE : Fragment.CALG_NONE;
         byte[] all = calg == Fragment.CALG_DEFLATE ? deflated : message;
 
         int flags = signer == null ? 0
@@ -161,6 +166,7 @@ final class MessageCodec {
         Inflater inf = new Inflater(true);
         try {
             inf.setInput(data);
+            long limit = Math.min(MAX_MESSAGE, Math.max(FREE_SIZE, (long) data.length * MAX_RATIO));
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             byte[] buf = new byte[8192];
             while (!inf.finished()) {
@@ -169,7 +175,7 @@ final class MessageCodec {
                     throw new MailException("truncated Deflate data");
                 }
                 out.write(buf, 0, n);
-                if (out.size() > MAX_MESSAGE) {
+                if (out.size() > limit) {
                     throw new MailException("message too large after decompression");
                 }
             }

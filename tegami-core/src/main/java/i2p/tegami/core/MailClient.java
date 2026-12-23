@@ -742,9 +742,6 @@ public final class MailClient implements AutoCloseable {
             for (String n : names) {
                 fs.add(Fragment.decode(store.read(n), params));
             }
-            if (fs.size() < fs.get(0).nfr()) {
-                return;
-            }
             MessageCodec.Assembled a;
             try {
                 a = MessageCodec.assemble(fs, id.ah());
@@ -759,7 +756,16 @@ public final class MailClient implements AutoCloseable {
             Address signer = h.isSigned() ? h.senderAddress() : null;
             ReceivedMessage m = new ReceivedMessage(msid, scheduler.now(), signer,
                     HeaderFilter.incoming(a.message(), signer));
-            store.write("mail/" + owner(id) + "_" + msid.toHex(), m.encode());
+            String name = "mail/" + owner(id) + "_" + msid.toHex();
+            if (store.exists(name)) {
+                // An MSID is no secret: replies carry it in References. Mail that came once is not replaced.
+                LOG.log(System.Logger.Level.WARNING, "discarding a second message " + msid);
+                for (String n : names) {
+                    store.delete(n);
+                }
+                return;
+            }
+            store.write(name, m.encode());
             for (String n : names) {
                 store.delete(n);
             }

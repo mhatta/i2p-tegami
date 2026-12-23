@@ -317,6 +317,36 @@ class GateATest {
         assertEquals(0, holders(net, r), "the Email packets are gone, not only the Index entries");
     }
 
+    @Test
+    void mailIsNotReplacedByAnotherWithItsMessageId() throws Exception {
+        // the Message-ID is the MSID, and a reply passes it on in References
+        MailNet net = new MailNet(NetworkConditions.PERFECT, 25, 12, MailConfig.DEFAULT);
+        MailClient alice = net.client(tmp.resolve("alice"), 0);
+        MailClient bob = net.client(tmp.resolve("bob"), 1);
+        Identity a = alice.createIdentity("Alice");
+        Identity b = bob.createIdentity("Bob");
+        net.await(alice.publishBundle(a));
+        net.await(bob.publishBundle(b));
+        MailClient.SendResult r = net.await(alice.send(a, b.address(), text("real", "the real text"), true));
+        assertEquals(1, net.await(bob.poll(b)).size());
+
+        i2p.tegami.protocol.Bytes32 ah = i2p.tegami.protocol.Bytes32.of(b.address().hash());
+        i2p.tegami.protocol.data.KeyBundle bundle = net.await(net.nodes.get(5)
+                .retrieveBundle(i2p.tegami.protocol.data.KeyBundle.bkey(b.address().hash()))).orElseThrow();
+        i2p.tegami.protocol.data.Fragment f = MessageCodec.encode(text("fake", "another text"), r.msid(), ah, null,
+                null, 0, MailNet.P, 16, MailNet.R).get(0);
+        i2p.tegami.protocol.data.EmailPacket e = i2p.tegami.protocol.data.EmailPacket.seal(f, bundle.kemPublicKey(),
+                MailNet.P, MailNet.R);
+        i2p.tegami.protocol.Bytes32 mbx = i2p.tegami.protocol.Mailboxes.pub(ah,
+                i2p.tegami.protocol.Protocol.epoch(net.scheduler.now()));
+        net.await(net.nodes.get(5).store(e));
+        net.await(net.nodes.get(5).store(i2p.tegami.protocol.data.IndexPacket.forStore(mbx, e.key(), e.dv(),
+                i2p.tegami.protocol.ProofOfWork.compute(mbx, e.key(), bundle.pow()))));
+        assertTrue(net.await(bob.poll(b)).isEmpty(), "taken from the DHT, but not delivered");
+        assertEquals(1, bob.messages(b).size());
+        assertTrue(bob.messages(b).get(0).text().contains("the real text"));
+    }
+
     private static long holders(MailNet net, MailClient.SendResult r) {
         return net.stores.stream().filter(n -> r.keys().stream().anyMatch(k -> n.emailMeta(k) != null)).count();
     }

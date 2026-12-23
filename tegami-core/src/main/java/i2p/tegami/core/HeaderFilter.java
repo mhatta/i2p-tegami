@@ -62,6 +62,13 @@ public final class HeaderFilter {
     private static final DateTimeFormatter OUT = DateTimeFormatter.ofPattern("EEE, d MMM yyyy HH:mm:ss '+0000'",
             Locale.ENGLISH);
 
+    /**
+     * Longest header block read; what comes after it is dropped. Header
+     * lines are handled one by one, and a message of nothing but header
+     * lines, which compresses to almost nothing, must not fill the memory.
+     */
+    static final int MAX_HEADER = 256 * 1024;
+
     private HeaderFilter() {
     }
 
@@ -103,26 +110,52 @@ public final class HeaderFilter {
                 break;
             }
         }
-        String head = new String(raw, 0, split < 0 ? raw.length : split, StandardCharsets.ISO_8859_1);
+        int headLen = split < 0 ? raw.length : split;
+        if (headLen > MAX_HEADER) {
+            headLen = MAX_HEADER;
+            while (headLen > 0 && raw[headLen - 1] != '\n') {
+                headLen--; // whole lines only
+            }
+        }
+        String head = new String(raw, 0, headLen, StandardCharsets.ISO_8859_1);
         byte[] body = split < 0 ? new byte[0]
                 : java.util.Arrays.copyOfRange(raw, split + sepLen, raw.length);
         List<String[]> fields = new ArrayList<>();
+        String name = null;
+        StringBuilder value = new StringBuilder();
         for (String line : head.split("\r?\n", -1)) {
             if (line.isEmpty()) {
                 continue;
             }
-            if ((line.charAt(0) == ' ' || line.charAt(0) == '\t') && !fields.isEmpty()) {
-                String[] last = fields.get(fields.size() - 1);
-                last[1] = last[1] + line;
+            if ((line.charAt(0) == ' ' || line.charAt(0) == '\t') && name != null) {
+                value.append(line);
                 continue;
             }
             int colon = line.indexOf(':');
             if (colon <= 0) {
                 continue; // not a header field; dropped
             }
-            fields.add(new String[] {line.substring(0, colon).trim(), line.substring(colon + 1).trim()});
+            if (name != null) {
+                fields.add(new String[] {name, clean(value)});
+            }
+            name = clean(line.substring(0, colon)).trim();
+            value.setLength(0);
+            value.append(line.substring(colon + 1).trim());
+        }
+        if (name != null) {
+            fields.add(new String[] {name, clean(value)});
         }
         return new Message(fields, body);
+    }
+
+    /** Without control characters: some mail programs take a bare CR for a line end, and would see another header. */
+    private static String clean(CharSequence s) {
+        StringBuilder b = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            b.append(c < 0x20 && c != '\t' || c == 0x7F ? ' ' : c);
+        }
+        return b.toString();
     }
 
     private static boolean allowed(String name) {
@@ -201,12 +234,25 @@ public final class HeaderFilter {
         return new Message(fields, m.body()).encode();
     }
 
-    /** The display-name part of a From value, or "" (the address part is discarded). */
+    /**
+     * The display-name part of a From value, or "" (the address part is
+     * discarded). Quoted anew unless it is plain words or encoded words, so
+     * that it cannot be read as an address of its own, as in
+     * {@code tg1other@tegami, <tg1signer@tegami>}.
+     */
     static String displayName(String from) {
         if (from == null) {
             return "";
         }
-        int lt = from.indexOf('<');
-        return lt < 0 ? "" : from.substring(0, lt).trim();
+        int lt = from.lastIndexOf('<');
+        String n = lt < 0 ? "" : from.substring(0, lt).replace("\"", "").replace("\\", "").trim();
+        for (int i = 0; i < n.length(); i++) {
+            char c = n.charAt(i);
+            if (!(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
+                    || " \t!#$%&'*+-/=?^_`{|}~".indexOf(c) >= 0)) {
+                return "\"" + n + "\"";
+            }
+        }
+        return n;
     }
 }

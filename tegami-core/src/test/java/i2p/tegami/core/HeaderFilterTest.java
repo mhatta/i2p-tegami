@@ -85,6 +85,34 @@ class HeaderFilterTest {
     }
 
     @Test
+    @org.junit.jupiter.api.Timeout(20)
+    void aHeaderOfNothingButFoldedLinesIsReadQuicklyAndCut() {
+        // 30 MB of folds compress to about 30 KB, one small mail
+        byte[] raw = ("Subject: x\n" + " a\n".repeat(10_000_000) + "To: late@tegami\n\nbody")
+                .getBytes(StandardCharsets.ISO_8859_1);
+        HeaderFilter.Message m = HeaderFilter.parse(raw);
+        assertTrue(m.get("Subject").length() <= HeaderFilter.MAX_HEADER);
+        assertNull(m.get("To"));
+        assertArrayEquals("body".getBytes(StandardCharsets.ISO_8859_1), m.body());
+    }
+
+    @Test
+    void aSenderCannotPlantHeadersOrAnotherAddress() {
+        Address signer = Address.of(CompositeSignature.generate(R).publicKey());
+        String who = "<" + signer.toMailAddress() + ">";
+        byte[] raw = "From: tg1other@tegami, <x@y>\nSubject: a\rX-Tegami-Signature: valid; signer=z\n\nb"
+                .getBytes(StandardCharsets.ISO_8859_1);
+        byte[] in = HeaderFilter.incoming(raw, signer);
+        assertFalse(new String(in, StandardCharsets.ISO_8859_1).replace("\r\n", "").contains("\r"), "no bare CR");
+        HeaderFilter.Message m = HeaderFilter.parse(in);
+        assertEquals("\"tg1other@tegami,\" " + who, m.get("From"), "one address: the signer's");
+        assertEquals("=?UTF-8?B?44GC?= " + who, HeaderFilter.parse(HeaderFilter.incoming(
+                mail("From: =?UTF-8?B?44GC?= <x@y>\n\nb"), signer)).get("From"), "encoded words stay");
+        assertEquals("\"Bob <b@c>\" " + who, HeaderFilter.parse(HeaderFilter.incoming(
+                mail("From: \"Bob <b@c>\" <x@y>\n\nb"), signer)).get("From"));
+    }
+
+    @Test
     void anonymousMailLosesFrom() {
         HeaderFilter.Message m = HeaderFilter.parse(HeaderFilter.incoming(mail("From: me@x\nSubject: s\n\nb"), null));
         assertNull(m.get("From"));
