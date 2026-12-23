@@ -45,6 +45,15 @@ public interface Transport extends AutoCloseable {
     /** Sets the receiver of incoming datagrams. Called from transport threads. */
     void setHandler(DatagramHandler handler);
 
+    /**
+     * The 32-byte Ed25519 seed of this destination's signing key, which also
+     * signs the node record (spec 6.2), or {@code null} if this transport
+     * cannot give it.
+     */
+    default byte[] signingSeed() {
+        return null;
+    }
+
     @Override
     void close();
 }

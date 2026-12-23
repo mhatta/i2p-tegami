@@ -69,6 +69,7 @@ public final class SimNetwork {
         byte[] pub = new Ed25519PrivateKeyParameters(seed).generatePublicKey().getEncoded();
         I2PDestination d = I2PDestination.build(pub, 0, (byte) random.nextInt());
         SimTransport t = new SimTransport(d);
+        t.seed = seed;
         nodes.put(d, t);
         return t;
     }
@@ -133,9 +134,15 @@ public final class SimNetwork {
         private volatile DatagramHandler handler;
         private boolean online = true;
         private boolean closed;
+        private byte[] seed;
 
         private SimTransport(I2PDestination local) {
             this.local = local;
+        }
+
+        @Override
+        public byte[] signingSeed() {
+            return seed.clone();
         }
 
         @Override

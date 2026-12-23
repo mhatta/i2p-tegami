@@ -136,6 +136,13 @@ public final class I2cpTransport implements Transport {
         }
     }
 
+    /** The Ed25519 seed of the destination's signing key (I2P keeps EdDSA private keys as their seed). */
+    @Override
+    public byte[] signingSeed() {
+        byte[] k = session.getPrivateKey().getData();
+        return k.length == 32 ? k.clone() : null;
+    }
+
     /** Connects the session made by {@link #create}; fails if it was closed. */
     public void connect() throws TransportException {
         if (closing) {
