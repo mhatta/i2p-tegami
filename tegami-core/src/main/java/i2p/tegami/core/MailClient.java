@@ -506,28 +506,42 @@ public final class MailClient implements AutoCloseable {
                 deferDeletions(mbx, its, due);
                 return CompletableFuture.completedFuture(null);
             }
-            return deleteNow(mbx, its, at);
+            return deleteNow(mbx, its, at).thenApply(done -> null);
         }
     }
 
-    private CompletableFuture<Void> deleteNow(Bytes32 mbx, List<IndexDeleteRequest.Item> items,
+    /**
+     * Sends {@code D} and {@code X} for {@code items}.
+     *
+     * @return the keys for which at least one node each confirmed both
+     */
+    private CompletableFuture<java.util.Set<Bytes32>> deleteNow(Bytes32 mbx, List<IndexDeleteRequest.Item> items,
             List<List<I2PDestination>> nodes) {
+        java.util.Set<Bytes32> done = java.util.concurrent.ConcurrentHashMap.newKeySet();
         List<CompletableFuture<?>> all = new ArrayList<>();
-        for (int i = 0; i < items.size(); i++) {
-            all.add(dht.deleteEmail(items.get(i).key(), items.get(i).da(),
-                    nodes == null ? List.of() : nodes.get(i)));
-        }
         for (int i = 0; i < items.size(); i += IndexDeleteRequest.MAX_ITEMS) {
-            all.add(dht.deleteIndexEntries(mbx,
-                    List.copyOf(items.subList(i, Math.min(items.size(), i + IndexDeleteRequest.MAX_ITEMS)))));
+            int end = Math.min(items.size(), i + IndexDeleteRequest.MAX_ITEMS);
+            List<IndexDeleteRequest.Item> part = List.copyOf(items.subList(i, end));
+            CompletableFuture<Boolean> index = confirmed(dht.deleteIndexEntries(mbx, part));
+            for (int j = i; j < end; j++) {
+                Bytes32 key = items.get(j).key();
+                all.add(confirmed(dht.deleteEmail(key, items.get(j).da(), nodes == null ? List.of() : nodes.get(j)))
+                        .thenCombine(index, (d, x) -> d && x && done.add(key)));
+            }
         }
-        return CompletableFuture.allOf(all.toArray(new CompletableFuture<?>[0]));
+        return CompletableFuture.allOf(all.toArray(new CompletableFuture<?>[0])).thenApply(v -> done);
+    }
+
+    private static CompletableFuture<Boolean> confirmed(CompletableFuture<Integer> nodes) {
+        return nodes.handle((n, e) -> e == null && n > 0);
     }
 
     // ---- deletions that wait
 
     static final String DEFERRED = "deferred";
     private long deletionDelayMillis;
+    /** The round of deletions under way; several polls start at once and must not each send them. */
+    private CompletableFuture<Void> deleting = CompletableFuture.completedFuture(null);
 
     /** The longest random wait before deleting what was read; 0 deletes at once (default). */
     public synchronized void setDeletionDelay(java.time.Duration max) {
@@ -582,35 +596,37 @@ public final class MailClient implements AutoCloseable {
         scheduler.schedule(Math.max(0, due - scheduler.now()), this::sendDueDeletions);
     }
 
-    /** Sends the deletions whose time has come; those that fail wait for the next check. */
-    CompletableFuture<Void> sendDueDeletions() {
+    /**
+     * Sends the deletions whose time has come. Those nobody confirmed wait for
+     * the next check, until the DHT has dropped the packets by itself.
+     */
+    synchronized CompletableFuture<Void> sendDueDeletions() {
+        if (closed || !deleting.isDone()) {
+            return deleting;
+        }
         long now = scheduler.now();
         Map<Bytes32, List<IndexDeleteRequest.Item>> due = new java.util.LinkedHashMap<>();
-        synchronized (this) {
-            if (closed) {
-                return CompletableFuture.completedFuture(null);
-            }
-            for (Deferred d : readDeferred()) {
-                if (d.due() <= now) {
-                    due.computeIfAbsent(d.mbx(), k -> new ArrayList<>()).add(new IndexDeleteRequest.Item(d.key(), d.da()));
-                }
+        for (Deferred d : readDeferred()) {
+            if (d.due() <= now) {
+                due.computeIfAbsent(d.mbx(), k -> new ArrayList<>()).add(new IndexDeleteRequest.Item(d.key(), d.da()));
             }
         }
         List<CompletableFuture<?>> all = new ArrayList<>();
         for (Map.Entry<Bytes32, List<IndexDeleteRequest.Item>> e : due.entrySet()) {
-            all.add(deleteNow(e.getKey(), e.getValue(), null).thenRun(() -> {
+            all.add(deleteNow(e.getKey(), e.getValue(), null).thenAccept(done -> {
                 synchronized (this) {
                     if (closed) {
                         return;
                     }
                     List<Deferred> rest = readDeferred();
-                    rest.removeIf(d -> d.mbx().equals(e.getKey())
-                            && e.getValue().stream().anyMatch(i -> i.key().equals(d.key())));
+                    rest.removeIf(d -> d.mbx().equals(e.getKey()) && done.contains(d.key())
+                            || d.due() + config.retention().toMillis() <= now);
                     writeDeferred(rest);
                 }
             }));
         }
-        return CompletableFuture.allOf(all.toArray(new CompletableFuture<?>[0])).exceptionally(t -> null);
+        deleting = CompletableFuture.allOf(all.toArray(new CompletableFuture<?>[0])).exceptionally(t -> null);
+        return deleting;
     }
 
     /**

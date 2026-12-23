@@ -84,6 +84,8 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
 
     /** Desktop polling interval ({@code POLL_INTERVAL} is decided in M9 for Android). */
     static final Duration POLL = Duration.ofMinutes(5);
+    /** How often to ask whether sent mail was delivered, if that is turned on. */
+    private static final long DELIVERY_CHECK_MS = 3_600_000;
     static final long RETRY_START_MS = 60_000;
     /** How often to look for peers before publishing a new identity's bundle. */
     static final long PUBLISH_WAIT_MS = 30_000;
@@ -714,10 +716,25 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
             mail = new MailClient(network(), scheduler, store, mailConfig, params, random);
             applyPrivacySettings();
             mail.start(poll);
+            MailClient m = mail;
+            scheduler.schedule(DELIVERY_CHECK_MS, () -> deliveryRound(m));
         } catch (IOException | MailException e) {
             LOG.log(System.Logger.Level.ERROR, "cannot start the mail client", e);
             mail = null;
         }
+    }
+
+    /** Asks about deliveries every hour while {@code m} is the running client. */
+    private void deliveryRound(MailClient m) {
+        Folders f;
+        synchronized (this) {
+            if (closed || mail != m || folders == null) {
+                return;
+            }
+            f = folders;
+        }
+        checkDeliveries(m, f);
+        scheduler.schedule(DELIVERY_CHECK_MS, () -> deliveryRound(m));
     }
 
     synchronized void lock() {

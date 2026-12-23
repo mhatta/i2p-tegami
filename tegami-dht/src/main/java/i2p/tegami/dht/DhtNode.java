@@ -635,31 +635,35 @@ public final class DhtNode implements AutoCloseable, MailNetwork {
     /**
      * Sends {@code D} to the {@code k} nodes closest to {@code key} (spec 9.5).
      *
-     * @return how many confirmed the deletion (status 0) within {@code findTimeout}; the
+     * @return how many other nodes no longer hold it (status 0 or 2) within {@code findTimeout}; the
      *         other requests go on
      */
     public CompletableFuture<Integer> deleteEmail(Bytes32 key, Bytes32 da) {
         return findClosest(key).thenCompose(nodes -> deleteEmail(key, da, nodes));
     }
 
-    /** As {@link #deleteEmail(Bytes32, Bytes32)}, on nodes a retrieval has just found. */
+    /** As {@link #deleteEmail(Bytes32, Bytes32)}, on nodes a retrieval has just found; looks them up if empty. */
     public CompletableFuture<Integer> deleteEmail(Bytes32 key, Bytes32 da, List<I2PDestination> nodes) {
+        if (nodes.isEmpty()) {
+            return findClosest(key).thenCompose(ns -> ns.isEmpty() ? CompletableFuture.completedFuture(0)
+                    : deleteEmail(key, da, ns));
+        }
         List<CompletableFuture<Status>> fs = new ArrayList<>();
         for (I2PDestination n : nodes) {
             if (n.equals(self)) {
-                fs.add(CompletableFuture.completedFuture(storage.deleteEmail(key, da, scheduler.now())));
+                storage.deleteEmail(key, da, scheduler.now());
             } else {
                 fs.add(askQuietly(n, cid -> new EmailDeleteRequest(cid, key, da))
                         .thenApply(r -> r == null ? null : r.status()));
             }
         }
-        return within(fs).thenApply(DhtNode::successes);
+        return within(fs).thenApply(DhtNode::gone);
     }
 
     /**
      * Sends {@code X} to the {@code k} nodes closest to {@code mbx} (spec 9.5).
      *
-     * @return how many confirmed the deletion (status 0) within {@code findTimeout}; the
+     * @return how many other nodes no longer hold it (status 0 or 2) within {@code findTimeout}; the
      *         other requests go on
      */
     public CompletableFuture<Integer> deleteIndexEntries(Bytes32 mbx, List<IndexDeleteRequest.Item> items) {
@@ -667,21 +671,21 @@ public final class DhtNode implements AutoCloseable, MailNetwork {
             List<CompletableFuture<Status>> fs = new ArrayList<>();
             for (I2PDestination n : nodes) {
                 if (n.equals(self)) {
-                    fs.add(CompletableFuture.completedFuture(
-                            storage.deleteIndexEntries(mbx, items, scheduler.now())));
+                    storage.deleteIndexEntries(mbx, items, scheduler.now());
                 } else {
                     fs.add(askQuietly(n, cid -> new IndexDeleteRequest(cid, mbx, items))
                             .thenApply(r -> r == null ? null : r.status()));
                 }
             }
-            return within(fs).thenApply(DhtNode::successes);
+            return within(fs).thenApply(DhtNode::gone);
         });
     }
 
-    private static int successes(List<Status> statuses) {
+    /** How many of the nodes asked no longer hold what was to be deleted: deleted now, or not there. */
+    private static int gone(List<Status> statuses) {
         int n = 0;
         for (Status s : statuses) {
-            if (s == Status.SUCCESS) {
+            if (s == Status.SUCCESS || s == Status.NO_DATA) {
                 n++;
             }
         }

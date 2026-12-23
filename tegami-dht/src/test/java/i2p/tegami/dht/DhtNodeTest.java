@@ -97,7 +97,9 @@ class DhtNodeTest {
         assertEquals(m.key(), got.orElseThrow().key());
         assertEquals(Optional.empty(), sim.await(ns.get(17).dht().retrieveEmail(Bytes32.random(R))));
 
-        assertEquals(20, sim.await(ns.get(9).dht().deleteEmail(m.key(), m.da())));
+        // every other holder confirms; its own copy, if it is one of the closest, is not counted
+        int self = sim.trueClosest(m.key(), 20).contains(ns.get(9).destination()) ? 1 : 0;
+        assertEquals(20 - self, sim.await(ns.get(9).dht().deleteEmail(m.key(), m.da())));
         assertEquals(Optional.empty(), sim.await(ns.get(17).dht().retrieveEmail(m.key())));
         Optional<DeletionInfo.Entry> del = sim.await(ns.get(4).dht().queryDeletion(m.key(), m.packet().dv()));
         assertEquals(m.da(), del.orElseThrow().da());
@@ -121,7 +123,8 @@ class DhtNodeTest {
         assertEquals(mails.get(4).key(), got.get(0).key(), "newest first");
         int confirmed = sim.await(ns.get(20).dht().deleteIndexEntries(mbx,
                 List.of(new IndexDeleteRequest.Item(mails.get(0).key(), mails.get(0).da()))));
-        assertEquals(20, confirmed);
+        int self = sim.trueClosest(mbx, 20).contains(ns.get(20).destination()) ? 1 : 0;
+        assertEquals(20 - self, confirmed, "all the others");
         assertEquals(4, sim.await(ns.get(20).dht().retrieveIndex(mbx)).size());
     }
 
@@ -166,7 +169,9 @@ class DhtNodeTest {
         DhtNode.StoreResult r = sim.await(from.dht().storeTracked(b2).all());
         long second = from.messenger().stats().sent() - s1;
         assertTrue(r.ok());
-        assertEquals(r.nodes() - 1, second, "only the stores, no lookup (the node itself is one of them)");
+        // the node itself may be one of the closest; it stores without a request
+        int self = sim.trueClosest(b2.bkey(), 20).contains(from.destination()) ? 1 : 0;
+        assertEquals(r.nodes() - self, second, "only the stores, no lookup");
         assertTrue(first > second, first + " then " + second);
     }
 

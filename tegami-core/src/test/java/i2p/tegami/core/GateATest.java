@@ -291,4 +291,33 @@ class GateATest {
         net.run(7 * HOUR);
         assertTrue(net.await(alice.delivered(r.keys(), r.dvs())), "deleted within six hours: delivered");
     }
+
+    @Test
+    void deletionsThatWaitRemoveTheMailItselfAndAreRepeatedWhenNobodyAnswers() throws Exception {
+        MailNet net = new MailNet(NetworkConditions.PERFECT, 24, 20, MailConfig.DEFAULT);
+        MailClient alice = net.client(tmp.resolve("alice"), 0);
+        MailClient bob = net.client(tmp.resolve("bob"), 1);
+        bob.setDeletionDelay(java.time.Duration.ofHours(6));
+        Identity a = alice.createIdentity("Alice");
+        Identity b = bob.createIdentity("Bob");
+        net.await(alice.publishBundle(a));
+        net.await(bob.publishBundle(b));
+        MailClient.SendResult r = net.await(alice.send(a, b.address(), text("x", "y"), true));
+        assertEquals(1, net.await(bob.poll(b)).size());
+        assertTrue(holders(net, r) > 0);
+
+        // Bob's node is cut off when the time comes: nothing is deleted elsewhere
+        net.transports.get(1).setOnline(false);
+        net.run(7 * HOUR);
+        assertTrue(holders(net, r) > 0);
+        net.transports.get(1).setOnline(true);
+        net.run(HOUR);
+        net.await(bob.poll(b));
+        net.run(60_000);
+        assertEquals(0, holders(net, r), "the Email packets are gone, not only the Index entries");
+    }
+
+    private static long holders(MailNet net, MailClient.SendResult r) {
+        return net.stores.stream().filter(n -> r.keys().stream().anyMatch(k -> n.emailMeta(k) != null)).count();
+    }
 }

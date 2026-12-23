@@ -472,14 +472,11 @@ class EngineTest {
         assertTrue(s.runUntil(() -> !list(ok(b, "GET", "/messages", qb, null)).isEmpty(), 3_600_000));
         ok(b, "POST", "/settings", null, body("autoLockMinutes", 0));
         ok(a, "POST", "/settings", null, body("autoLockMinutes", 0));
-        ok(a, "POST", "/check", null, body());
-        s.runUntil(() -> false, 600_000);
         assertNull(list(ok(a, "GET", "/sent", null, null)).get(0).get("delivered"),
                 "Bob waits up to six hours before deleting");
-        s.advance(7 * 3_600_000L);
-        ok(a, "POST", "/check", null, body());
+        // asked every hour without a check by hand; a lost request is made up for by the next
         assertTrue(s.runUntil(() -> list(ok(a, "GET", "/sent", null, null)).get(0).get("delivered") != null,
-                3_600_000), "delivered once Bob deleted it");
+                24 * 3_600_000L), "delivered once Bob deleted it");
     }
 
     /** A line-based test client that turns to TLS and trusts any certificate. */

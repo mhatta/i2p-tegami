@@ -47,6 +47,8 @@ final class MailNet {
     final VirtualScheduler scheduler = new VirtualScheduler(1_797_400_000_000L);
     final SimNetwork net;
     final List<DhtNode> nodes = new ArrayList<>();
+    /** What each node stores. */
+    final List<MemoryPacketStore> stores = new ArrayList<>();
     final MailConfig config;
     /** Virtual time the last {@link #await} took. */
     long lastWait;
@@ -65,7 +67,9 @@ final class MailNet {
             transports.add(t);
             Messenger m = new Messenger(t, scheduler, P, R, RateLimits.DEFAULT,
                     Messenger.DEFAULT_TIMEOUT, Messenger.DEFAULT_MAX_PENDING);
-            DhtNode d = new DhtNode(m, scheduler, new MemoryPacketStore(), dhtConfig, P,
+            MemoryPacketStore store = new MemoryPacketStore();
+            stores.add(store);
+            DhtNode d = new DhtNode(m, scheduler, store, dhtConfig, P,
                     new Random(random.nextLong()), () -> null);
             nodes.add(d);
             if (i < 3) {
