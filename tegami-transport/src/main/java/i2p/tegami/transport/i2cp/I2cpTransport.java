@@ -25,8 +25,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -184,14 +182,7 @@ public final class I2cpTransport implements Transport {
         if (dir != null) {
             Files.createDirectories(dir);
         }
-        Path tmp = keyFile.resolveSibling(keyFile.getFileName() + ".tmp");
-        Files.write(tmp, out.toByteArray());
-        try {
-            Files.setPosixFilePermissions(tmp, PosixFilePermissions.fromString("rw-------"));
-        } catch (UnsupportedOperationException e) {
-            // not POSIX
-        }
-        Files.move(tmp, keyFile, StandardCopyOption.ATOMIC_MOVE);
+        i2p.tegami.crypto.PrivateFile.write(keyFile, out.toByteArray());
     }
 
     @Override
