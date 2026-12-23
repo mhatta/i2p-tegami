@@ -171,4 +171,17 @@ class NodeDaemonTest {
         assertEquals("{\"a\":[1,true,null,\"x\\\"y\\n\\u0001\"]}",
                 Json.of(Map.of("a", java.util.Arrays.asList(1, true, null, "x\"y\n\u0001"))));
     }
+
+    @Test
+    void adminServerKnowsItsOwnHostNames() {
+        // L5 of the M6 audit: DNS rebinding sends the attacker's name
+        for (String h : new String[] {"127.0.0.1", "127.0.0.1:7673", "localhost", "LOCALHOST:7673", "[::1]",
+            "[::1]:7673"}) {
+            org.junit.jupiter.api.Assertions.assertTrue(AdminServer.localHost(h), h);
+        }
+        for (String h : new String[] {null, "", "evil.example", "evil.example:7673", "127.0.0.1.evil.example",
+            "[::2]", "localhost.evil"}) {
+            org.junit.jupiter.api.Assertions.assertFalse(AdminServer.localHost(h), String.valueOf(h));
+        }
+    }
 }

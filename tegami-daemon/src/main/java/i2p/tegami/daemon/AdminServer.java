@@ -87,11 +87,30 @@ final class AdminServer implements AutoCloseable {
         return server.getAddress().getPort();
     }
 
+    /** Whether a Host header names this computer: 127.0.0.1, [::1] or localhost, with any port. */
+    static boolean localHost(String host) {
+        if (host == null) {
+            return false;
+        }
+        String h = host.trim().toLowerCase(java.util.Locale.ROOT);
+        if (h.startsWith("[")) {
+            int end = h.indexOf(']');
+            return end > 0 && h.substring(1, end).equals("::1") && (end + 1 == h.length() || h.charAt(end + 1) == ':');
+        }
+        int colon = h.indexOf(':');
+        String name = colon < 0 ? h : h.substring(0, colon);
+        return name.equals("127.0.0.1") || name.equals("localhost");
+    }
+
     private static void answer(HttpExchange x, String path, Supplier<String> body) throws IOException {
         try (x) {
             int code;
             byte[] out;
-            if (!"GET".equals(x.getRequestMethod())) {
+            if (!localHost(x.getRequestHeaders().getFirst("Host"))) {
+                // a web page whose name was pointed at 127.0.0.1 (DNS rebinding) sends its own name
+                code = 421;
+                out = "{\"error\":\"use 127.0.0.1 or localhost\"}".getBytes(StandardCharsets.UTF_8);
+            } else if (!"GET".equals(x.getRequestMethod())) {
                 code = 405;
                 out = "{\"error\":\"GET only\"}".getBytes(StandardCharsets.UTF_8);
             } else if (!x.getRequestURI().getPath().equals(path)) {
