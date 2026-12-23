@@ -99,6 +99,20 @@ final class Folders {
         write(SETTINGS, s);
     }
 
+    /** A setting by name, or {@code dflt} if it was never set. */
+    @SuppressWarnings("unchecked")
+    synchronized Object setting(String name, Object dflt) throws IOException {
+        Object v = ((Map<String, Object>) read(SETTINGS, Map.of())).get(name);
+        return v == null ? dflt : v;
+    }
+
+    @SuppressWarnings("unchecked")
+    synchronized void setSetting(String name, Object value) throws IOException {
+        Map<String, Object> s = new LinkedHashMap<>((Map<String, Object>) read(SETTINGS, Map.of()));
+        s.put(name, value);
+        write(SETTINGS, s);
+    }
+
     // ---- mail programs
 
     /** The IMAP bookkeeping of an identity (UIDs, Trash); see MailGateway. */

@@ -177,6 +177,122 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
         scheduler.schedule(IDLE_CHECK_MS, this::lockWhenIdle);
     }
 
+    // ---- relays and the other privacy settings (M7)
+
+    /** {@code relays}: through relays when enough are known, else directly (default). */
+    static final String RELAYS_AUTO = "auto";
+    /** {@code relays}: through relays only; nothing is sent while too few are known. */
+    static final String RELAYS_ALWAYS = "always";
+    /** {@code relays}: directly, as before M7. */
+    static final String RELAYS_OFF = "off";
+    /** How long a received mail may stay in the DHT before it is deleted, at random up to this (spec 9.8). */
+    static final java.time.Duration DELETION_DELAY = java.time.Duration.ofHours(6);
+
+    private volatile String relayMode = RELAYS_AUTO;
+    private volatile boolean confirmDelivery;
+    private i2p.tegami.dht.RelayedNetwork network;
+
+    /** The network the mail client uses: through this node's relays, as the settings say. */
+    private synchronized i2p.tegami.dht.MailNetwork network() {
+        if (network == null || network.relays() != node.relays()) {
+            network = new i2p.tegami.dht.RelayedNetwork(node.dht(), node.relays(),
+                    () -> !RELAYS_OFF.equals(relayMode), () -> RELAYS_AUTO.equals(relayMode));
+        }
+        return network;
+    }
+
+    /** Reads the privacy settings and applies them to the mail client. */
+    private synchronized void applyPrivacySettings() {
+        try {
+            Folders f = folders;
+            relayMode = (String) f.setting("relays", RELAYS_AUTO);
+            confirmDelivery = Boolean.TRUE.equals(f.setting("confirmDelivery", false));
+            if (mail != null) {
+                mail.setDeletionDelay(Boolean.FALSE.equals(f.setting("delayDeletions", true))
+                        ? java.time.Duration.ZERO : DELETION_DELAY);
+            }
+        } catch (IOException | RuntimeException e) {
+            LOG.log(System.Logger.Level.WARNING, "cannot read the privacy settings; using the defaults", e);
+        }
+    }
+
+    Map<String, Object> setPrivacy(Map<String, Object> j) throws IOException {
+        Folders f = folders();
+        if (j.containsKey("relays")) {
+            Object m = j.get("relays");
+            if (!RELAYS_AUTO.equals(m) && !RELAYS_ALWAYS.equals(m) && !RELAYS_OFF.equals(m)) {
+                throw new ApiException(400, "relays is auto, always or off");
+            }
+            f.setSetting("relays", m);
+        }
+        for (String k : new String[] {"delayDeletions", "confirmDelivery"}) {
+            if (j.containsKey(k)) {
+                if (!(j.get(k) instanceof Boolean b)) {
+                    throw new ApiException(400, k + " must be true or false");
+                }
+                f.setSetting(k, b);
+            }
+        }
+        applyPrivacySettings();
+        return settings();
+    }
+
+    /** What the screen shows of the relays. */
+    synchronized Map<String, Object> relayStatus() {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("mode", relayMode);
+        m.put("known", node == null ? 0 : node.relays().known());
+        m.put("needed", i2p.tegami.dht.Relays.Settings.DEFAULT.needed());
+        m.put("inUse", network != null && network.relayed());
+        m.put("relaying", node != null && node.dht().relaying());
+        return m;
+    }
+
+    /**
+     * Asks, for mail sent with delivery confirmation, whether the recipient
+     * has deleted every fragment, that is, received it (spec 9.8); through
+     * relays as the rest. Mail older than the retention is no longer asked about.
+     */
+    private void checkDeliveries(MailClient m, Folders f) {
+        long now = scheduler.now();
+        try {
+            for (String id : f.sentIds()) {
+                Map<String, Object> rec = f.sent(id);
+                if (rec == null || !(rec.get("confirmKeys") instanceof List<?> keys) || rec.containsKey("delivered")
+                        || !(rec.get("time") instanceof Number t)
+                        || now - t.longValue() > i2p.tegami.protocol.Protocol.RETENTION.toMillis()) {
+                    continue;
+                }
+                List<Bytes32> ks = new ArrayList<>();
+                List<Bytes32> dvs = new ArrayList<>();
+                for (Object k : keys) {
+                    ks.add(Bytes32.fromHex((String) k));
+                }
+                for (Object d : (List<?>) rec.get("confirmDvs")) {
+                    dvs.add(Bytes32.fromHex((String) d));
+                }
+                m.delivered(ks, dvs).thenAccept(ok -> {
+                    if (!ok || folders != f) {
+                        return;
+                    }
+                    synchronized (this) {
+                        try {
+                            Map<String, Object> r = f.sent(id);
+                            if (r != null) {
+                                r.put("delivered", scheduler.now());
+                                f.putSent(id, r);
+                            }
+                        } catch (IOException e) {
+                            LOG.log(System.Logger.Level.WARNING, "cannot record a delivery", e);
+                        }
+                    }
+                });
+            }
+        } catch (IOException | RuntimeException e) {
+            LOG.log(System.Logger.Level.WARNING, "cannot check deliveries", e);
+        }
+    }
+
     // ---- mail programs (spec 11)
 
     /** Plugin configuration keys of the local SMTP and IMAP ports; 0 turns a server off. */
@@ -537,6 +653,7 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
         m.put("checking", !checking.isDone());
         s.put("mail", m);
         s.put("sendRate", sendRate);
+        s.put("relays", relayStatus());
         return s;
     }
 
@@ -594,7 +711,8 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
             return;
         }
         try {
-            mail = new MailClient(node.dht(), scheduler, store, mailConfig, params, random);
+            mail = new MailClient(network(), scheduler, store, mailConfig, params, random);
+            applyPrivacySettings();
             mail.start(poll);
         } catch (IOException | MailException e) {
             LOG.log(System.Logger.Level.ERROR, "cannot start the mail client", e);
@@ -812,6 +930,7 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
             checking = java.util.concurrent.CompletableFuture.allOf(
                     fs.toArray(new java.util.concurrent.CompletableFuture<?>[0]));
         }
+        checkDeliveries(m, folders());
     }
 
     synchronized boolean checking() {
@@ -1002,6 +1121,11 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
         } else {
             rec.put("fragments", r.fragments());
             rec.put("privateMailbox", r.privateMailbox());
+            if (confirmDelivery && !r.keys().isEmpty()) {
+                // what the sender needs to ask for deletion records later (spec 9.8)
+                rec.put("confirmKeys", r.keys().stream().map(Bytes32::toHex).toList());
+                rec.put("confirmDvs", r.dvs().stream().map(Bytes32::toHex).toList());
+            }
             dropContentUnlessKept(rec, f);
         }
         try {
@@ -1024,7 +1148,13 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
 
     Map<String, Object> settings() throws IOException {
         Folders f = folders();
-        return Map.of("keepSentContent", f.keepSentContent(), "autoLockMinutes", f.autoLockMinutes());
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("keepSentContent", f.keepSentContent());
+        m.put("autoLockMinutes", f.autoLockMinutes());
+        m.put("relays", f.setting("relays", RELAYS_AUTO));
+        m.put("delayDeletions", f.setting("delayDeletions", true));
+        m.put("confirmDelivery", f.setting("confirmDelivery", false));
+        return m;
     }
 
     /**

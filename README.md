@@ -29,14 +29,16 @@ whom. The protocol has not been reviewed; do not rely on it.
 The protocol specification (draft, in Japanese) is maintained alongside this
 repository; this code is its reference implementation.
 
-## What it hides, for now
+## What it hides
 
-Mail is end-to-end encrypted, and I2P hides your IP address. Until relays
-come (M7), though, a node fetches and deletes its mail from the storage
-nodes directly, from its own I2P destination: the storage nodes can see
-which mailboxes that destination reads, and when, though not what the
-mail says, and they can link the identities kept on one node. The plugin
-says so when it is first set up.
+Mail is end-to-end encrypted, and I2P hides your IP address. Since M7 a
+node also sends its stores, reads and deletions through relays, other
+Tegami nodes, so that the storage nodes do not see which destination reads
+which mailbox (docs/milestones/m7.md). This needs enough relays: while too
+few are known, as on a young network, the plugin by default goes directly,
+and then the storage nodes can see which mailboxes this router's Tegami
+destination reads, and when. Settings → Privacy shows which is the case,
+and can require relays. The setup screen says so too.
 
 ## Modules
 
@@ -52,10 +54,10 @@ says so when it is first set up.
 | `tegami-plugin` | I2P router plugin: JSON API and web interface in the router console | M6, M8 |
 | `tegami-testvectors` | Generator for the specification's test vectors | M0, M1 |
 
-Later milestones add relays and an Android app. To run a node, see
+A later milestone adds an Android app. To run a node, see
 docs/milestones/m5.md; to build, sign and install the plugin,
-docs/milestones/m6.md; to read and send Tegami mail with a mail program,
-docs/milestones/m8.md.
+docs/milestones/m6.md; on relays, docs/milestones/m7.md; to read and send
+Tegami mail with a mail program, docs/milestones/m8.md.
 
 ## Building
 

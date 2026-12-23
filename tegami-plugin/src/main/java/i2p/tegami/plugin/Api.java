@@ -60,7 +60,8 @@ import i2p.tegami.crypto.InvalidAddressException;
  * GET  /mailservers                    SMTP and IMAP ports, certificate fingerprint, error
  * GET  /apppasswords   POST /apppasswords {identity, label} (the password, once)
  * POST /apppasswords/delete {id}
- * GET  /settings   POST /settings {keepSentContent?, forgetOld?, autoLockMinutes?}
+ * GET  /settings   POST /settings {keepSentContent?, forgetOld?, autoLockMinutes?, relays?,
+ *     delayDeletions?, confirmDelivery?}
  * A request with {@code background=1} in its query does not count as activity for the auto-lock.
  * </pre>
  */
@@ -224,12 +225,16 @@ final class Api {
                         }
                         result = engine.setAutoLockMinutes(n.intValue());
                     }
+                    if (j.containsKey("relays") || j.containsKey("delayDeletions") || j.containsKey("confirmDelivery")) {
+                        result = engine.setPrivacy(j);
+                    }
                     if (j.containsKey("keepSentContent")) {
                         if (!(j.get("keepSentContent") instanceof Boolean keep)) {
                             throw new ApiException(400, "keepSentContent must be true or false");
                         }
                         result = engine.setKeepSentContent(keep, Boolean.TRUE.equals(j.get("forgetOld")));
-                    } else if (!j.containsKey("autoLockMinutes")) {
+                    } else if (!j.containsKey("autoLockMinutes") && !j.containsKey("relays")
+                            && !j.containsKey("delayDeletions") && !j.containsKey("confirmDelivery")) {
                         throw new ApiException(400, "nothing to set");
                     }
                     result = engine.settings();

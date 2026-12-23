@@ -72,6 +72,7 @@ td.addr, .addr { font-family: ui-monospace, monospace; font-size: 12px; }
 .ident-card .addr { word-break: break-all; margin: 6px 0; user-select: all; }
 .status-sent { color: var(--ok); }
 .status-failed { color: var(--danger); }
+.status-delivered { color: var(--ok); font-weight: 600; }
 .status-sending { color: var(--warn); }
 @media (max-width: 700px) {
   #app { flex-direction: column; }

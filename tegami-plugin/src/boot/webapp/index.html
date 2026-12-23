@@ -26,11 +26,11 @@
       recover it for you.</p>
     <div class="notice-box">
       <p><strong>What Tegami hides, and what it does not yet.</strong> Mail is end-to-end encrypted,
-        and I2P hides your IP address. But this version fetches and deletes mail from the storage
-        nodes directly, from this router's Tegami destination: the storage nodes can see which of your
-        mailboxes that destination reads, and when, though not what the mail says. A later version
-        sends these requests through relays. Until then, do not count on Tegami to keep two of your
-        identities from being linked to each other by the storage nodes.</p>
+        and I2P hides your IP address. Tegami also sends its requests to the storage nodes through relays,
+        other Tegami routers, so that the storage nodes do not see which of your mailboxes this router reads.
+        But while too few relays are known, as on a young network, it goes directly, and then the storage
+        nodes can see which mailboxes this router reads, and when, though not what the mail says.
+        Settings → Privacy shows which is the case, and can require relays.</p>
     </div>
     <form id="setup-form">
       <label>Password <input type="password" name="password" minlength="8" required autocomplete="new-password"></label>
@@ -150,6 +150,27 @@
           without use</label>
         <p class="muted">While Tegami is locked it does not fetch mail; the storage nodes keep it for
           100 days. A mail program logged in through IMAP keeps it in use.</p>
+
+        <h3>Privacy</h3>
+        <label>Relays
+          <select id="s-relays">
+            <option value="auto">through relays when there are enough of them</option>
+            <option value="always">always through relays (nothing is sent while there are too few)</option>
+            <option value="off">off: directly from this router</option>
+          </select></label>
+        <p class="muted" id="s-relays-status"></p>
+        <p class="muted">Through relays, the storage nodes do not see which destination stores, reads or deletes
+          mail: two relays carry each request, and two more bring the answer back, so that none of them sees both
+          who asks and what. It is slower, by a few seconds a request.</p>
+        <label class="check"><input type="checkbox" id="s-delay-deletions">
+          Wait a while before deleting mail from the network after reading it</label>
+        <p class="muted">Mail read is deleted from the storage nodes at a random time up to six hours later, so
+          that the time of the deletion does not tell the sender when you were online.</p>
+        <label class="check"><input type="checkbox" id="s-confirm">
+          Show when mail I send has been delivered</label>
+        <p class="muted">Tegami then asks the network now and then whether the recipient has deleted your mail,
+          which happens after they read it. The recipient's Tegami delays that deletion by up to six hours, but
+          you still learn roughly when they were online; they learn nothing of it.</p>
 
         <h3>Mail programs</h3>
         <p class="muted">A mail program such as Thunderbird can read and send Tegami mail on this

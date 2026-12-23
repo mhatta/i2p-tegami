@@ -442,6 +442,46 @@ class EngineTest {
         assertTrue(again.say("2 LOGIN " + bob + "@tegami " + pwB).until("2 ").contains("2 NO"), "withdrawn");
     }
 
+    @Test
+    void deliveryIsShownOnceTheRecipientHasDeletedTheMail() throws Exception {
+        // M7: confirmation of delivery (off by default), and deletions that wait
+        a = engine("a", "");
+        String destA = Files.readString(tmp.resolve("a/node/destination.txt"));
+        b = engine("b", destA);
+        assertTrue(s.runUntil(() -> peers(a) > 0 && peers(b) > 0, 600_000));
+        ok(a, "POST", "/setup", null, body("password", "correct horse"));
+        ok(b, "POST", "/setup", null, body("password", "battery staple"));
+        Map<String, Object> st = map(ok(a, "GET", "/settings", null, null));
+        assertEquals("auto", st.get("relays"));
+        assertEquals(true, st.get("delayDeletions"));
+        assertEquals(false, st.get("confirmDelivery"));
+        assertEquals(400, call(a, "POST", "/settings", null, body("relays", "sometimes"), true)[0]);
+        ok(a, "POST", "/settings", null, body("confirmDelivery", true));
+        Map<String, Object> relays = map(map(call(a, "GET", "/status", null, null, false)[1]).get("relays"));
+        assertEquals(false, relays.get("inUse"), "two nodes are too few relays: directly");
+        assertEquals(true, relays.get("relaying"));
+
+        String alice = (String) map(ok(a, "POST", "/identities", null, body("name", "Alice"))).get("address");
+        String bob = (String) map(ok(b, "POST", "/identities", null, body("name", "Bob"))).get("address");
+        assertTrue(s.runUntil(() -> published(a) && published(b), 3_600_000));
+        ok(a, "POST", "/send", null, body("identity", alice, "to", bob, "subject", "x", "text", "y", "signed", true));
+        assertTrue(s.runUntil(() -> "sent".equals(list(ok(a, "GET", "/sent", null, null)).get(0).get("status")),
+                3_600_000));
+        ok(b, "POST", "/check", null, body());
+        String qb = "identity=" + bob;
+        assertTrue(s.runUntil(() -> !list(ok(b, "GET", "/messages", qb, null)).isEmpty(), 3_600_000));
+        ok(b, "POST", "/settings", null, body("autoLockMinutes", 0));
+        ok(a, "POST", "/settings", null, body("autoLockMinutes", 0));
+        ok(a, "POST", "/check", null, body());
+        s.runUntil(() -> false, 600_000);
+        assertNull(list(ok(a, "GET", "/sent", null, null)).get(0).get("delivered"),
+                "Bob waits up to six hours before deleting");
+        s.advance(7 * 3_600_000L);
+        ok(a, "POST", "/check", null, body());
+        assertTrue(s.runUntil(() -> list(ok(a, "GET", "/sent", null, null)).get(0).get("delivered") != null,
+                3_600_000), "delivered once Bob deleted it");
+    }
+
     /** A line-based test client that turns to TLS and trusts any certificate. */
     static final class Line {
         java.net.Socket sock;

@@ -313,6 +313,13 @@ async function showSettings() {
   const s = await api('GET', '/settings');
   $('s-keep-sent').checked = s.keepSentContent;
   $('s-autolock').value = String(s.autoLockMinutes);
+  $('s-relays').value = s.relays;
+  $('s-delay-deletions').checked = s.delayDeletions;
+  $('s-confirm').checked = s.confirmDelivery;
+  const r = (await refreshStatus()).relays;
+  $('s-relays-status').textContent = r.mode === 'off' ? 'Relays are off.'
+    : (r.inUse ? 'In use: ' : 'Not in use yet: ') + r.known + ' relays known, ' + r.needed + ' needed.'
+      + (r.relaying ? ' This router relays for others too.' : '');
   $('mp-new').hidden = true;
   await showMailPrograms();
 }
@@ -390,7 +397,8 @@ async function showSent() {
     el('td', { title: s.to }, nameOf(s.to) || short(s.to)),
     el('td', null, s.subject || '(no subject)'),
     el('td', null, when(s.time)),
-    el('td', { class: 'status-' + s.status, title: s.error || '' }, s.status + (s.error ? ': ' + s.error : '')),
+    el('td', { class: 'status-' + (s.delivered ? 'delivered' : s.status), title: s.error || '' },
+      s.delivered ? 'delivered ' + when(s.delivered) : s.status + (s.error ? ': ' + s.error : '')),
     el('td', null, s.status === 'failed'
       ? el('button', { class: 'quiet', onclick: async () => { await api('POST', '/sent/retry', { id: s.id }); showSent(); } }, 'Send again')
       : null, ' ',
@@ -546,6 +554,16 @@ function wire() {
       err.textContent = ex.message;
     }
   });
+  const privacy = (key, value, done) => api('POST', '/settings', { [key]: value })
+    .then(() => { notice(done); showSettings(); })
+    .catch((err) => { notice(err.message); showSettings(); });
+  $('s-relays').addEventListener('change', (e) => privacy('relays', e.target.value,
+    { auto: 'Mail goes through relays when enough are known.', always: 'Mail goes through relays only.',
+      off: 'Mail goes directly from this router.' }[e.target.value]));
+  $('s-delay-deletions').addEventListener('change', (e) => privacy('delayDeletions', e.target.checked,
+    e.target.checked ? 'Deletions wait up to six hours.' : 'Mail read is deleted from the network at once.'));
+  $('s-confirm').addEventListener('change', (e) => privacy('confirmDelivery', e.target.checked,
+    e.target.checked ? 'Mail you send from now on shows when it is delivered.' : 'Delivery is no longer asked about.'));
   $('s-autolock').addEventListener('change', async (e) => {
     try {
       const s = await api('POST', '/settings', { autoLockMinutes: Number(e.target.value) });
