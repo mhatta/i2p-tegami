@@ -139,7 +139,7 @@ public final class Generator {
         md.table("label", "H(label, 616263)");
         for (String label : List.of(Labels.ADDR, Labels.CHK, Labels.BUNDLE, Labels.KEMID, Labels.MAIL,
                 Labels.EMAIL_KEY, Labels.DV, Labels.MSG, Labels.MBX_PUB, Labels.MBX_PAIR, Labels.NODE, Labels.RELAY,
-                Labels.RET, Labels.RET_LAYER, Labels.POW, Labels.STORE)) {
+                Labels.RET, Labels.RET_LAYER, Labels.POW, Labels.STORE, Labels.STORE_NAME, Labels.STORE_INDEX)) {
             byte[] h = Hashes.h(label, x);
             list.add(Json.obj().put("label", label).put("x", toHex(x)).put("h", toHex(h)));
             md.row("`" + label + "`", Markdown.code(h));
@@ -352,7 +352,11 @@ public final class Generator {
         byte[] fsalt = input("store/fsalt", StoreCipher.FSALT_SIZE);
         byte[] pt = Bytes.utf8("Tegami stored file");
         byte[] fk = Hkdf.key(mk.bytes(), fsalt, Labels.STORE);
-        byte[] file = StoreCipher.encryptDerand(mk, fsalt, pt);
+        String name = "mail/example";
+        byte[] ik = Hkdf.key(mk.bytes(), new byte[0], Labels.STORE_INDEX);
+        byte[] nk = Hkdf.key(mk.bytes(), fsalt, Labels.STORE_NAME);
+        String fname = StoreCipher.diskName(mk, name);
+        byte[] file = StoreCipher.encryptDerand(mk, name, fsalt, pt);
 
         root.put("store", Json.obj()
                 .put("password", new String(password, StandardCharsets.UTF_8))
@@ -364,6 +368,10 @@ public final class Generator {
                 .put("mk", toHex(mk.bytes()))
                 .put("fsalt", toHex(fsalt))
                 .put("plaintext", toHex(pt))
+                .put("name", name)
+                .put("ik", toHex(ik))
+                .put("fname", fname)
+                .put("nk", toHex(nk))
                 .put("fk", toHex(fk))
                 .put("file", toHex(file)));
 
@@ -373,6 +381,10 @@ public final class Generator {
         md.row("`derivparams`", Markdown.code(params.encode()));
         md.row("`MK`", Markdown.code(mk.bytes()));
         md.row("`FSALT`", Markdown.code(fsalt));
+        md.row("name", "`" + name + "`");
+        md.row("`IK`", Markdown.code(ik));
+        md.row("`FNAME`", "`" + fname + "`");
+        md.row("`NK`", Markdown.code(nk));
         md.row("`FK`", Markdown.code(fk));
         md.row("plaintext", Markdown.code(pt));
         md.row("file", Markdown.code(file));

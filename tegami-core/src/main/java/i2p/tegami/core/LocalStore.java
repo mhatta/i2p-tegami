@@ -20,12 +20,16 @@
 package i2p.tegami.core;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.DirectoryNotEmptyException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.FileTime;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.TreeSet;
 import java.util.stream.Stream;
 
 import i2p.tegami.crypto.DecryptionException;
@@ -41,20 +45,30 @@ import i2p.tegami.crypto.store.StoreCipher;
  * <pre>
  * dir/derivparams         Argon2id parameters, not encrypted (10.1); absent without a password
  * dir/state               identities, keys, contacts, poll state ({@link MailState})
- * dir/mail/NAME           received messages
- * dir/pending/NAME        fragments of messages not yet complete
+ * dir/files/HEX           every other file, under a name that says nothing (10.2)
  * </pre>
  *
- * A file is replaced by writing a new one and renaming it over the old one,
- * so no old version is left behind (10.3). Not thread safe.
+ * Inside the program files have names such as {@code mail/OWNER_MSID}. On
+ * the disk they are {@code HMAC(name)}, all in one directory, so that
+ * without the password one sees how many files there are, their sizes and
+ * times, but not whose mail it is or which files are mail. The names are
+ * read from the files' headers when they are first asked for.
+ *
+ * <p>A file is replaced by writing a new one and renaming it over the old
+ * one, so no old version is left behind (10.3). A store of version 1, with
+ * the names in the clear, is converted when it is opened.
  */
 public final class LocalStore implements AutoCloseable {
+    private static final System.Logger LOG = System.getLogger(LocalStore.class.getName());
     static final String DERIVPARAMS = "derivparams";
     static final String STATE = "state";
+    static final String FILES = "files";
 
     private final Path dir;
     private final MasterKey mk;
     private final SecureRandom random;
+    /** The names of the files but the state; {@code null} until asked for. */
+    private TreeSet<String> names;
 
     private LocalStore(Path dir, MasterKey mk, SecureRandom random) {
         this.dir = dir;
@@ -81,10 +95,13 @@ public final class LocalStore implements AutoCloseable {
         KdfParameters params = KdfParameters.decode(Files.readAllBytes(dir.resolve(DERIVPARAMS)));
         LocalStore s = new LocalStore(dir, MasterKey.derive(password, params), random);
         try {
-            s.read(STATE);
+            s.checkAndConvert();
         } catch (DecryptionException e) {
             s.close();
             throw new PasswordIncorrectException();
+        } catch (IOException | RuntimeException e) {
+            s.close();
+            throw e;
         }
         return s;
     }
@@ -98,26 +115,97 @@ public final class LocalStore implements AutoCloseable {
         LocalStore s = new LocalStore(dir, mk, random);
         if (!Files.exists(dir.resolve(STATE))) {
             s.write(STATE, new MailState().encode());
+            return s;
+        }
+        try {
+            s.checkAndConvert();
+        } catch (DecryptionException e) {
+            s.close();
+            throw new IOException("the key does not open the store in " + dir, e);
         }
         return s;
     }
 
-    /** Reads and decrypts a file. */
-    public byte[] read(String name) throws IOException, DecryptionException {
-        return StoreCipher.decrypt(mk, Files.readAllBytes(path(name)));
+    // ---- version 1
+
+    /** Makes sure that the key opens the state, and converts a store of version 1. */
+    private void checkAndConvert() throws IOException, DecryptionException {
+        byte[] state = Files.readAllBytes(dir.resolve(STATE));
+        if (!StoreCipher.isV1(state)) {
+            StoreCipher.decrypt(mk, STATE, state);
+            return;
+        }
+        byte[] plain = StoreCipher.decryptV1(mk, state);
+        // the state goes last: while it is of version 1, an interrupted conversion is taken up again
+        convert(dir, "");
+        for (String sub : List.of("mail", "pending", "sent")) {
+            Path d = dir.resolve(sub);
+            if (Files.isDirectory(d)) {
+                convert(d, sub + "/");
+                try {
+                    Files.deleteIfExists(d);
+                } catch (DirectoryNotEmptyException e) {
+                    LOG.log(System.Logger.Level.WARNING, "files that could not be converted are left in " + d);
+                }
+            }
+        }
+        write(STATE, plain);
+        LOG.log(System.Logger.Level.INFO, "the mail store was converted to version 2");
     }
 
-    public boolean exists(String name) {
+    private void convert(Path from, String prefix) throws IOException {
+        List<Path> all;
+        try (Stream<Path> s = Files.list(from)) {
+            all = s.filter(Files::isRegularFile).toList();
+        }
+        for (Path f : all) {
+            String name = prefix + f.getFileName();
+            if (name.equals(STATE)) {
+                continue;
+            }
+            if (name.endsWith(".tmp") && !prefix.isEmpty()) {
+                Files.delete(f); // a write that was interrupted
+                continue;
+            }
+            byte[] old = Files.readAllBytes(f);
+            if (!StoreCipher.isV1(old)) {
+                continue; // derivparams, or not ours
+            }
+            byte[] plain;
+            try {
+                plain = StoreCipher.decryptV1(mk, old);
+            } catch (DecryptionException e) {
+                LOG.log(System.Logger.Level.WARNING, "cannot read " + f + "; it is left as it is", e);
+                continue;
+            }
+            FileTime time = Files.getLastModifiedTime(f);
+            write(name, plain);
+            Files.setLastModifiedTime(path(name), time); // incomplete mail is dropped by its age
+            Files.delete(f);
+        }
+    }
+
+    // ---- files
+
+    /** Reads and decrypts a file. */
+    public synchronized byte[] read(String name) throws IOException, DecryptionException {
+        return StoreCipher.decrypt(mk, name, Files.readAllBytes(path(name)));
+    }
+
+    public synchronized boolean exists(String name) {
         return Files.exists(path(name));
     }
 
     /** Encrypts and writes a file, replacing any old version. */
-    public void write(String name, byte[] plaintext) throws IOException {
+    public synchronized void write(String name, byte[] plaintext) throws IOException {
         Path f = path(name);
         Files.createDirectories(f.getParent());
         Path tmp = f.resolveSibling(f.getFileName() + ".tmp");
-        Files.write(tmp, StoreCipher.encrypt(mk, plaintext, random));
+        Files.write(tmp, StoreCipher.encrypt(mk, name, plaintext, random));
         Files.move(tmp, f, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        if (names != null && !name.equals(STATE)) {
+            names.add(name);
+        }
     }
 
     /**
@@ -129,38 +217,59 @@ public final class LocalStore implements AutoCloseable {
     }
 
     /** When the file was last written, in milliseconds since 1970. */
-    public long modified(String name) throws IOException {
+    public synchronized long modified(String name) throws IOException {
         return Files.getLastModifiedTime(path(name)).toMillis();
     }
 
-    public void delete(String name) throws IOException {
+    public synchronized void delete(String name) throws IOException {
         Files.deleteIfExists(path(name));
+        if (names != null) {
+            names.remove(name);
+        }
     }
 
-    /** Names of the files in a subdirectory ({@code "mail"}, {@code "pending"}), sorted. */
-    public List<String> list(String subdir) throws IOException {
-        Path d = dir.resolve(subdir);
-        List<String> out = new ArrayList<>();
+    /** Names of the files whose name starts with {@code subdir/} (such as {@code "mail"}), sorted. */
+    public synchronized List<String> list(String subdir) throws IOException {
+        if (names == null) {
+            names = readNames();
+        }
+        // '0' comes right after '/'
+        return new ArrayList<>(names.subSet(subdir + "/", subdir + "0"));
+    }
+
+    private TreeSet<String> readNames() throws IOException {
+        TreeSet<String> out = new TreeSet<>();
+        Path d = dir.resolve(FILES);
         if (!Files.isDirectory(d)) {
             return out;
         }
+        List<Path> all;
         try (Stream<Path> s = Files.list(d)) {
-            s.map(p -> p.getFileName().toString()).filter(n -> !n.endsWith(".tmp")).sorted()
-                    .forEach(n -> out.add(subdir + "/" + n));
+            all = s.toList();
+        }
+        for (Path f : all) {
+            String n = f.getFileName().toString();
+            if (n.endsWith(".tmp")) {
+                Files.deleteIfExists(f); // a write that was interrupted
+                continue;
+            }
+            try (InputStream in = Files.newInputStream(f)) {
+                out.add(StoreCipher.name(mk, n, in.readNBytes(StoreCipher.HEADER_SIZE)));
+            } catch (DecryptionException e) {
+                LOG.log(System.Logger.Level.WARNING, "ignoring " + f + ": " + e.getMessage());
+            }
         }
         return out;
     }
 
     private Path path(String name) {
-        if (name.contains("..") || name.startsWith("/")) {
-            throw new IllegalArgumentException("bad file name: " + name);
-        }
-        return dir.resolve(name);
+        return name.equals(STATE) ? dir.resolve(STATE) : dir.resolve(FILES).resolve(StoreCipher.diskName(mk, name));
     }
 
     /** Erases the master key from memory. */
     @Override
-    public void close() {
+    public synchronized void close() {
         mk.destroy();
+        names = null;
     }
 }

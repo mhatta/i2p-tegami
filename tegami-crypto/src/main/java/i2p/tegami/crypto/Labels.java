@@ -61,7 +61,11 @@ public final class Labels {
     public static final String POW = "tegami/pow/v1";
 
     // 10 Local storage
-    public static final String STORE = "tegami/store/v1";
+    public static final String STORE = "tegami/store/v2";
+    public static final String STORE_NAME = "tegami/store-name/v1";
+    public static final String STORE_INDEX = "tegami/store-index/v1";
+    /** File version 1, read only to convert it. */
+    public static final String STORE_V1 = "tegami/store/v1";
 
     /** Context labels of the composite signature (spec 5.3, appendix B). */
     public static final String CTX_BUNDLE = "bundle";

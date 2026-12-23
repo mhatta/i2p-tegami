@@ -33,6 +33,7 @@ Usage:
 
 import base64
 import hashlib
+import hmac
 import json
 import pathlib
 import sys
@@ -248,10 +249,18 @@ def main():
           + s["argon2id_p"].to_bytes(4, "big") + salt)
     check(dp.hex() == s["derivparams"], "derivparams")
     fsalt = shake_input("store/fsalt", 32)
-    fk = hkdf(mk, fsalt, b"tegami/store/v1")
+    fk = hkdf(mk, fsalt, b"tegami/store/v2")
+    ik = hkdf(mk, b"", b"tegami/store-index/v1")
+    nk = hkdf(mk, fsalt, b"tegami/store-name/v1")
+    name = s["name"].encode()
+    fname = hmac.new(ik, name, hashlib.sha256).digest()
+    check(ik.hex() == s["ik"] and nk.hex() == s["nk"], "IK, NK")
+    check(fname.hex() == s["fname"], "FNAME")
     check(fsalt.hex() == s["fsalt"] and fk.hex() == s["fk"], "FK")
-    header = b"TGef\x01"
-    check((header + fsalt + aead(fk, header, bytes.fromhex(s["plaintext"]))).hex() == s["file"], "TGef file")
+    header = b"TGef\x02"
+    padded = (bytes([len(name)]) + name).ljust(128, b"\x00")
+    check((header + fsalt + aead(nk, header + fname, padded)
+           + aead(fk, header + fname, bytes.fromhex(s["plaintext"]))).hex() == s["file"], "TGef file")
 
     print(f"{checks - failures}/{checks} checks passed")
     return 1 if failures else 0

@@ -62,7 +62,13 @@ class LocalStoreTest {
             assertArrayEquals("secret text".getBytes(StandardCharsets.UTF_8), s.read("mail/x"));
             assertEquals(List.of("mail/x"), s.list("mail"));
         }
-        byte[] onDisk = Files.readAllBytes(dir.resolve("mail/x"));
+        Path[] files;
+        try (java.util.stream.Stream<Path> l = Files.list(dir.resolve(LocalStore.FILES))) {
+            files = l.toArray(Path[]::new);
+        }
+        assertEquals(1, files.length);
+        assertTrue(files[0].getFileName().toString().matches("[0-9a-f]{64}"), "the name says nothing");
+        byte[] onDisk = Files.readAllBytes(files[0]);
         assertTrue(StoreCipher.isEncrypted(onDisk));
         assertFalse(new String(onDisk, StandardCharsets.ISO_8859_1).contains("secret"));
         assertThrows(PasswordIncorrectException.class,
@@ -83,6 +89,85 @@ class LocalStoreTest {
         assertFalse(Files.exists(dir.resolve(LocalStore.DERIVPARAMS)));
         try (LocalStore s = LocalStore.withKey(dir, MasterKey.ofBytes(raw), R)) {
             assertArrayEquals(new byte[] {1, 2, 3}, s.read("pending/a"));
+        }
+    }
+
+    /** A file of version 1, as 0.1.0 wrote it. */
+    static byte[] v1(MasterKey mk, byte[] plain) {
+        byte[] fsalt = new byte[32];
+        R.nextBytes(fsalt);
+        byte[] head = "TGef\u0001".getBytes(StandardCharsets.US_ASCII);
+        byte[] fk = i2p.tegami.crypto.Hkdf.key(mk.bytes(), fsalt, "tegami/store/v1");
+        return i2p.tegami.crypto.Bytes.concat(head, fsalt, i2p.tegami.crypto.Aead.encrypt(fk, head, plain));
+    }
+
+    @Test
+    void aStoreOfVersion1IsConvertedWhenItIsOpened() throws Exception {
+        KdfParameters p = cheap();
+        MasterKey mk = MasterKey.derive(PW, p);
+        String mail = "mail/" + "ab".repeat(8) + "_" + "cd".repeat(32);
+        String imap = "imap_tg1" + "q".repeat(60);
+        Files.write(dir.resolve("derivparams"), p.encode());
+        Files.write(dir.resolve("apppasswords"), "[]".getBytes(StandardCharsets.UTF_8)); // not a store file
+        for (String d : List.of("mail", "pending", "sent")) {
+            Files.createDirectories(dir.resolve(d));
+        }
+        Files.write(dir.resolve("state"), v1(mk, new MailState().encode()));
+        for (String n : List.of(mail, imap, "pending/p", "sent/s", "contacts")) {
+            Files.write(dir.resolve(n), v1(mk, n.getBytes(StandardCharsets.UTF_8)));
+        }
+        Files.write(dir.resolve("pending/q.tmp"), new byte[] {1});
+        java.nio.file.attribute.FileTime old = java.nio.file.attribute.FileTime.fromMillis(1_700_000_000_000L);
+        Files.setLastModifiedTime(dir.resolve("pending/p"), old);
+
+        assertThrows(PasswordIncorrectException.class,
+                () -> LocalStore.open(dir, "wrong".getBytes(StandardCharsets.UTF_8), R));
+        assertTrue(Files.exists(dir.resolve(mail)), "a wrong password converts nothing");
+
+        // interrupted: a file already written anew, the old one not yet deleted
+        Path first = dir.resolve(LocalStore.FILES).resolve(StoreCipher.diskName(mk, "contacts"));
+        Files.createDirectories(first.getParent());
+        Files.write(first, StoreCipher.encrypt(mk, "contacts", "contacts".getBytes(StandardCharsets.UTF_8), R));
+
+        for (int i = 0; i < 2; i++) { // converted, and then as any store
+            try (LocalStore s = LocalStore.open(dir, PW, R)) {
+                for (String n : List.of(mail, imap, "pending/p", "sent/s", "contacts")) {
+                    assertEquals(n, new String(s.read(n), StandardCharsets.UTF_8));
+                }
+                assertEquals(List.of(mail), s.list("mail"));
+                assertEquals(List.of("pending/p"), s.list("pending"));
+                assertEquals(old.toMillis(), s.modified("pending/p"));
+                assertEquals(0, MailState.decode(s.read("state")).accounts.size());
+            }
+        }
+        try (java.util.stream.Stream<Path> l = Files.walk(dir)) {
+            List<String> left = l.filter(Files::isRegularFile).map(f -> dir.relativize(f).toString().replace('\\', '/'))
+                    .filter(f -> !f.matches("files/[0-9a-f]{64}")).sorted().toList();
+            assertEquals(List.of("apppasswords", "derivparams", "state"), left, "no old name is left");
+        }
+        assertFalse(Files.exists(dir.resolve("mail")));
+    }
+
+    @Test
+    void filesPutInAnotherPlaceOrDamagedAreNotListed() throws Exception {
+        try (LocalStore s = LocalStore.create(dir, PW, cheap(), R)) {
+            s.write("mail/a", new byte[] {1});
+            s.write("mail/b", new byte[] {2});
+            s.write("mailbox", new byte[] {3});
+        }
+        try (LocalStore s = LocalStore.open(dir, PW, R)) {
+            assertEquals(List.of("mail/a", "mail/b"), s.list("mail"));
+            s.delete("mail/a");
+            s.write("mail/c", new byte[] {4});
+            assertEquals(List.of("mail/b", "mail/c"), s.list("mail"));
+        }
+        MasterKey mk = MasterKey.derive(PW, KdfParameters.decode(Files.readAllBytes(dir.resolve("derivparams"))));
+        Path f = dir.resolve(LocalStore.FILES);
+        Files.copy(f.resolve(StoreCipher.diskName(mk, "mail/b")), f.resolve(StoreCipher.diskName(mk, "mail/c")),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        try (LocalStore s = LocalStore.open(dir, PW, R)) {
+            assertEquals(List.of("mail/b"), s.list("mail"));
+            assertThrows(i2p.tegami.crypto.DecryptionException.class, () -> s.read("mail/c"));
         }
     }
 

@@ -55,37 +55,69 @@ class StoreTest {
         byte[] fsalt = new byte[32];
         RANDOM.nextBytes(fsalt);
         byte[] pt = Bytes.utf8("address book");
-        byte[] file = StoreCipher.encryptDerand(mk, fsalt, pt);
+        byte[] file = StoreCipher.encryptDerand(mk, "contacts", fsalt, pt);
 
-        byte[] fk = Hkdf.sha256(mk.bytes(), fsalt, Bytes.ascii("tegami/store/v1"), 32);
-        byte[] aad = Bytes.ascii("TGef\u0001");
-        byte[] expected = Bytes.concat(aad, fsalt, Aead.encrypt(fk, aad, pt));
-        assertArrayEquals(expected, file);
+        byte[] ik = Hkdf.sha256(mk.bytes(), new byte[0], Bytes.ascii("tegami/store-index/v1"), 32);
+        javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+        mac.init(new javax.crypto.spec.SecretKeySpec(ik, "HmacSHA256"));
+        byte[] fname = mac.doFinal(Bytes.ascii("contacts"));
+        assertEquals(Bytes.toHex(fname), StoreCipher.diskName(mk, "contacts"));
+        byte[] aad = Bytes.concat(Bytes.ascii("TGef\u0002"), fname);
+        byte[] name = new byte[128];
+        name[0] = 8;
+        System.arraycopy(Bytes.ascii("contacts"), 0, name, 1, 8);
+        byte[] nk = Hkdf.sha256(mk.bytes(), fsalt, Bytes.ascii("tegami/store-name/v1"), 32);
+        byte[] fk = Hkdf.sha256(mk.bytes(), fsalt, Bytes.ascii("tegami/store/v2"), 32);
+        assertArrayEquals(Bytes.concat(Bytes.ascii("TGef\u0002"), fsalt, Aead.encrypt(nk, aad, name),
+                Aead.encrypt(fk, aad, pt)), file);
         assertEquals(pt.length + StoreCipher.OVERHEAD, file.length);
-        assertArrayEquals(pt, StoreCipher.decrypt(mk, file));
+        assertArrayEquals(pt, StoreCipher.decrypt(mk, "contacts", file));
+        assertEquals("contacts", StoreCipher.name(mk, Bytes.toHex(fname), Bytes.slice(file, 0, StoreCipher.HEADER_SIZE)));
         assertTrue(StoreCipher.isEncrypted(file));
+        assertFalse(StoreCipher.isV1(file));
+    }
+
+    @Test
+    void aFileOpensOnlyInItsPlace() {
+        MasterKey mk = MasterKey.random(RANDOM);
+        byte[] file = StoreCipher.encrypt(mk, "mail/a", Bytes.utf8("x"), RANDOM);
+        assertThrows(DecryptionException.class, () -> StoreCipher.decrypt(mk, "mail/b", file));
+        assertThrows(DecryptionException.class, () -> StoreCipher.name(mk, StoreCipher.diskName(mk, "mail/b"), file));
+        assertThrows(IllegalArgumentException.class, () -> StoreCipher.diskName(mk, "n".repeat(128)));
+    }
+
+    @Test
+    void readsVersion1() throws Exception {
+        MasterKey mk = MasterKey.random(RANDOM);
+        byte[] fsalt = new byte[32];
+        byte[] fk = Hkdf.sha256(mk.bytes(), fsalt, Bytes.ascii("tegami/store/v1"), 32);
+        byte[] head = Bytes.ascii("TGef\u0001");
+        byte[] v1 = Bytes.concat(head, fsalt, Aead.encrypt(fk, head, Bytes.utf8("old")));
+        assertTrue(StoreCipher.isV1(v1));
+        assertArrayEquals(Bytes.utf8("old"), StoreCipher.decryptV1(mk, v1));
+        assertThrows(DecryptionException.class, () -> StoreCipher.decrypt(mk, "x", v1));
     }
 
     @Test
     void freshSaltPerWrite() throws Exception {
         MasterKey mk = MasterKey.random(RANDOM);
-        byte[] a = StoreCipher.encrypt(mk, Bytes.utf8("x"), RANDOM);
-        byte[] b = StoreCipher.encrypt(mk, Bytes.utf8("x"), RANDOM);
+        byte[] a = StoreCipher.encrypt(mk, "f", Bytes.utf8("x"), RANDOM);
+        byte[] b = StoreCipher.encrypt(mk, "f", Bytes.utf8("x"), RANDOM);
         assertNotEquals(Bytes.toHex(a), Bytes.toHex(b));
-        assertArrayEquals(StoreCipher.decrypt(mk, a), StoreCipher.decrypt(mk, b));
+        assertArrayEquals(StoreCipher.decrypt(mk, "f", a), StoreCipher.decrypt(mk, "f", b));
     }
 
     @Test
     void detectsWrongKeyAndTampering() {
         MasterKey mk = MasterKey.random(RANDOM);
-        byte[] file = StoreCipher.encrypt(mk, Bytes.utf8("secret"), RANDOM);
-        assertThrows(DecryptionException.class, () -> StoreCipher.decrypt(MasterKey.random(RANDOM), file));
-        for (int pos : new int[] {0, 4, 5, 36, 37, file.length - 1}) {
+        byte[] file = StoreCipher.encrypt(mk, "f", Bytes.utf8("secret"), RANDOM);
+        assertThrows(DecryptionException.class, () -> StoreCipher.decrypt(MasterKey.random(RANDOM), "f", file));
+        for (int pos : new int[] {0, 4, 5, 36, StoreCipher.HEADER_SIZE, file.length - 1}) {
             byte[] bad = file.clone();
             bad[pos] ^= 1;
-            assertThrows(DecryptionException.class, () -> StoreCipher.decrypt(mk, bad), "pos " + pos);
+            assertThrows(DecryptionException.class, () -> StoreCipher.decrypt(mk, "f", bad), "pos " + pos);
         }
-        assertThrows(DecryptionException.class, () -> StoreCipher.decrypt(mk, Bytes.slice(file, 0, 52)));
+        assertThrows(DecryptionException.class, () -> StoreCipher.decrypt(mk, "f", Bytes.slice(file, 0, StoreCipher.OVERHEAD - 1)));
     }
 
     @Test
@@ -133,15 +165,15 @@ class StoreTest {
         assertArrayEquals(MasterKey.derive(Bytes.utf8("pw"), CHEAP).bytes(), k1.bytes());
 
         // A file written under this key opens after the cache is rebuilt with the same password.
-        byte[] file = StoreCipher.encrypt(k1, Bytes.utf8("data"), RANDOM);
+        byte[] file = StoreCipher.encrypt(k1, "f", Bytes.utf8("data"), RANDOM);
         PasswordCache cache2 = new PasswordCache(dp, Duration.ofMinutes(10));
         cache2.setPassword(Bytes.utf8("pw"));
-        assertArrayEquals(Bytes.utf8("data"), StoreCipher.decrypt(cache2.getKey(), file));
+        assertArrayEquals(Bytes.utf8("data"), StoreCipher.decrypt(cache2.getKey(), "f", file));
 
         // A wrong password yields a key that cannot open it.
         cache2.setPassword(Bytes.utf8("wrong"));
         assertFalse(k1.isDestroyed(), "another cache's key is untouched");
-        assertThrows(DecryptionException.class, () -> StoreCipher.decrypt(cache2.getKey(), file));
+        assertThrows(DecryptionException.class, () -> StoreCipher.decrypt(cache2.getKey(), "f", file));
     }
 
     @Test

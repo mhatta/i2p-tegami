@@ -25,7 +25,9 @@ Inputs: `input(name, n) = SHAKE256("tegami/testvector/v1/" ‖ name)[0:n]`. ML-D
 | `tegami/ret/v1` | `da4aebf9464b20a4ec69b79a1618aa2bd249eac9d0e706581f8ae4780a21b769` |
 | `tegami/ret-layer/v1` | `c89c14bc6d7359d05c5884b22ce4e289af80c142cfd4d62ed17ac4ca5b7e9f1e` |
 | `tegami/pow/v1` | `d31b7d58b780a4d6b838379a5cb3d4f122ce0d7d5929ec403e992a37ee4ff960` |
-| `tegami/store/v1` | `c351cd91ba8cb215aa4af677a4765fa0805e9e7eceb6b469dbb49d0c8bbcca53` |
+| `tegami/store/v2` | `4b7ea82bd45b4cadc2bc95a3d8d3e5a23384c008f511275433e9a464d0b950f7` |
+| `tegami/store-name/v1` | `ceed05e1863a2811e88830655461a6f76a80b29a43baaf1ee43f7ae76c6b30fd` |
+| `tegami/store-index/v1` | `baef76db88ae83767e0c91115f2b9ea35fbc1e07625e015af80ac5cbfc9d54f6` |
 
 ## Address (4.2)
 
@@ -126,6 +128,10 @@ Argon2id with the reference defaults (m = 65,536 KiB, t = 3, p = 1), then one `T
 | `derivparams` | `5447647001010001000000000003000000019ca7998c04618b161363e47a1eef9ec0` |
 | `MK` | `9b8ab44a1ef7e60d68e9af0962aef4130486f7489fb3e9afc3becc9f4415cb61` |
 | `FSALT` | `4679fedaadfdfe74b6e6508094ef94861e143e6b8a2413ff2a65e6fa13d9226d` |
-| `FK` | `89bebfc963e803a084dcd80ef22a7c9ae5e1444a3b2e0fb9569a27f53fdf862a` |
+| name | `mail/example` |
+| `IK` | `51fb97fdf8e64be7243337d42a74dd380ad242166aa5f51cb35d8bb874772da9` |
+| `FNAME` | `0f597dbd7013eb8e65c9d24af76e3e8e274cc6cf08e5bf8465ffa1a7f7a6ac9d` |
+| `NK` | `df48001e9cc930a3b0a32301badbaec27422615ab9b19eb653b3050d552b7442` |
+| `FK` | `ad2157cd6463bbc243b79e2ad4982bc631d590bcbf35633c7aa2081ba02c5e02` |
 | plaintext | `546567616d692073746f7265642066696c65` |
-| file | `54476566014679fedaadfdfe74b6e6508094ef94861e143e6b8a2413ff2a65e6fa13d9226d6a62fe5426ec04be7ac98d8cc9a6ef40b97ac69fba364eb41a8b9266a141a8c87543` |
+| file | `54476566024679fedaadfdfe74b6e6508094ef94861e143e6b8a2413ff2a65e6fa13d9226d2ee900147c4aa291540a2cc551f70f48eaa075e1ced31f0a7cd812ed0fcd4e1d91a9ac9d7edec5ba55081d622e03a5e3ab78464e67efd7366e3d1d0fb83e542cbf6be47b5bf54c56cd52de41ed2a5736b9b6919fea38346ef9bbd79ee902a3ffe2e9a8512d121b12d0318e86fd96d252f1f96ce58b8497b0e416e761ea5273f661afc14c5af44b5161a0468749b0075bfa703ab0acbcae49cc5d86c1ecbef0b1c8cf184eaaf38a14376bc6d54d556d3acadb` |
