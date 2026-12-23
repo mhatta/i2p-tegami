@@ -32,10 +32,8 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 
@@ -43,7 +41,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import i2p.tegami.dht.BuiltinNodes;
-import i2p.tegami.protocol.I2PDestination;
 import i2p.tegami.protocol.ProtocolParams;
 import i2p.tegami.transport.VirtualScheduler;
 import i2p.tegami.transport.sim.NetworkConditions;
@@ -86,8 +83,9 @@ class NodeDaemonTest {
         assertThrows(IOException.class, () -> config("send.rate = -1\n", tmp));
     }
 
+    /** The node itself is tested in tegami-dht (NodeTest); here, that the configuration reaches it. */
     @Test
-    void nodesJoinSaveTheirPeersAndRejoinFromThem() throws Exception {
+    void runsANodeAndReportsIt() throws Exception {
         VirtualScheduler s = new VirtualScheduler(1_797_400_000_000L);
         SimNetwork net = new SimNetwork(s, NetworkConditions.PERFECT, 1);
         NodeConfig c1 = config("admin.port = 0\ndata.dir = n1\n", tmp);
@@ -95,44 +93,14 @@ class NodeDaemonTest {
         n1.run();
         String dest1 = Files.readString(c1.dataDir().resolve("destination.txt")).strip();
         assertEquals(n1.destination(), BuiltinNodes.decode(dest1));
-
-        Path nodes = tmp.resolve("builtin-nodes.txt");
-        Files.writeString(nodes, "# test network\n" + dest1 + "\n");
-        NodeConfig c2 = config("admin.port = 0\ndata.dir = n2\nbuiltin.nodes = builtin-nodes.txt\n", tmp);
-        NodeDaemon n2 = new NodeDaemon(c2, s, net.addNode(), ProtocolParams.DEFAULT);
+        Files.writeString(tmp.resolve("builtin-nodes.txt"), dest1 + "\n");
+        NodeDaemon n2 = new NodeDaemon(config("admin.port = 0\ndata.dir = n2\n", tmp), s, net.addNode(),
+                ProtocolParams.DEFAULT);
         n2.run();
         s.advance(60_000);
         assertTrue(n2.dht().routingTable().contains(n1.destination()));
         assertEquals(1, n2.status().get("routingTable"));
-
-        s.advance(NodeDaemon.SAVE_PEERS_MS);
-        List<I2PDestination> saved = BuiltinNodes.read(new StringReader(
-                Files.readString(c2.dataDir().resolve("peers.txt"), StandardCharsets.US_ASCII)));
-        assertEquals(List.of(n1.destination()), saved);
-        Files.delete(nodes);
-        assertEquals(List.of(n1.destination()), n2.seeds(), "the saved peers are enough to rejoin");
-        n2.close();
-        n1.close();
-    }
-
-    /** A first join that fails (here: the link is down) is tried again while the node has no peers. */
-    @Test
-    void joinIsRetriedWhileAlone() throws Exception {
-        VirtualScheduler s = new VirtualScheduler(1_797_400_000_000L);
-        SimNetwork net = new SimNetwork(s, NetworkConditions.PERFECT, 2);
-        NodeDaemon n1 = new NodeDaemon(config("admin.port = 0\ndata.dir = n1\n", tmp), s, net.addNode(),
-                ProtocolParams.DEFAULT);
-        n1.run();
-        Files.writeString(tmp.resolve("builtin-nodes.txt"), BuiltinNodes.encode(n1.destination()) + "\n");
-        NodeDaemon n2 = new NodeDaemon(config("admin.port = 0\ndata.dir = n2\n", tmp), s, net.addNode(),
-                ProtocolParams.DEFAULT);
-        net.cut(n1.destination(), n2.destination());
-        n2.run();
-        s.advance(NodeDaemon.REJOIN_MS - 1000);
-        assertEquals(0, n2.dht().routingTable().size(), "the first join failed");
-        net.heal(n1.destination(), n2.destination());
-        s.advance(NodeDaemon.REJOIN_MS);
-        assertTrue(n2.dht().routingTable().contains(n1.destination()), "joined on a later try");
+        assertEquals(1, n2.peers().size());
         n2.close();
         n1.close();
     }

@@ -45,8 +45,7 @@ import i2p.tegami.core.ReceivedMessage;
 import i2p.tegami.crypto.Address;
 import i2p.tegami.crypto.store.KdfParameters;
 import i2p.tegami.crypto.store.PasswordIncorrectException;
-import i2p.tegami.daemon.NodeConfig;
-import i2p.tegami.daemon.NodeDaemon;
+import i2p.tegami.dht.Node;
 import i2p.tegami.protocol.Bytes32;
 import i2p.tegami.protocol.ProtocolParams;
 import i2p.tegami.transport.RealScheduler;
@@ -103,7 +102,7 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
     private final String token;
     private final Api api;
 
-    private NodeDaemon node;
+    private Node node;
     private String nodeState = "starting";
     private String nodeError;
     private LocalStore store;
@@ -600,9 +599,7 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
     }
 
     private void startNode(Transport t) throws IOException {
-        NodeConfig nc = new NodeConfig(I2cpConfig.LOCAL, dataDir.resolve("node"), builtinNodes, 0,
-                (int) Math.min(Integer.MAX_VALUE, sendRate / 1024));
-        NodeDaemon n = new NodeDaemon(nc, scheduler, t, params);
+        Node n = new Node(dataDir.resolve("node"), builtinNodes, sendRate, scheduler, t, params);
         n.run();
         synchronized (this) {
             if (!closed) {
@@ -1247,7 +1244,7 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
 
     @Override
     public void close() {
-        NodeDaemon n;
+        Node n;
         I2cpTransport c;
         Thread s;
         synchronized (this) {

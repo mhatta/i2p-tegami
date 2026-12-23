@@ -21,7 +21,6 @@ val boot by sourceSets.creating
 val servletApi = "javax.servlet:javax.servlet-api:4.0.1"
 
 dependencies {
-    implementation(project(":tegami-daemon"))
     implementation(project(":tegami-core"))
     implementation(project(":tegami-mailserver"))
     // the router provides I2P; never put it in lib/
