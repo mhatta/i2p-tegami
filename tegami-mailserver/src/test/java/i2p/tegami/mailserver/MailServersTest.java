@@ -137,6 +137,8 @@ class MailServersTest {
         assertTrue(c.cmd("d LOGIN " + ADDR + " {" + PW.length() + "+}\r\n" + PW).contains("d OK"));
         String list = c.cmd("e LIST \"\" \"*\"");
         assertTrue(list.contains("\\Sent) \"/\" \"Sent\"") && list.contains("\\Trash"), list);
+        assertTrue(c.cmd("e2 LIST \"\" \"inb%\"").contains("INBOX"));
+        assertFalse(c.cmd("e3 LIST \"\" \"(\"").contains("* LIST"), "no pattern of a regular expression");
         String sel = c.cmd("f SELECT INBOX");
         assertTrue(sel.contains("* 2 EXISTS") && sel.contains("UIDVALIDITY 7") && sel.contains("f OK [READ-WRITE]"), sel);
         String f = c.cmd("g UID FETCH 1:* (UID FLAGS RFC822.SIZE ENVELOPE BODY.PEEK[HEADER.FIELDS (SUBJECT)])");
@@ -175,6 +177,17 @@ class MailServersTest {
             c.tls();
             assertTrue(c.cmd("d LOGIN " + ADDR + " " + PW).contains("d OK"));
             assertTrue(c.cmd("o LOGOUT").contains("* BYE"));
+        }
+    }
+
+    @Test
+    void literalsBeforeTheLoginAreSmallAndSumsDoNotOverflow() throws Exception {
+        for (String l : new String[] {"a LOGIN {9000}", "a LOGIN {2147483647}",
+            "a LOGIN {1+}\r\nx {2147483647}"}) { // the last two sum to more than an int holds
+            Client c = new Client(imap.port());
+            c.read();
+            c.send(l);
+            assertTrue(c.read().startsWith("* BYE"), l);
         }
     }
 

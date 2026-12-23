@@ -36,6 +36,8 @@ import java.util.Map;
 final class MimeTree {
     static final int MAX_DEPTH = 16;
     static final int MAX_PARTS = 200;
+    /** Longest header of a part looked into. */
+    static final int MAX_HEADER = 256 * 1024;
 
     /** A part: its bytes, where its body starts, its headers and children. */
     static final class Part {
@@ -52,7 +54,7 @@ final class MimeTree {
             this.raw = raw;
             int[] split = splitHeader(raw);
             this.bodyStart = split[1];
-            this.headers = headers(new String(raw, 0, split[0], StandardCharsets.ISO_8859_1));
+            this.headers = headers(new String(raw, 0, Math.min(MAX_HEADER, split[0]), StandardCharsets.ISO_8859_1));
             String ct = header("Content-Type");
             String t = defaultDigest ? "message/rfc822" : "text/plain";
             Map<String, String> p = new LinkedHashMap<>();
@@ -102,6 +104,9 @@ final class MimeTree {
         }
         if (p.type.equals("multipart") && p.params.containsKey("boundary")) {
             for (byte[] child : split(p.body(), p.params.get("boundary"))) {
+                if (budget[0] <= 0) {
+                    break; // the parts beyond the limit are left out
+                }
                 p.children.add(parse(child, depth + 1, p.subtype.equals("digest"), budget));
             }
         } else if (p.type.equals("message") && p.subtype.equals("rfc822")) {

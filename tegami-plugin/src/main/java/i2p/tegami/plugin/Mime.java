@@ -47,6 +47,8 @@ import java.util.Map;
 final class Mime {
     static final int MAX_DEPTH = 8;
     static final int MAX_PARTS = 200;
+    /** Longest header of a part read; the rest of it is ignored. */
+    static final int MAX_HEADER = 256 * 1024;
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("EEE, d MMM yyyy HH:mm:ss Z",
             Locale.ENGLISH);
 
@@ -298,25 +300,29 @@ final class Mime {
             split = 0; // no headers at all
             skip = raw[0] == '\n' ? 1 : 2;
         }
-        String head = new String(raw, 0, split < 0 ? raw.length : split, StandardCharsets.ISO_8859_1);
+        String head = new String(raw, 0, Math.min(MAX_HEADER, split < 0 ? raw.length : split),
+                StandardCharsets.ISO_8859_1);
         byte[] body = split < 0 ? new byte[0] : java.util.Arrays.copyOfRange(raw, split + skip, raw.length);
-        Map<String, String> h = new LinkedHashMap<>();
-        String last = null;
+        Map<String, StringBuilder> lines = new LinkedHashMap<>();
+        StringBuilder last = null;
         for (String line : head.split("\r?\n", -1)) {
             if (line.isEmpty()) {
                 continue;
             }
             if ((line.charAt(0) == ' ' || line.charAt(0) == '\t') && last != null) {
-                h.put(last, h.get(last) + " " + line.strip());
+                last.append(' ').append(line.strip());
                 continue;
             }
             int c = line.indexOf(':');
             if (c <= 0) {
                 continue;
             }
-            last = line.substring(0, c).strip().toLowerCase(Locale.ROOT);
-            h.putIfAbsent(last, line.substring(c + 1).strip());
+            // the first field of a name counts; the folds of a later one go with it
+            last = new StringBuilder(line.substring(c + 1).strip());
+            lines.putIfAbsent(line.substring(0, c).strip().toLowerCase(Locale.ROOT), last);
         }
+        Map<String, String> h = new LinkedHashMap<>();
+        lines.forEach((k, v) -> h.put(k, v.toString()));
         return new Part(h, body);
     }
 
@@ -567,10 +573,44 @@ final class Mime {
         }
     }
 
-    private static String stripHtml(String html) {
-        String t = html.replaceAll("(?is)<(script|style)[^>]*>.*?</\\1>", "")
-                .replaceAll("(?i)<br\\s*/?>", "\n").replaceAll("(?i)</p>", "\n\n").replaceAll("<[^>]*>", "");
-        return t.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"")
+    /**
+     * The text of an HTML mail, without its tags, scripts and styles. Goes
+     * through the text once: regular expressions took a time that grew with
+     * the square of the length for tags that are never closed.
+     */
+    static String stripHtml(String html) {
+        StringBuilder t = new StringBuilder(html.length());
+        int i = 0;
+        while (i < html.length()) {
+            char c = html.charAt(i);
+            int end = c == '<' ? html.indexOf('>', i) : -1;
+            if (c == '<' && end < 0) {
+                t.append(html, i, html.length()); // no tag closes any more
+                break;
+            }
+            if (c != '<') {
+                t.append(c);
+                i++;
+                continue;
+            }
+            int n = i + 1;
+            while (n < end && (html.charAt(n) == '/' || Character.isLetterOrDigit(html.charAt(n)))) {
+                n++;
+            }
+            String tag = html.substring(i + 1, Math.min(n, i + 12)).toLowerCase(Locale.ROOT);
+            i = end + 1;
+            if (tag.equals("br") || tag.equals("br/")) {
+                t.append('\n');
+            } else if (tag.equals("/p")) {
+                t.append("\n\n");
+            } else if (tag.equals("script") || tag.equals("style")) {
+                String close = "</" + tag;
+                while (i < html.length() && !html.regionMatches(true, i, close, 0, close.length())) {
+                    i++;
+                }
+            }
+        }
+        return t.toString().replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"")
                 .replace("&#39;", "'").replace("&amp;", "&").strip();
     }
 }

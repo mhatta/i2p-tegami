@@ -876,7 +876,14 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
                 if (r == null) {
                     continue;
                 }
-                Mime.Parsed p = Mime.parse(r.message());
+                Mime.Parsed p;
+                try {
+                    p = Mime.parse(r.message());
+                } catch (RuntimeException e) {
+                    // one odd mail must not hide the others
+                    LOG.log(System.Logger.Level.WARNING, "cannot read the MIME structure of " + msid, e);
+                    p = new Mime.Parsed(null, null, null, "(unreadable)", null, "", List.of());
+                }
                 s = new LinkedHashMap<>();
                 s.put("id", msid.toHex());
                 s.put("from", p.from());

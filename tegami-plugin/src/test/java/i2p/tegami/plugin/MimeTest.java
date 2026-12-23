@@ -122,6 +122,25 @@ class MimeTest {
     }
 
     @Test
+    @org.junit.jupiter.api.Timeout(30)
+    void craftedMailIsReadInReasonableTime() {
+        // each of these took hours with a cost that grew with the square of the length
+        for (String open : new String[] {"<", "<script>", "<style ", "<br"}) {
+            byte[] m = ("Content-Type: text/html\r\n\r\n" + open.repeat(4_000_000 / open.length()))
+                    .getBytes(StandardCharsets.ISO_8859_1);
+            Mime.parse(m);
+        }
+        byte[] folds = ("Subject: a\r\n" + " b\r\n".repeat(4_000_000) + "\r\nbody").getBytes(StandardCharsets.ISO_8859_1);
+        assertTrue(Mime.parse(folds).subject().startsWith("a b b"));
+    }
+
+    @Test
+    void htmlTagsGoAndTextStays() {
+        assertEquals("a\nb\nc\n\nd 1 < 2", Mime.stripHtml("<P CLASS=x>a<BR/>b<br />c</P><STYLE>p{}</STYLE ><b>d</b> 1 < 2"));
+        assertEquals("x", Mime.stripHtml("x<script>never closed"));
+    }
+
+    @Test
     void htmlOnlyMailIsShownAsText() {
         String m = "Content-Type: text/html; charset=utf-8\r\n\r\n"
                 + "<html><script>alert(1)</script><p>Hello<br>World &amp; you</p></html>";

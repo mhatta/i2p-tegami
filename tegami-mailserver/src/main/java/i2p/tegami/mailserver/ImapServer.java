@@ -49,6 +49,9 @@ import java.util.TreeSet;
 public final class ImapServer implements Closeable {
     static final int MAX_LITERAL = SmtpServer.MAX_MESSAGE + 64 * 1024;
     static final long IDLE_CHECK_MS = 15_000;
+    /** Before the login only names and passwords come as literals. */
+    static final int MAX_LITERAL_BEFORE_LOGIN = 8 * 1024;
+    static final int MAX_LITERALS = 100;
     private static final DateTimeFormatter INTERNALDATE =
             DateTimeFormatter.ofPattern("dd-MMM-yyyy HH:mm:ss Z", Locale.ROOT).withZone(ZoneOffset.UTC);
     private static final DateTimeFormatter SEARCH_DATE = DateTimeFormatter.ofPattern("d-MMM-yyyy", Locale.ROOT);
@@ -320,11 +323,12 @@ public final class ImapServer implements Closeable {
                     segs.add(cur);
                     return true;
                 }
-                total += len;
-                if (len < 0 || total > MAX_LITERAL) {
+                int most = account == null ? MAX_LITERAL_BEFORE_LOGIN : MAX_LITERAL;
+                if (len < 0 || len > most - total || segs.size() >= 2 * MAX_LITERALS) {
                     c.line("* BYE literal too large");
                     return false;
                 }
+                total += len;
                 if (!plus) {
                     c.line("+ Ready");
                 }
@@ -564,10 +568,27 @@ public final class ImapServer implements Closeable {
         }
 
         private boolean matches(String pattern, String name) {
-            String rx = pattern.replace("\\", "\\\\").replace(".", "\\.").replace("*", ".*").replace("%", "[^/]*");
-            String n = name.equalsIgnoreCase("INBOX") ? "INBOX" : name;
-            String p = rx.equalsIgnoreCase("INBOX") ? "INBOX" : rx;
-            return n.matches(p) || (name.equalsIgnoreCase("INBOX") && "INBOX".matches("(?i)" + p));
+            boolean inbox = name.equalsIgnoreCase("INBOX");
+            return glob(inbox ? pattern.toUpperCase(Locale.ROOT) : pattern, inbox ? "INBOX" : name);
+        }
+
+        /** {@code *} is anything, {@code %} anything but the hierarchy separator; no regular expression. */
+        private boolean glob(String pattern, String name) {
+            boolean[] at = new boolean[name.length() + 1]; // the pattern so far matches the first i characters
+            at[0] = true;
+            for (int k = 0; k < pattern.length(); k++) {
+                char c = pattern.charAt(k);
+                boolean[] next = new boolean[at.length];
+                for (int i = 0; i < at.length; i++) {
+                    if (c == '*' || c == '%') {
+                        next[i] = at[i] || i > 0 && next[i - 1] && (c == '*' || name.charAt(i - 1) != '/');
+                    } else {
+                        next[i] = i > 0 && at[i - 1] && name.charAt(i - 1) == c;
+                    }
+                }
+                at = next;
+            }
+            return at[name.length()];
         }
 
         private void status(String tag, String name, List<String> items) throws IOException, MailBackend.MailException {

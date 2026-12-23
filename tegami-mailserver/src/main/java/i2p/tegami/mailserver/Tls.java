@@ -158,11 +158,14 @@ public final class Tls {
     /** Writes a file readable by its owner only, where the file system has owners. */
     private static void writeQuietly(Path f, byte[] data) throws IOException {
         Path tmp = f.resolveSibling(f.getFileName() + ".tmp");
+        Files.deleteIfExists(tmp);
+        // private from the start: this module stands alone, so not tegami-crypto's PrivateFile
+        if (Files.getFileStore(f.toAbsolutePath().getParent()).supportsFileAttributeView("posix")) {
+            Files.createFile(tmp, java.nio.file.attribute.PosixFilePermissions.asFileAttribute(
+                    java.nio.file.attribute.PosixFilePermissions.fromString("rw-------")));
+        }
         try (OutputStream o = Files.newOutputStream(tmp)) {
             o.write(data);
-        }
-        if (Files.getFileStore(tmp).supportsFileAttributeView("posix")) {
-            Files.setPosixFilePermissions(tmp, java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"));
         }
         Files.move(tmp, f, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
     }
