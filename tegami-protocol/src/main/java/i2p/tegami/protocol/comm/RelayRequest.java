@@ -54,6 +54,16 @@ public record RelayRequest(Bytes32 cid, byte[] sealed, byte[] padding) implement
         return new RelayRequest(cid, sealed, pad);
     }
 
+    /** A relay request to be put inside another layer: padded by the relay that sends it on. */
+    public static RelayRequest unpadded(Bytes32 cid, byte[] sealed) {
+        return new RelayRequest(cid, sealed, new byte[0]);
+    }
+
+    /** This request with a new CID and fresh random padding to {@code RELAY_SIZE}, as a relay sends it on (spec 8.3). */
+    public RelayRequest repadded(Bytes32 newCid, ProtocolParams params, SecureRandom random) {
+        return padded(newCid, sealed, params, random);
+    }
+
     @Override
     public byte[] sealed() {
         return sealed.clone();

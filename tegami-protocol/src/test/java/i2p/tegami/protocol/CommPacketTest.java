@@ -144,7 +144,9 @@ class CommPacketTest {
                 fixed));
         assertThrows(IllegalArgumentException.class,
                 () -> RelayRequest.padded(Bytes32.ZERO, new byte[12_000], fixed, F.random));
-        assertEquals(38 + 4 + 2000, RelayRequest.padded(Bytes32.ZERO, sealed, P, F.random).encode().length);
+        assertEquals(38 + 4 + 2000, RelayRequest.padded(Bytes32.ZERO, sealed, P.unpadded(), F.random).encode().length);
+        assertEquals(P.relaySize(), RelayRequest.unpadded(Bytes32.ZERO, sealed).repadded(Bytes32.ZERO, P, F.random)
+                .encode().length);
     }
 
     @Test

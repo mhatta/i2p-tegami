@@ -38,7 +38,12 @@ public record ProtocolParams(int emailSize, int maxFragments, int pubMaxFragment
     public static final int EMAIL_HEADER_SIZE = 1 + 1 + 32 + 8 + 32 + 8 + 4; // 86
 
     /** The current proposals of the specification. */
-    public static final ProtocolParams DEFAULT = new ProtocolParams(8192, 3000, 16, 4, 0);
+    public static final ProtocolParams DEFAULT = new ProtocolParams(8192, 3000, 16, 4, 16_384);
+
+    /** The same, with no fixed relay size: how a relay reads the inner packet of a layer, padded only when it is sent on. */
+    public ProtocolParams unpadded() {
+        return new ProtocolParams(emailSize, maxFragments, pubMaxFragments, maxRetHops, 0);
+    }
 
     public ProtocolParams {
         if (emailSize < EMAIL_HEADER_SIZE + Seal.OVERHEAD + 512 || emailSize > Protocol.MAX_DGRAM - 1024) {

@@ -119,7 +119,8 @@ public record RelayLayer(int action, long delaySeconds, I2PDestination next, Com
         int nlen = r.length16("NLEN", I2PDestination.LENGTH);
         I2PDestination next = nlen == 0 ? null : I2PDestination.parse(r.bytes(nlen, "NEXT"));
         int ilen = r.length32("ILEN", Protocol.MAX_DGRAM);
-        CommPacket inner = CommPackets.decode(r.bytes(ilen, "INNER"), params);
+        // an inner R is padded to RELAY_SIZE only when the relay sends it on
+        CommPacket inner = CommPackets.decode(r.bytes(ilen, "INNER"), params.unpadded());
         r.expectEnd("relay layer");
         String problem = check(action, next, inner);
         if (problem != null) {

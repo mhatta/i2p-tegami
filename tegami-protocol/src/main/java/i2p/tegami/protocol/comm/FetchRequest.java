@@ -24,23 +24,40 @@ import i2p.tegami.protocol.ByteWriter;
 import i2p.tegami.protocol.Bytes32;
 import i2p.tegami.protocol.I2PDestination;
 import i2p.tegami.protocol.MalformedPacketException;
+import i2p.tegami.protocol.data.DataPacket;
+import i2p.tegami.protocol.data.IndexCursor;
 import i2p.tegami.protocol.ProtocolParams;
 import i2p.tegami.protocol.relay.ReturnPath;
 
 /**
- * {@code G}: fetch-on-behalf request, only ever sent as the innermost layer of
- * a relay request (spec 8.3).
- * {@code DTYP u8 ‖ KEY[32] ‖ FLEN u16 ‖ FIRST ‖ RET[MAX_RET_HOPS × 1,584]}.
- * The fetching node retrieves the data and sends it in a {@code K} to {@code FIRST}.
+ * {@code G}: fetch on behalf of a reader, sent only as the INNER of the last
+ * layer of an {@code R} (spec 8.3). {@code DTYP u8 (E, I, B or T) ‖ KEY[32]},
+ * for an Index also {@code MINPOW u8 ‖ BTIME u64 ‖ BKEY[32]} as in {@code Q},
+ * then {@code FLEN u16 ‖ FIRST ‖ RET}. With {@code T} the fetch node asks
+ * for the deletion record of KEY ({@code Y}), for delivery confirmation
+ * (spec 9.8). The result goes back in a {@code K} to FIRST.
  */
-public record FetchRequest(Bytes32 cid, byte dataType, Bytes32 key, I2PDestination first, byte[] returnPath)
-        implements CommPacket {
+public record FetchRequest(Bytes32 cid, byte dataType, Bytes32 key, int minPow, IndexCursor after,
+        I2PDestination first, byte[] returnPath) implements CommPacket {
     public FetchRequest {
-        Requests.checkRetrievableType(dataType);
+        if (dataType != DataPacket.TYPE_DELETION) {
+            Requests.checkRetrievableType(dataType);
+        }
+        if (dataType != DataPacket.TYPE_INDEX && (minPow != 0 || !after.isStart())) {
+            throw new IllegalArgumentException("MINPOW and the cursor are for an Index only");
+        }
+        if (minPow < 0 || minPow > 0xFF) {
+            throw new IllegalArgumentException("MINPOW is u8");
+        }
         if (returnPath.length % ReturnPath.BLOCK_SIZE != 0 || returnPath.length == 0) {
             throw new IllegalArgumentException("RET must be a whole number of 1,584-byte blocks");
         }
         returnPath = returnPath.clone();
+    }
+
+    /** A fetch of an E, a B or a T. */
+    public FetchRequest(Bytes32 cid, byte dataType, Bytes32 key, I2PDestination first, byte[] returnPath) {
+        this(cid, dataType, key, 0, IndexCursor.START, first, returnPath);
     }
 
     @Override
@@ -55,15 +72,26 @@ public record FetchRequest(Bytes32 cid, byte dataType, Bytes32 key, I2PDestinati
 
     @Override
     public void writeBody(ByteWriter w) {
-        w.u8(dataType).bytes32(key).var16(first.encoded()).bytes(returnPath);
+        w.u8(dataType).bytes32(key);
+        if (dataType == DataPacket.TYPE_INDEX) {
+            w.u8(minPow).u64(after.time()).bytes32(after.key());
+        }
+        w.var16(first.encoded()).bytes(returnPath);
     }
 
     static FetchRequest readBody(ByteReader r, Bytes32 cid, ProtocolParams params) throws MalformedPacketException {
-        byte dtyp = Requests.readRetrievableType(r.u8("DTYP"));
+        int t = r.u8("DTYP");
+        byte dtyp = t == DataPacket.TYPE_DELETION ? DataPacket.TYPE_DELETION : Requests.readRetrievableType(t);
         Bytes32 key = r.bytes32("KEY");
+        int minPow = 0;
+        IndexCursor after = IndexCursor.START;
+        if (dtyp == DataPacket.TYPE_INDEX) {
+            minPow = r.u8("MINPOW");
+            after = new IndexCursor(r.u64("BTIME"), r.bytes32("BKEY"));
+        }
         int flen = r.length16("FLEN", I2PDestination.LENGTH);
         I2PDestination first = I2PDestination.parse(r.bytes(flen, "FIRST"));
         byte[] ret = r.bytes(ReturnPath.size(params), "RET");
-        return new FetchRequest(cid, dtyp, key, first, ret);
+        return new FetchRequest(cid, dtyp, key, minPow, after, first, ret);
     }
 }

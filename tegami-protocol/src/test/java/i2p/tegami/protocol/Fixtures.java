@@ -158,9 +158,8 @@ public final class Fixtures {
         FetchRequest g = new FetchRequest(cid, DataPacket.TYPE_INDEX, i1.mailbox(), node1.destination, ret);
         out.add(g);
         out.add(new RelayReturn(cid, ret, new byte[] {1, 2, 3}));
-        RelayRequest inner = RelayRequest.padded(cid,
-                RelayLayer.execute(30, g).seal(node2.kem.publicKey(), random), P, random);
-        out.add(inner);
+        RelayRequest inner = RelayRequest.unpadded(cid,
+                RelayLayer.execute(30, g).seal(node2.kem.publicKey(), random));
         out.add(RelayRequest.padded(Bytes32.random(random),
                 RelayLayer.forward(10, node2.destination, inner).seal(node1.kem.publicKey(), random), P, random));
         return out;

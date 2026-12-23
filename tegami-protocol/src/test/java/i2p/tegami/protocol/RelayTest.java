@@ -51,8 +51,8 @@ class RelayTest {
     @Test
     void onionOfTwoRelays() throws Exception {
         DeletionQuery y = new DeletionQuery(Bytes32.random(F.random), Bytes32.random(F.random));
-        RelayRequest toNode2 = RelayRequest.padded(Bytes32.random(F.random),
-                RelayLayer.execute(60, y).seal(F.node2.kem.publicKey(), F.random), P, F.random);
+        RelayRequest toNode2 = RelayRequest.unpadded(Bytes32.random(F.random),
+                RelayLayer.execute(60, y).seal(F.node2.kem.publicKey(), F.random));
         RelayRequest toNode1 = RelayRequest.padded(Bytes32.random(F.random),
                 RelayLayer.forward(30, F.node2.destination, toNode2).seal(F.node1.kem.publicKey(), F.random), P,
                 F.random);
