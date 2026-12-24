@@ -57,9 +57,8 @@ and can require relays. The setup screen says so too.
 | `android` | The Android app, a Gradle build of its own; calls `tegami-client` directly | M9 |
 | `tegami-testvectors` | Generator for the specification's test vectors | M0, M1 |
 
-The Android app (M9) is being written: so far it sets up the router, the
-store and an address, and receives and shows mail; see
-[android/README.md](android/README.md). To run a node, see
+The Android app (M9) sends and receives mail, also in the background; what is
+missing is in [android/README.md](android/README.md). To run a node, see
 docs/milestones/m5.md; to build, sign and install the plugin,
 docs/milestones/m6.md; on relays, docs/milestones/m7.md; to read and send
 Tegami mail with a mail program, docs/milestones/m8.md.

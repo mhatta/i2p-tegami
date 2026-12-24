@@ -7,13 +7,30 @@ directly. Android 8.0 (API 26) or later.
 
 - finding and setting up the I2P router
 - the store, with a password or with the device's key alone
-- making an address, showing it with a QR code (the address only)
-- the inbox, reading and deleting mail, adding a sender to the contacts
+- addresses, each with a QR code (the address only)
+- the inbox: reading, answering and deleting mail
+- writing, signed or anonymously, with attachments; one draft, kept in the
+  encrypted store
+- sent mail and how far it got; contacts; settings
 - the screen lock; mail is still received behind it
+- looking for mail in the background, with notifications that say only how
+  many are unread
 
-Not yet: writing mail, sent mail, the list of contacts, settings, scanning QR
-codes, and waking up in the background to check for mail, with notifications. For now it checks when asked, and every hour for as
-long as Android lets its process live.
+Not yet: scanning QR codes, renaming and deleting addresses, and changing the
+password (the store cannot do that yet).
+
+## In the background
+
+`CheckJob` looks for mail every hour, or as often as the user wants; Android
+decides when exactly, and lets it wait while the device lies unused. It works
+after a restart of the device too.
+
+A store with a password can be opened only by the user, and its key exists
+only in the memory of the process. So `StayService`, a foreground service,
+keeps the process alive while such a store is open, and while a mail is being
+sent. If the process ends all the same, a notification asks once to open
+Tegami. Without a password the job opens the store itself, and no service
+runs.
 
 ## The router
 

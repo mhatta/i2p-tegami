@@ -7,6 +7,16 @@
     <!-- Android 17: to another app over 127.0.0.1 -->
     <uses-permission android:name="android.permission.USE_LOOPBACK_INTERFACE" />
 
+    <!-- New mail, and the notice that Tegami is running -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Keeps the key in memory between two checks: see StayService -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- Until a mail is sent -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- The hourly check goes on after a restart of the device -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
     <!-- The router apps the first screen can open -->
     <queries>
         <package android:name="net.i2p.android" />
@@ -36,5 +46,17 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <service
+            android:name=".CheckJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+        <service
+            android:name=".StayService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Mail is encrypted with a password that is not stored. The key exists only in the memory of this process, so mail can be received and sent only while it lives. There is no server that could push." />
+        </service>
     </application>
 </manifest>

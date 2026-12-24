@@ -63,7 +63,6 @@ import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import com.google.zxing.qrcode.encoder.ByteMatrix
 import com.google.zxing.qrcode.encoder.Encoder
 import i2p.tegami.android.MainViewModel
-import i2p.tegami.android.Place
 import i2p.tegami.android.R
 import kotlinx.coroutines.launch
 
@@ -76,7 +75,7 @@ fun AddressScreen(model: MainViewModel) {
     val mine = model.currentIdentity ?: return
     val title = stringResource(R.string.address_title)
     val copied = stringResource(R.string.copied)
-    Scaffold(topBar = { BackBar(title, { model.go(Place.Inbox) }) }) { padding ->
+    Scaffold(topBar = { BackBar(title, { model.back() }) }) { padding ->
         Column(
             Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp),

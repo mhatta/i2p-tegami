@@ -19,13 +19,18 @@
 
 package i2p.tegami.android.ui
 
+import android.Manifest
+import android.os.Build
 import android.text.format.DateUtils
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -36,17 +41,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -63,11 +65,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import i2p.tegami.android.Mail
@@ -78,41 +78,54 @@ import i2p.tegami.android.Sender
 import i2p.tegami.android.shortAddress
 import i2p.tegami.client.Status
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun InboxScreen(model: MainViewModel, s: Status) {
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(stringResource(R.string.inbox), Modifier.semantics { heading() }, fontWeight = FontWeight.Bold)
-                },
-                actions = { IdentityMenu(model) },
-            )
+    TabScreen(
+        model,
+        R.string.inbox,
+        actions = { IdentityMenu(model) },
+        button = {
+            MainAction(if (model.draft == null) R.string.write else R.string.write_on, R.drawable.ic_write) { model.write() }
         },
-    ) { padding ->
-        Column(Modifier.padding(padding).fillMaxSize()) {
-            StatusLine(model, s)
-            Box(Modifier.padding(horizontal = 20.dp)) { ProblemText(model.problem) }
-            val mails = model.mails
-            when {
-                mails == null -> Waiting()
-                mails.isEmpty() -> Column(
-                    Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 72.dp),
-                    Arrangement.spacedBy(12.dp),
-                    Alignment.CenterHorizontally,
-                ) {
-                    Text(stringResource(R.string.inbox_empty), style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        stringResource(R.string.inbox_empty_text),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                    )
-                    OutlinedButton({ model.go(Place.Address) }) { Text(stringResource(R.string.address_title)) }
-                }
-                else -> LazyColumn(Modifier.fillMaxSize()) {
-                    items(mails, { it.summary.id() }) { m -> Row(m) { model.go(Place.Message(m.summary.id())) } }
-                }
+    ) {
+        StatusLine(model, s)
+        if (model.offerNotices) {
+            OfferNotices(model)
+        }
+        val mails = model.mails
+        when {
+            mails == null -> Waiting()
+            mails.isEmpty() -> Empty(stringResource(R.string.inbox_empty), stringResource(R.string.inbox_empty_text)) {
+                OutlinedButton({ model.go(Place.Address) }) { Text(stringResource(R.string.address_title)) }
+            }
+            // room below, so that the button does not cover the last one
+            else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
+                items(mails, { it.summary.id() }) { m -> Row(m) { model.go(Place.Message(m.summary.id())) } }
+            }
+        }
+    }
+}
+
+/** Android asks before an app may show notifications; this says first what they are for. */
+@Composable
+private fun OfferNotices(model: MainViewModel) {
+    val ask = rememberLauncherForActivityResult(RequestPermission()) { model.askedForNotices() }
+    Surface(
+        Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        MaterialTheme.shapes.medium,
+        MaterialTheme.colorScheme.surfaceVariant,
+    ) {
+        Column(Modifier.fillMaxWidth().padding(start = 16.dp, top = 14.dp, end = 8.dp, bottom = 4.dp)) {
+            Text(stringResource(R.string.notices_offer), style = MaterialTheme.typography.bodyMedium)
+            Row(Modifier.align(Alignment.End)) {
+                TextButton({ model.askedForNotices() }) { Text(stringResource(R.string.notices_no)) }
+                TextButton({
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        ask.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else {
+                        model.askedForNotices()
+                    }
+                }) { Text(stringResource(R.string.notices_yes)) }
             }
         }
     }
@@ -218,7 +231,7 @@ private fun listName(s: Sender): String = when (s) {
 }
 
 @Composable
-private fun listTime(t: Long): String = DateUtils.getRelativeTimeSpanString(LocalContext.current, t).toString()
+internal fun listTime(t: Long): String = DateUtils.getRelativeTimeSpanString(LocalContext.current, t).toString()
 
 /**
  * Who signed, at a glance: a red seal for someone in the contacts, an empty

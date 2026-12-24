@@ -19,7 +19,9 @@
 
 package i2p.tegami.android
 
+import android.content.ContentResolver
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -29,12 +31,18 @@ import i2p.tegami.client.ClientException
 import i2p.tegami.client.ContactEntry
 import i2p.tegami.client.MessageSummary
 import i2p.tegami.client.Mime
+import i2p.tegami.client.RelayMode
+import i2p.tegami.client.SentMail
+import i2p.tegami.client.Settings
 import i2p.tegami.client.Status
 import i2p.tegami.client.TegamiClient
+import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.io.OutputStream
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -56,15 +64,79 @@ sealed interface Problem {
     data class Refused(val reason: ClientException.Reason, val detail: Long) : Problem
     data class Failed(val message: String) : Problem
     data object KeyFailed : Problem
+    data object AttachmentsTooLarge : Problem
+    data class AnonymousTooLarge(val kib: Long) : Problem
 }
 
-/** Where the user went from the inbox. */
+/** Where the user is in the open store. */
 sealed interface Place {
-    data object Inbox : Place
+    /** Those the bar at the bottom leads to. */
+    sealed interface Tab : Place
+
+    data object Inbox : Tab
+    data object Sent : Tab
+    data object Contacts : Tab
+    data object Settings : Tab
     data class Message(val id: String) : Place
+    data class SentMessage(val id: String) : Place
+    data object Compose : Place
+
+    /** A new contact, or one to rename: then [address] is known. */
+    data class Contact(val address: String?, val name: String, val warn: Boolean = false) : Place
+    data object Privacy : Place
     data object Address : Place
     data object NewIdentity : Place
 }
+
+/** A sent mail and the name of the contact it went to, or null. */
+data class Outgoing(val mail: SentMail, val name: String?)
+
+/** An opened sent mail; [text] is null if its content was not kept. */
+class OpenSent(val id: String, val text: String?, val attachments: List<Mime.AttachmentInfo>)
+
+/**
+ * What is being written. Kept in the encrypted store until it is sent, but
+ * for the attachments, of which only the names are.
+ *
+ * @property from the address it goes out from, if it is signed
+ * @property lost the names of attachments that are gone since the app was closed
+ */
+data class Draft(
+    val from: String,
+    val to: String = "",
+    val subject: String = "",
+    val text: String = "",
+    val signed: Boolean = true,
+    val attachments: List<Mime.Attachment> = emptyList(),
+    val lost: List<String> = emptyList(),
+) {
+    val isBlank: Boolean
+        get() = to.isBlank() && subject.isBlank() && text.isBlank() && attachments.isEmpty() && lost.isEmpty()
+
+    fun toDocument(): Map<String, Any> = mapOf(
+        "from" to from, "to" to to, "subject" to subject, "text" to text, "signed" to signed,
+        "attachments" to lost + attachments.map { it.name },
+    )
+
+    companion object {
+        fun of(document: Any?): Draft? {
+            val d = document as? Map<*, *> ?: return null
+            fun s(key: String) = d[key] as? String ?: ""
+            return Draft(
+                s("from"), s("to"), s("subject"), s("text"), d["signed"] != false,
+                lost = (d["attachments"] as? List<*>).orEmpty().filterIsInstance<String>(),
+            )
+        }
+    }
+}
+
+/** What the settings screens show. */
+data class Choices(
+    val store: Settings,
+    val checkMinutes: Int,
+    val stay: Boolean,
+    val noticesAllowed: Boolean,
+)
 
 /**
  * What the screens show, and what they do. All calls to the client run on
@@ -72,6 +144,7 @@ sealed interface Place {
  */
 class MainViewModel(
     host: () -> ClientHost,
+    private val notices: Notices,
     private val io: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
     private val host by lazy(host)
@@ -84,8 +157,13 @@ class MainViewModel(
         private set
     var routerAddress by mutableStateOf(ClientHost.DEFAULT_ROUTER)
         private set
-    var place by mutableStateOf<Place>(Place.Inbox)
-        private set
+
+    /** The way the user came; the last is where they are. */
+    private var way by mutableStateOf<List<Place>>(listOf(Place.Inbox))
+    val place: Place get() = way.last()
+
+    /** The tab to light up. */
+    val tab: Place.Tab get() = way.filterIsInstance<Place.Tab>().last()
 
     /** Null until they were read. */
     var identities by mutableStateOf<List<Mine>?>(null)
@@ -98,6 +176,27 @@ class MainViewModel(
         private set
     var open by mutableStateOf<OpenMail?>(null)
         private set
+    var sent by mutableStateOf<List<Outgoing>?>(null)
+        private set
+    var openSent by mutableStateOf<OpenSent?>(null)
+        private set
+    var contacts by mutableStateOf<List<ContactEntry>>(emptyList())
+        private set
+    var choices by mutableStateOf<Choices?>(null)
+        private set
+    var draft by mutableStateOf<Draft?>(null)
+        private set
+
+    /** What is in the store of [draft]. */
+    private var savedDraft: Draft? = null
+
+    /** A reply that would replace what is being written: the user has to say. */
+    var waitingDraft by mutableStateOf<Draft?>(null)
+        private set
+
+    /** Whether to offer notifications on the inbox. */
+    var offerNotices by mutableStateOf(false)
+        private set
     var working by mutableStateOf(false)
         private set
     var problem by mutableStateOf<Problem?>(null)
@@ -106,9 +205,16 @@ class MainViewModel(
 
     /** Keeps the state fresh for as long as a screen is shown. */
     suspend fun watch() {
-        while (viewModelScope.isActive) {
-            refresh()
-            delay(REFRESH_MS)
+        try {
+            while (viewModelScope.isActive) {
+                refresh()
+                delay(REFRESH_MS)
+            }
+        } finally {
+            withContext(NonCancellable + io) {
+                host.shown = false
+                saveDraft()
+            }
         }
     }
 
@@ -116,6 +222,7 @@ class MainViewModel(
         val s = withContext(io) {
             routerDone = host.routerDone
             routerAddress = host.routerAddress
+            host.shown = true
             var s = client.status()
             if (s.initialized && !s.password && !s.unlocked && problem != Problem.KeyFailed) {
                 try {
@@ -133,7 +240,17 @@ class MainViewModel(
         status = s
         if (s.unlocked) {
             reload()
+            withContext(io) {
+                saveDraft()
+                host.toldLocked = false
+                notices.opened()
+                if (place == Place.Inbox) {
+                    notices.mailSeen()
+                }
+                host.scheduleChecks()
+            }
         }
+        withContext(io) { host.stayIfNeeded() }
     }
 
     /** What was read from the store leaves the memory with the lock. */
@@ -141,19 +258,64 @@ class MainViewModel(
         identities = null
         mails = null
         open = null
-        place = Place.Inbox
+        sent = null
+        openSent = null
+        contacts = emptyList()
+        choices = null
+        draft = null
+        savedDraft = null
+        waitingDraft = null
+        way = listOf(Place.Inbox)
     }
+
+    /** What [reload] read, to be shown all at once. */
+    private class Read(
+        val ids: List<Mine>,
+        val address: String?,
+        val contacts: List<ContactEntry>,
+        val mails: List<Mail>,
+        val sent: List<Outgoing>?,
+        val choices: Choices?,
+        val draft: Draft?,
+        val offerNotices: Boolean,
+    )
 
     private suspend fun reload() {
         try {
-            val (ids, address, list) = withContext(io) {
+            val at = place
+            val r = withContext(io) {
                 val ids = client.identities().map { Mine(it.name(), it.address().toString(), it.published() > 0) }
                 val address = current.takeIf { c -> ids.any { it.address == c } } ?: ids.firstOrNull()?.address
-                Triple(ids, address, address?.let { read(it, ids) }.orEmpty())
+                val contacts = client.contacts()
+                val known = contacts + ids.map { ContactEntry(it.name, it.address) }
+                Read(
+                    ids, address, contacts,
+                    address?.let { a -> client.messages(a).map { Mail(it, Sender.of(it.from(), it.signer(), known)) } }.orEmpty(),
+                    if (at == Place.Sent || at is Place.SentMessage) {
+                        client.sent().map { m -> Outgoing(m, known.find { it.address == m.to() }?.name) }
+                    } else {
+                        null
+                    },
+                    if (at == Place.Settings || at == Place.Privacy) {
+                        Choices(client.settings(), host.checkMinutes, host.stay, notices.allowed)
+                    } else {
+                        null
+                    },
+                    if (identities == null) Draft.of(client.document(DRAFT)) else null, // just opened
+                    !host.askedForNotices && !notices.allowed,
+                )
             }
-            identities = ids
-            current = address
-            mails = list
+            if (identities == null && r.draft != null && draft == null) {
+                draft = r.draft
+                savedDraft = r.draft
+            }
+            identities = r.ids
+            current = r.address
+            contacts = r.contacts
+            mails = r.mails
+            offerNotices = r.offerNotices
+            r.sent?.let { sent = it }
+            r.choices?.let { choices = it }
         } catch (e: ClientException) {
             if (e.reason() != ClientException.Reason.LOCKED) { // locked meanwhile: the next refresh shows it
                 throw e
@@ -163,9 +325,20 @@ class MainViewModel(
         }
     }
 
-    private fun read(address: String, ids: List<Mine>): List<Mail> {
-        val known = client.contacts() + ids.map { ContactEntry(it.name, it.address) }
-        return client.messages(address).map { Mail(it, Sender.of(it.from(), it.signer(), known)) }
+    /** Writes the draft to the store if it changed; it is lost with the lock otherwise. */
+    private fun saveDraft() {
+        val d = draft?.takeUnless { it.isBlank }
+        if (d == savedDraft) {
+            return
+        }
+        try {
+            client.setDocument(DRAFT, d?.toDocument())
+            savedDraft = d
+        } catch (_: ClientException) {
+            // locked just now
+        } catch (e: IOException) {
+            problem = Problem.Failed(e.message ?: e.toString())
+        }
     }
 
     /** Runs something the user asked for, one at a time, and shows what went wrong. */
@@ -181,7 +354,14 @@ class MainViewModel(
                 refresh()
                 after()
             } catch (e: ClientException) {
-                problem = Problem.Refused(e.reason(), e.detail())
+                // to anonymous mail the limit of a first mail applies for ever
+                problem = if (e.reason() == ClientException.Reason.TOO_LARGE_FIRST_MAIL && draft?.signed == false) {
+                    Problem.AnonymousTooLarge(e.detail())
+                } else {
+                    Problem.Refused(e.reason(), e.detail())
+                }
+            } catch (_: TooLarge) {
+                problem = Problem.AttachmentsTooLarge
             } catch (e: IOException) {
                 problem = Problem.Failed(e.message ?: e.toString())
             } finally {
@@ -233,7 +413,7 @@ class MainViewModel(
 
     fun check() = act { client.check() }
 
-    fun createIdentity(name: String) = act(after = { place = Place.Inbox }) {
+    fun createIdentity(name: String) = act(after = { go(Place.Inbox) }) {
         current = client.createIdentity(name.trim()).address().toString()
     }
 
@@ -243,19 +423,54 @@ class MainViewModel(
         act { }
     }
 
+    /** Goes on to a place; to a tab, from the inbox. */
     fun go(to: Place) {
-        problem = null
-        place = to
-        open = null
-        if (to is Place.Message) {
-            val mail = mails?.find { it.summary.id() == to.id } ?: return
-            val address = current ?: return
-            act {
-                val p = Mime.parse(client.message(address, to.id).message())
-                client.setSeen(address, to.id, true)
-                open = OpenMail(mail, p.text().orEmpty(), p.attachments())
-            }
+        way = when (to) {
+            Place.Inbox -> listOf(Place.Inbox)
+            is Place.Tab -> listOf(Place.Inbox, to)
+            else -> way + to
         }
+        arrived()
+    }
+
+    val canGoBack: Boolean get() = way.size > 1
+
+    fun back() {
+        if (canGoBack) {
+            way = way.dropLast(1)
+            arrived()
+        }
+    }
+
+    private fun arrived() {
+        problem = null
+        if (way.none { it is Place.Message }) {
+            open = null
+        }
+        if (way.none { it is Place.SentMessage }) {
+            openSent = null
+        }
+        when (val to = place) {
+            is Place.Message -> if (open == null) read(to.id)
+            is Place.SentMessage -> if (openSent == null) readSent(to.id)
+            Place.Sent, Place.Settings, Place.Privacy -> act { } // read what they show
+            else -> {}
+        }
+    }
+
+    private fun read(id: String) {
+        val mail = mails?.find { it.summary.id() == id } ?: return
+        val address = current ?: return
+        act {
+            val p = Mime.parse(client.message(address, id).message())
+            client.setSeen(address, id, true)
+            open = OpenMail(mail, p.text().orEmpty(), p.attachments())
+        }
+    }
+
+    private fun readSent(id: String) = act {
+        val p = client.sentContent(id)?.let { Mime.parse(it) }
+        openSent = OpenSent(id, p?.text(), p?.attachments().orEmpty())
     }
 
     fun deleteOpen() {
@@ -264,13 +479,155 @@ class MainViewModel(
         act(after = { go(Place.Inbox) }) { client.deleteMessage(address, id) }
     }
 
-    fun addContact(name: String, address: String) = act(
+    /** Adds or renames a contact, and goes back. */
+    fun saveContact(name: String, address: String) = act(
         after = {
+            back()
             open = open?.let { o ->
                 mails?.find { it.summary.id() == o.mail.summary.id() }?.let { OpenMail(it, o.text, o.attachments) } ?: o
             }
         },
     ) { client.putContact(name, address) }
+
+    fun deleteContact(address: String) = act { client.deleteContact(address) }
+
+    // ---- writing
+
+    /** Opens what is being written, or something new. */
+    fun write() {
+        if (draft == null) {
+            draft = Draft(current ?: return)
+        }
+        go(Place.Compose)
+    }
+
+    fun writeTo(address: String) {
+        start(Draft(current ?: return, to = "$address@tegami"))
+    }
+
+    /** Answers the open mail, if it says who wrote it; [quote] introduces its text. */
+    fun reply(quote: String) {
+        val o = open ?: return
+        val to = when (val s = o.mail.sender) {
+            is Sender.Known -> s.address
+            is Sender.Unknown -> s.address
+            Sender.Anonymous -> return
+        }
+        val subject = o.mail.summary.subject().orEmpty()
+        start(
+            Draft(
+                current ?: return,
+                to = "$to@tegami",
+                subject = if (subject.startsWith("re:", ignoreCase = true)) subject else "Re: $subject",
+                text = "\n\n" + quote + "\n" + o.text.trimEnd().lines().joinToString("\n") { "> $it" },
+            ),
+        )
+    }
+
+    private fun start(d: Draft) {
+        if (draft?.isBlank != false) {
+            draft = d
+            go(Place.Compose)
+        } else {
+            waitingDraft = d
+        }
+    }
+
+    /** What to do with a draft that a new one would replace: drop it, or go on with it. */
+    fun replaceDraft(replace: Boolean) {
+        if (replace) {
+            draft = waitingDraft
+        }
+        waitingDraft = null
+        go(Place.Compose)
+    }
+
+    fun keepReading() {
+        waitingDraft = null
+    }
+
+    fun edit(d: Draft) {
+        problem = null
+        draft = d
+        touch() // the keyboard is another window, so its keys are not seen as activity
+    }
+
+    fun discardDraft() {
+        draft = null
+        back()
+    }
+
+    /** Reads files into the draft: the user may delete them before the mail is sent. */
+    fun attach(files: List<Uri>, resolver: ContentResolver) {
+        var added = emptyList<Mime.Attachment>()
+        act(after = { draft = draft?.let { it.copy(attachments = it.attachments + added, lost = emptyList()) } }) {
+            var room = MAX_ATTACHMENTS - (draft?.attachments.orEmpty().sumOf { it.data.size })
+            added = files.map { uri ->
+                val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) c.getString(0) else null
+                } ?: uri.lastPathSegment ?: "file"
+                val data = (resolver.openInputStream(uri) ?: throw IOException("cannot read $name")).use { readUpTo(it, room) }
+                room -= data.size
+                Mime.Attachment(name, resolver.getType(uri) ?: "application/octet-stream", data)
+            }
+        }
+    }
+
+    private class TooLarge : IOException()
+
+    private fun readUpTo(from: InputStream, room: Int): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            val n = from.read(buffer)
+            if (n < 0) {
+                return out.toByteArray()
+            }
+            if (out.size() + n > room) {
+                throw TooLarge()
+            }
+            out.write(buffer, 0, n)
+        }
+    }
+
+    fun send() {
+        val d = draft ?: return
+        act(
+            after = {
+                draft = null
+                go(Place.Sent)
+            },
+        ) {
+            client.send(if (d.signed) d.from else null, d.to.trim(), d.subject.trim(), d.text, d.attachments, d.signed)
+        }
+    }
+
+    fun sendAgain(id: String) = act { client.retry(id) }
+
+    fun deleteSent(id: String) = act(after = { go(Place.Sent) }) { client.deleteSent(id) }
+
+    // ---- settings
+
+    fun setCheckMinutes(minutes: Int) = act { host.checkMinutes = minutes }
+
+    fun setStay(stay: Boolean) = act { host.stay = stay }
+
+    fun setAutoLock(minutes: Int) = act { client.setAutoLockMinutes(minutes) }
+
+    fun setKeepSent(keep: Boolean, forgetOld: Boolean) = act { client.setKeepSentContent(keep, forgetOld) }
+
+    fun setRelays(mode: RelayMode) = act { client.setRelays(mode) }
+
+    fun setDelayDeletions(delay: Boolean) = act { client.setDelayDeletions(delay) }
+
+    fun setConfirmDelivery(confirm: Boolean) = act { client.setConfirmDelivery(confirm) }
+
+    fun lockNow() = act {
+        saveDraft()
+        client.lockScreen()
+    }
+
+    fun askedForNotices() = act { host.askedForNotices = true }
 
     /** Writes an attachment of the open mail to where the user said. */
     fun saveAttachment(index: Int, to: Uri, stream: (Uri) -> OutputStream?, saved: () -> Unit) {
@@ -284,5 +641,9 @@ class MainViewModel(
 
     companion object {
         private const val REFRESH_MS = 2_000L
+        private const val DRAFT = "draft"
+
+        /** More than a mail holds; the client says exactly how much fits. */
+        private const val MAX_ATTACHMENTS = 24 * 1024 * 1024
     }
 }

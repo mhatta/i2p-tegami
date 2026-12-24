@@ -59,13 +59,21 @@ fun App(model: MainViewModel) {
             model.identities == null -> Waiting()
             model.identities.orEmpty().isEmpty() -> NewIdentityScreen(model, back = null)
             else -> {
-                BackHandler(enabled = model.place != Place.Inbox) { model.go(Place.Inbox) }
-                when (model.place) {
+                BackHandler(enabled = model.canGoBack) { model.back() }
+                when (val at = model.place) {
                     Place.Inbox -> InboxScreen(model, s)
                     is Place.Message -> MessageScreen(model)
+                    Place.Compose -> ComposeScreen(model)
+                    Place.Sent -> SentScreen(model)
+                    is Place.SentMessage -> SentMessageScreen(model, at.id)
+                    Place.Contacts -> ContactsScreen(model)
+                    is Place.Contact -> ContactScreen(model, at)
+                    Place.Settings -> SettingsScreen(model, s)
+                    Place.Privacy -> PrivacyScreen(model, s)
                     Place.Address -> AddressScreen(model)
-                    Place.NewIdentity -> NewIdentityScreen(model, back = { model.go(Place.Inbox) })
+                    Place.NewIdentity -> NewIdentityScreen(model, back = { model.back() })
                 }
+                model.waitingDraft?.let { WaitingDraftDialog(model) }
             }
         }
     }
@@ -80,6 +88,8 @@ fun Waiting() {
 @Composable
 fun text(p: Problem): String = when (p) {
     is Problem.KeyFailed -> stringResource(R.string.unlock_key_failed, "Android Keystore")
+    is Problem.AttachmentsTooLarge -> stringResource(R.string.error_attachments)
+    is Problem.AnonymousTooLarge -> stringResource(R.string.error_large_anonymous, p.kib)
     is Problem.Failed -> stringResource(R.string.error_other, p.message)
     is Problem.Refused -> when (p.reason) {
         Reason.PASSWORD_TOO_SHORT -> stringResource(R.string.error_password_short)
@@ -87,6 +97,10 @@ fun text(p: Problem): String = when (p) {
         Reason.TOO_MANY_ATTEMPTS -> pluralStringResource(R.plurals.error_wait, p.detail.toInt(), p.detail.toInt())
         Reason.NOT_CONNECTED -> stringResource(R.string.error_not_connected)
         Reason.BUSY -> stringResource(R.string.error_busy)
+        Reason.BAD_ADDRESS -> stringResource(R.string.error_address)
+        Reason.TOO_LARGE -> stringResource(R.string.error_large, p.detail)
+        Reason.TOO_LARGE_FIRST_MAIL -> stringResource(R.string.error_large_first, p.detail)
+        Reason.CONTENT_NOT_KEPT -> stringResource(R.string.error_not_kept)
         Reason.NO_SUCH_MESSAGE -> stringResource(R.string.error_no_message)
         else -> stringResource(R.string.error_other, p.reason.name)
     }

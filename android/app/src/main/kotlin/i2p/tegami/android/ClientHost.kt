@@ -28,7 +28,6 @@ import i2p.tegami.transport.i2cp.I2cpConfig
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
-import java.time.Duration
 
 /**
  * The one client of the app, for as long as the process lives.
@@ -37,6 +36,7 @@ import java.time.Duration
  */
 class ClientHost(
     context: Context,
+    makeDeviceKey: (File) -> DeviceKey = { DeviceKey(it) },
     private val start: (ClientConfig, I2cpConfig) -> TegamiClient = { config, router ->
         TegamiClient(config).apply { connect(router) }
     },
@@ -46,7 +46,7 @@ class ClientHost(
     private val config: ClientConfig
 
     /** The master key of a store without a password. */
-    val deviceKey = DeviceKey(File(dataDir, "device.key"))
+    val deviceKey = makeDeviceKey(File(dataDir, "device.key"))
 
     @Volatile
     var client: TegamiClient
@@ -63,7 +63,7 @@ class ClientHost(
         context.assets.open("builtin-nodes.txt").use {
             Files.copy(it, nodes, StandardCopyOption.REPLACE_EXISTING) // a new release brings a new list
         }
-        config = ClientConfig(dataDir.toPath(), nodes, 0, POLL, ClientConfig.AutoLock.SCREEN)
+        config = ClientConfig(dataDir.toPath(), nodes, 0, null, ClientConfig.AutoLock.SCREEN)
         client = start(config, router)
     }
 
@@ -79,9 +79,41 @@ class ClientHost(
         get() = prefs.getBoolean(ROUTER_DONE, false)
         set(value) = prefs.edit { putBoolean(ROUTER_DONE, value) }
 
+    /** How often [CheckJob] looks for mail; 0 for only when asked. */
+    var checkMinutes: Int
+        get() = prefs.getInt(CHECK, 60)
+        set(value) {
+            prefs.edit { putInt(CHECK, value) }
+            scheduleChecks()
+        }
+
+    /** Whether [StayService] may keep a store with a password open. */
+    var stay: Boolean
+        get() = prefs.getBoolean(STAY, true)
+        set(value) = prefs.edit { putBoolean(STAY, value) }
+
+    /** Whether the user answered to the offer of notifications. */
+    var askedForNotices: Boolean
+        get() = prefs.getBoolean(ASKED, false)
+        set(value) = prefs.edit { putBoolean(ASKED, value) }
+
+    /** Whether the user was told that the store is closed, since it was last open. */
+    var toldLocked: Boolean
+        get() = prefs.getBoolean(TOLD_LOCKED, false)
+        set(value) = prefs.edit { putBoolean(TOLD_LOCKED, value) }
+
+    /** Whether the app is on the screen. */
+    @Volatile
+    var shown = false
+
+    private val appContext = context.applicationContext
+
+    fun scheduleChecks() = CheckJob.schedule(appContext, checkMinutes)
+
+    fun stayIfNeeded() = StayService.startIfNeeded(appContext, this)
+
     /**
-     * Goes to a router elsewhere, with a new client; only before the store is
-     * made, since the new client's is locked.
+     * Goes to a router elsewhere, with a new client, whose store is locked.
      */
     @Synchronized
     fun setRouter(address: String) {
@@ -94,8 +126,12 @@ class ClientHost(
     companion object {
         const val DEFAULT_ROUTER = "127.0.0.1:7654"
 
-        /** How often to look for mail. Only while the process lives: nothing wakes the app for it yet. */
-        private val POLL: Duration = Duration.ofHours(1)
+        /** The choices for [checkMinutes]; Android allows no less than 15. */
+        val CHECK_MINUTES = listOf(15, 60, 240, 0)
+        private const val CHECK = "checkMinutes"
+        private const val STAY = "stay"
+        private const val TOLD_LOCKED = "toldLocked"
+        private const val ASKED = "askedForNotices"
         private const val ROUTER = "router"
         private const val ROUTER_DONE = "routerDone"
 

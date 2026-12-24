@@ -168,7 +168,7 @@ private fun RouterChoice(name: String, note: String, selected: Boolean, onClick:
 }
 
 @Composable
-private fun RouterAddressDialog(model: MainViewModel, close: () -> Unit) {
+internal fun RouterAddressDialog(model: MainViewModel, close: () -> Unit) {
     var address by rememberSaveable { mutableStateOf(model.routerAddress) }
     var bad by remember { mutableStateOf(false) }
     AlertDialog(

@@ -24,4 +24,6 @@ import android.app.Application
 class TegamiApplication : Application() {
     /** Made on first use, off the main thread: it touches files. */
     val host: ClientHost by lazy { ClientHost(this) }
+
+    val notices: Notices by lazy { Notices(this) }
 }

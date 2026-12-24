@@ -19,7 +19,10 @@
 
 package i2p.tegami.android
 
+import android.Manifest
 import android.app.Application
+import android.app.NotificationManager
+import android.app.job.JobScheduler
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Build
@@ -27,7 +30,9 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -47,6 +52,7 @@ import i2p.tegami.transport.sim.NetworkConditions
 import i2p.tegami.transport.sim.SimNetwork
 import java.io.File
 import java.nio.file.Files
+import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.Dispatchers
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -56,6 +62,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
@@ -79,10 +86,13 @@ class AppTest {
     private lateinit var app: TegamiClient
     private var friend: TegamiClient? = null
 
-    private fun host() = ClientHost(context) { config, _ -> TegamiClient(config, scheduler).also { app = it } }
+    private fun host() = ClientHost(
+        context,
+        { f -> DeviceKey(f) { SecretKeySpec(ByteArray(32), "AES") } }, // the Android Keystore exists on a device only
+    ) { config, _ -> TegamiClient(config, scheduler).also { app = it } }
 
     private fun show(host: ClientHost): MainViewModel {
-        val model = MainViewModel({ host }, Dispatchers.Unconfined)
+        val model = MainViewModel({ host }, Notices(context), Dispatchers.Unconfined)
         ui.setContent { TegamiTheme { App(model) } }
         return model
     }
@@ -131,6 +141,247 @@ class AppTest {
         }
     }
 
+    /** Somebody else on the network. */
+    private fun makeFriend(): TegamiClient {
+        val nodes = Files.createTempFile("nodes", ".txt")
+        Files.copy(File(dir, "node/destination.txt").toPath(), nodes, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        val f = TegamiClient(
+            ClientConfig(Files.createTempDirectory("friend"), nodes, 0, null, ClientConfig.AutoLock.SCREEN), scheduler,
+        )
+        friend = f
+        f.startNode(net.addNode())
+        f.setup("battery staple".toByteArray())
+        f.setAutoLockMinutes(0)
+        return f
+    }
+
+    /** The app past the first start, with an address, and a friend it can write to. */
+    private fun ready(password: Boolean = true): Ready {
+        val host = host()
+        app.startNode(net.addNode())
+        if (password) {
+            app.setup("correct horse".toByteArray())
+        } else {
+            val key = host.deviceKey.create()
+            app.setupWithKey(key)
+        }
+        app.setAutoLockMinutes(0)
+        host.askedForNotices = true
+        val f = makeFriend()
+        val me = app.createIdentity("個人用").address().toString()
+        val hayashi = f.createIdentity("林 拓也").address().toString()
+        assertTrue(scheduler.runUntil({ app.identity(me).published() > 0 && f.identity(hayashi).published() > 0 }, 7_200_000))
+        return Ready(host, f, me, hayashi)
+    }
+
+    private class Ready(val host: ClientHost, val friend: TegamiClient, val me: String, val hayashi: String)
+
+    private fun tab(id: Int) {
+        ui.onNode(hasText(text(id)) and isSelectable()).performClick()
+        settle()
+    }
+
+    private fun typeInto(label: Int, value: String) {
+        ui.onNode(hasSetTextAction() and hasText(text(label))).performTextReplacement(value)
+        ui.waitForIdle()
+    }
+
+    @Test
+    fun writingAndAnswering() {
+        val r = ready()
+        val f = r.friend
+        f.send(r.hayashi, r.me, "原稿の締め切り", "金曜でどうでしょう。\n無理なら言ってください。", listOf(), true)
+        assertTrue(scheduler.runUntil({ f.sent().none { it.state.name == "SENDING" } }, 7_200_000))
+        app.check()
+        assertTrue(scheduler.runUntil({ !app.checking() }, 7_200_000))
+        val model = show(r.host)
+        see("原稿の締め切り")
+
+        app.setConfirmDelivery(true)
+
+        // a contact, by an address typed in
+        tab(R.string.contacts)
+        see(text(R.string.contacts_empty))
+        tap(R.string.contact_new)
+        typeInto(R.string.identity_name, "林 拓也")
+        typeInto(R.string.address, "tg1nonsense")
+        tap(R.string.contact_save)
+        see(text(R.string.error_address))
+        typeInto(R.string.address, r.hayashi + "@tegami")
+        picture("30-contact")
+        tap(R.string.contact_save)
+        see("林 拓也")
+        assertEquals(1, app.contacts().size)
+        picture("31-contacts")
+
+        // answer
+        tab(R.string.inbox)
+        ui.onNodeWithText("原稿の締め切り").performClick()
+        see("金曜でどうでしょう")
+        picture("32-reply-button")
+        tap(R.string.reply)
+        see("Re: 原稿の締め切り")
+        assertEquals("\n\n林 拓也さん：\n> 金曜でどうでしょう。\n> 無理なら言ってください。", model.draft!!.text)
+        assertEquals("${r.hayashi}@tegami", model.draft!!.to)
+        typeInto(R.string.text, "了解です。")
+        picture("33-compose")
+
+        // what is being written survives the lock, but nothing of it is in memory meanwhile
+        settle()
+        app.lockScreen()
+        see(text(R.string.unlock_title))
+        assertEquals(null, model.draft)
+        ui.onNodeWithText(text(R.string.password)).performTextInput("correct horse")
+        tap(R.string.unlock)
+        see(text(R.string.write_on))
+        tap(R.string.write_on)
+        see("了解です。")
+
+        // another answer does not silently replace it
+        model.back()
+        settle()
+        ui.onNodeWithText("原稿の締め切り").performClick()
+        see("金曜でどうでしょう")
+        tap(R.string.reply)
+        see(text(R.string.draft_title))
+        tap(R.string.write_on)
+        see("了解です。")
+
+        tap(R.string.send)
+        see(text(R.string.state_sending))
+        assertTrue(app.sending())
+        assertEquals(StayService::class.java.name, shadowOf(context).nextStartedService?.component?.className)
+        assertTrue(scheduler.runUntil({ !app.sending() }, 7_200_000))
+        settle()
+        see(text(R.string.state_waiting))
+        picture("34-sent")
+        assertEquals(null, model.draft)
+        assertEquals(null, app.document("draft"))
+        f.check()
+        assertTrue(scheduler.runUntil({ !f.checking() }, 7_200_000))
+        val got = f.messages(r.hayashi).single()
+        assertEquals("Re: 原稿の締め切り", got.subject())
+        assertEquals(r.me, got.signer())
+        assertEquals("了解です。", Mime.parse(f.message(r.hayashi, got.id()).message()).text().trim())
+
+        // once it is gone from the nodes, it is known to have arrived
+        assertTrue(scheduler.runUntil({ app.sent().single().delivered() != null }, 172_800_000))
+        settle()
+        see(text(R.string.state_delivered))
+        ui.onNodeWithText("Re: 原稿の締め切り").performClick()
+        see("了解です。")
+        picture("35-sent-mail")
+        ui.onNodeWithContentDescription(text(R.string.delete)).performClick()
+        settle()
+        tap(R.string.delete)
+        see(text(R.string.sent_empty))
+
+        // anonymous mail, with a file, and one that is too large
+        tab(R.string.contacts)
+        ui.onNodeWithText("林 拓也").performClick()
+        settle()
+        tap(R.string.write)
+        ui.onNodeWithText(text(R.string.signed)).performClick()
+        typeInto(R.string.subject, "匿名の件")
+        model.edit(model.draft!!.copy(attachments = listOf(Mime.Attachment("大.bin", "image/png", ByteArray(23 * 1024 * 1024)))))
+        see(text(R.string.photo_note))
+        tap(R.string.send)
+        ui.waitUntil(20_000) { model.problem is Problem.AnonymousTooLarge }
+        picture("36-too-large")
+        model.edit(model.draft!!.copy(attachments = listOf(Mime.Attachment("小.txt", "text/plain", ByteArray(2000)))))
+        settle()
+        tap(R.string.send)
+        assertTrue(scheduler.runUntil({ !app.sending() }, 7_200_000))
+        assertEquals("SENT", app.sent().single().state().name)
+        assertEquals(null, app.sent().single().from())
+    }
+
+    @Test
+    fun settings() {
+        val r = ready()
+        val model = show(r.host)
+        see(text(R.string.inbox_empty))
+        val jobs = context.getSystemService(JobScheduler::class.java)
+        assertEquals(3_600_000L, jobs.allPendingJobs.single().intervalMillis)
+        assertEquals(StayService::class.java.name, shadowOf(context).nextStartedService?.component?.className)
+
+        tab(R.string.settings)
+        see(text(R.string.set_check))
+        picture("40-settings")
+        ui.onNodeWithText(text(R.string.set_check_15)).performClick()
+        settle()
+        assertEquals(900_000L, jobs.allPendingJobs.single().intervalMillis)
+        ui.onNodeWithText(text(R.string.set_stay)).performScrollTo().performClick()
+        settle()
+        assertFalse(StayService.needed(r.host))
+        ui.onNodeWithText(text(R.string.set_check_manual)).performScrollTo().performClick()
+        settle()
+        assertTrue(jobs.allPendingJobs.isEmpty())
+        ui.onNodeWithText(text(R.string.set_keep_sent)).performScrollTo()
+        picture("41-settings-more")
+        ui.onNodeWithText(text(R.string.set_keep_sent)).performClick()
+        settle()
+        tap(R.string.forget_yes)
+        assertFalse(app.settings().keepSentContent())
+
+        ui.onNodeWithText(text(R.string.privacy)).performScrollTo().performClick()
+        see(text(R.string.relays))
+        picture("42-privacy")
+        ui.onNodeWithText(text(R.string.relays_always)).performClick()
+        settle()
+        see("送受信を止めています")
+        assertEquals("always", app.settings().relays().key())
+        ui.onNodeWithText(text(R.string.delay_deletions)).performScrollTo().performClick()
+        settle()
+        assertFalse(app.settings().delayDeletions())
+
+        model.back()
+        settle()
+        ui.onNodeWithText(text(R.string.set_lock_now)).performScrollTo().performClick()
+        see(text(R.string.unlock_title))
+    }
+
+    /** What [CheckJob] does while nobody looks. */
+    @Test
+    fun mailArrivesWhileNobodyLooks() {
+        val r = ready()
+        val notices = Notices(context)
+        val shown = shadowOf(context.getSystemService(NotificationManager::class.java))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            shadowOf(context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        fun check() = Checker(r.host, notices) { scheduler.advance(it) }.run()
+        assertEquals(Checker.Outcome.DONE, check())
+        assertEquals("nothing came", 0, shown.size())
+        r.friend.send(r.hayashi, r.me, "秘密の件名", "本文", listOf(), true)
+        assertTrue(scheduler.runUntil({ !r.friend.sending() }, 7_200_000))
+        app.lockScreen()
+        assertEquals(Checker.Outcome.DONE, check())
+        val n = shown.allNotifications.single()
+        assertEquals(context.resources.getQuantityString(R.plurals.notice_mail, 1, 1), n.extras.getString("android.title"))
+        assertFalse(n.toString() + n.extras, (n.extras.toString()).contains("秘密"))
+        assertEquals("not again for the same mail", Checker.Outcome.DONE, check())
+        assertTrue(app.status().screenLocked)
+
+        // the process ended: the password is needed, and that is said once
+        context.getSystemService(NotificationManager::class.java).cancelAll()
+        app.lock()
+        assertEquals(Checker.Outcome.LOCKED, check())
+        assertEquals(text(R.string.notice_locked), shown.allNotifications.single().extras.getString("android.title"))
+        context.getSystemService(NotificationManager::class.java).cancelAll()
+        assertEquals(Checker.Outcome.LOCKED, check())
+        assertEquals(0, shown.size())
+    }
+
+    @Test
+    fun withoutAPasswordTheCheckOpensTheStore() {
+        val r = ready(password = false)
+        assertFalse(StayService.needed(r.host))
+        app.lock()
+        assertEquals(Checker.Outcome.DONE, Checker(r.host, Notices(context)) { scheduler.advance(it) }.run())
+        assertTrue(app.status().unlocked)
+    }
+
     @Test
     fun fromTheFirstStartToAMail() {
         val model = show(host())
@@ -164,16 +415,7 @@ class AppTest {
         see(text(R.string.inbox_empty))
         picture("05-empty")
 
-        // somebody else on the network, whose name is that of a contact
-        val nodes = Files.createTempFile("nodes", ".txt")
-        Files.copy(File(dir, "node/destination.txt").toPath(), nodes, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
-        val f = TegamiClient(
-            ClientConfig(Files.createTempDirectory("friend"), nodes, 0, null, ClientConfig.AutoLock.SCREEN), scheduler,
-        )
-        friend = f
-        f.startNode(net.addNode())
-        f.setup("battery staple".toByteArray())
-        f.setAutoLockMinutes(0)
+        val f = makeFriend()
         app.setAutoLockMinutes(0)
         val sato = f.createIdentity("佐藤 恵").address().toString()
         val hayashi = f.createIdentity("林 拓也").address().toString()

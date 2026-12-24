@@ -32,7 +32,12 @@ import i2p.tegami.android.ui.TegamiTheme
 
 class MainActivity : ComponentActivity() {
     private val model: MainViewModel by viewModels {
-        viewModelFactory { initializer { MainViewModel({ (application as TegamiApplication).host }) } }
+        viewModelFactory {
+            initializer {
+                val app = application as TegamiApplication
+                MainViewModel({ app.host }, app.notices)
+            }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

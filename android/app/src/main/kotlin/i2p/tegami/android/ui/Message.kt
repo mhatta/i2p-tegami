@@ -23,12 +23,13 @@ import android.text.format.DateUtils
 import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -38,7 +39,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -53,7 +53,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -68,24 +67,41 @@ import i2p.tegami.android.OpenMail
 import i2p.tegami.android.Place
 import i2p.tegami.android.R
 import i2p.tegami.android.Sender
+import i2p.tegami.android.shortAddress
 import i2p.tegami.client.Mime
 import kotlinx.coroutines.launch
 
 @Composable
 fun MessageScreen(model: MainViewModel) {
     var deleting by rememberSaveable { mutableStateOf(false) }
-    var adding by rememberSaveable { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     val open = model.open
     Scaffold(
         topBar = {
-            BackBar(stringResource(R.string.message), { model.go(Place.Inbox) }) {
+            BackBar(stringResource(R.string.message), { model.back() }) {
                 IconButton({ deleting = true }, enabled = open != null) {
                     Icon(painterResource(R.drawable.ic_delete), stringResource(R.string.delete))
                 }
             }
         },
         snackbarHost = { SnackbarHost(snackbar) },
+        bottomBar = {
+            if (open != null && open.mail.sender != Sender.Anonymous) {
+                val quote = stringResource(
+                    R.string.quote,
+                    when (val s = open.mail.sender) {
+                        is Sender.Known -> s.name
+                        is Sender.Unknown -> shortAddress(s.address)
+                        Sender.Anonymous -> ""
+                    },
+                )
+                Box(Modifier.navigationBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp)) {
+                    BigButton(stringResource(R.string.reply), !model.working) {
+                        model.reply(quote)
+                    }
+                }
+            }
+        },
     ) { padding ->
         Column(
             Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState())
@@ -94,7 +110,7 @@ fun MessageScreen(model: MainViewModel) {
         ) {
             ProblemText(model.problem)
             if (open != null) {
-                Content(model, open, snackbar) { adding = true }
+                Content(model, open, snackbar)
             } else if (model.problem == null) {
                 Quiet(stringResource(R.string.working))
             }
@@ -113,14 +129,10 @@ fun MessageScreen(model: MainViewModel) {
             dismissButton = { TextButton({ deleting = false }) { Text(stringResource(R.string.cancel)) } },
         )
     }
-    val sender = open?.mail?.sender
-    if (adding && sender is Sender.Unknown) {
-        AddContactDialog(sender, { name -> adding = false; model.addContact(name, sender.address) }) { adding = false }
-    }
 }
 
 @Composable
-private fun Content(model: MainViewModel, open: OpenMail, snackbar: SnackbarHostState, add: () -> Unit) {
+private fun Content(model: MainViewModel, open: OpenMail, snackbar: SnackbarHostState) {
     val context = LocalContext.current
     val m = open.mail
     Text(
@@ -172,8 +184,11 @@ private fun Content(model: MainViewModel, open: OpenMail, snackbar: SnackbarHost
     if (open.attachments.isNotEmpty()) {
         Attachments(model, open.attachments, snackbar)
     }
-    if (m.sender is Sender.Unknown) {
-        OutlinedButton(add, Modifier.fillMaxWidth()) { Text(stringResource(R.string.add_contact)) }
+    val s = m.sender
+    if (s is Sender.Unknown) {
+        // someone who goes by the name of a contact gets no name for free
+        val name = if (s.posesAs) "" else s.claims.orEmpty()
+        OutlinedButton({ model.go(Place.Contact(s.address, name, warn = true)) }, Modifier.fillMaxWidth()) { Text(stringResource(R.string.add_contact)) }
     }
 }
 
@@ -193,42 +208,11 @@ private fun Attachments(model: MainViewModel, all: List<Mime.AttachmentInfo>, sn
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         all.forEach { a ->
-            Surface(border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), shape = MaterialTheme.shapes.medium) {
-                Row(
-                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(painterResource(R.drawable.ic_attachment), null)
-                    Column(Modifier.weight(1f)) {
-                        Text(a.name, style = MaterialTheme.typography.bodyMedium)
-                        Quiet(Formatter.formatShortFileSize(context, a.size.toLong()))
-                    }
-                    TextButton({ index = a.index; pick.launch(a.name) }, enabled = !model.working) {
-                        Text(stringResource(R.string.attachment_save))
-                    }
+            AttachmentRow(a.name, Formatter.formatShortFileSize(context, a.size.toLong())) {
+                TextButton({ index = a.index; pick.launch(a.name) }, enabled = !model.working) {
+                    Text(stringResource(R.string.attachment_save))
                 }
             }
         }
     }
-}
-
-@Composable
-private fun AddContactDialog(s: Sender.Unknown, add: (String) -> Unit, close: () -> Unit) {
-    // someone who goes by the name of a contact gets no name for free
-    var name by rememberSaveable { mutableStateOf(if (s.posesAs) "" else s.claims.orEmpty()) }
-    AlertDialog(
-        onDismissRequest = close,
-        title = { Text(stringResource(R.string.add_contact)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(stringResource(R.string.add_contact_text))
-                OutlinedTextField(name, { name = it }, label = { Text(stringResource(R.string.identity_name)) }, singleLine = true)
-            }
-        },
-        confirmButton = {
-            TextButton({ add(name) }, enabled = name.isNotBlank()) { Text(stringResource(R.string.add_contact)) }
-        },
-        dismissButton = { TextButton(close) { Text(stringResource(R.string.cancel)) } },
-    )
 }
