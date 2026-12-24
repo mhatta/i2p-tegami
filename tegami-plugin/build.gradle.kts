@@ -91,7 +91,7 @@ val pluginZip by tasks.registering(Zip::class) {
     from("src/plugin") {
         exclude("plugin.config")
     }
-    from(rootProject.file("LICENSE"))
+    from(rootProject.files("LICENSE", "THIRD-PARTY.md"))
     // Without versions: an update unpacks over the old directory, and two
     // versions of a jar would both be loaded.
     into("lib") {

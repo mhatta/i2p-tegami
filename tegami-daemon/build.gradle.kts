@@ -52,6 +52,7 @@ val measureScripts by tasks.registering(CreateStartScripts::class) {
 distributions {
     main {
         contents {
+            from(rootProject.files("LICENSE", "THIRD-PARTY.md"))
             // the root build makes every archive entry 0644; scripts must run
             from(measureScripts) {
                 into("bin")
@@ -181,7 +182,7 @@ val nodePackage by tasks.registering(Zip::class) {
             include("conf/**")
             if (isWindows) include("windows/**") else include("systemd/**")
         }
-        from(rootProject.file("LICENSE"))
+        from(rootProject.files("LICENSE", "THIRD-PARTY.md"))
         // launchers and the runtime's programs must stay executable
         eachFile {
             if (relativePath.segments.size >= 2 && relativePath.segments[relativePath.segments.size - 2] == "bin" ||
