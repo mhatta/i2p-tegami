@@ -21,10 +21,13 @@ package i2p.tegami.core;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.file.DirectoryNotEmptyException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.FileTime;
 import java.security.SecureRandom;
 import java.util.Arrays;
@@ -37,6 +40,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import i2p.tegami.crypto.DecryptionException;
+import i2p.tegami.crypto.PrivateFile;
 import i2p.tegami.crypto.store.KdfParameters;
 import i2p.tegami.crypto.store.MasterKey;
 import i2p.tegami.crypto.store.PasswordIncorrectException;
@@ -61,6 +65,11 @@ import i2p.tegami.crypto.store.StoreCipher;
  * <p>A file is replaced by writing a new one and renaming it over the old
  * one, so no old version is left behind (10.3). A store of version 1, with
  * the names in the clear, is converted when it is opened.
+ *
+ * <p>{@link #changePassword} and {@link #changeKey} write the whole store
+ * anew beside the old one ({@code dir.new}) and then put it in its place, the
+ * old one being {@code dir.old} for a moment; {@link #recover} finishes that
+ * if it was interrupted.
  */
 public final class LocalStore implements AutoCloseable {
     private static final Logger LOG = Logger.getLogger(LocalStore.class.getName());
@@ -69,7 +78,7 @@ public final class LocalStore implements AutoCloseable {
     static final String FILES = "files";
 
     private final Path dir;
-    private final MasterKey mk;
+    private MasterKey mk;
     private final SecureRandom random;
     /** The names of the files but the state; {@code null} until asked for. */
     private TreeSet<String> names;
@@ -128,6 +137,141 @@ public final class LocalStore implements AutoCloseable {
             throw new IOException("the key does not open the store in " + dir, e);
         }
         return s;
+    }
+
+    // ---- another password or key
+
+    /**
+     * Protects the store with this password from now on. Every file is
+     * encrypted anew, so that neither the old password nor the old key opens
+     * anything written from now on; a copy of the store made earlier stays as
+     * it was. What is in the directory beside the store's own files, such as
+     * the old key sealed under application passwords, goes with the old store.
+     *
+     * <p>If this throws, the store is still the old one.
+     */
+    public synchronized void changePassword(byte[] password, KdfParameters params) throws IOException {
+        changeTo(MasterKey.derive(password, params), params);
+    }
+
+    /** As {@link #changePassword}, to a master key kept elsewhere (see {@link #withKey}). */
+    public synchronized void changeKey(MasterKey key) throws IOException {
+        changeTo(key, null);
+    }
+
+    private void changeTo(MasterKey key, KdfParameters params) throws IOException {
+        Path to = beside(dir, ".new");
+        Path old = beside(dir, ".old");
+        LocalStore s = new LocalStore(to, key, random);
+        boolean swapped = false;
+        try {
+            deleteTree(to);
+            deleteTree(old);
+            Files.createDirectories(to.resolve(FILES));
+            PrivateFile.restrict(to);
+            if (params != null) {
+                writeThrough(to.resolve(DERIVPARAMS), params.encode());
+            }
+            for (String name : allNames()) {
+                byte[] plain;
+                try {
+                    plain = read(name);
+                } catch (DecryptionException e) {
+                    LOG.log(Level.WARNING, "a damaged file is left out", e);
+                    continue;
+                }
+                Path f = s.path(name);
+                writeThrough(f, StoreCipher.encrypt(key, name, plain, random));
+                Arrays.fill(plain, (byte) 0);
+                Files.setLastModifiedTime(f, Files.getLastModifiedTime(path(name))); // incomplete mail is dropped by its age
+            }
+            byte[] state = read(STATE);
+            writeThrough(to.resolve(STATE), StoreCipher.encrypt(key, STATE, state, random));
+            Arrays.fill(state, (byte) 0);
+            StoreCipher.decrypt(key, STATE, Files.readAllBytes(to.resolve(STATE)));
+            sync(to.resolve(FILES));
+            sync(to);
+            Files.move(dir, old, StandardCopyOption.ATOMIC_MOVE);
+            try {
+                Files.move(to, dir, StandardCopyOption.ATOMIC_MOVE);
+            } catch (IOException | RuntimeException e) {
+                Files.move(old, dir, StandardCopyOption.ATOMIC_MOVE);
+                throw e;
+            }
+            swapped = true;
+        } catch (DecryptionException e) {
+            throw new IOException("the state of the store cannot be read", e);
+        } finally {
+            if (!swapped) {
+                key.destroy();
+                tryDelete(to);
+            }
+        }
+        mk.destroy();
+        mk = key;
+        sync(dir.toAbsolutePath().getParent());
+        tryDelete(old);
+    }
+
+    /**
+     * Finishes what an interrupted change of the password or key left behind:
+     * the new store takes its place if it was complete, and is deleted
+     * otherwise. To be called before the store is looked for; does nothing if
+     * there is nothing to do.
+     */
+    public static void recover(Path dir) throws IOException {
+        Path to = beside(dir, ".new");
+        Path old = beside(dir, ".old");
+        // the old store is moved away only once the new one is complete
+        if (Files.exists(old) && !Files.exists(dir)) {
+            Files.move(Files.exists(to) ? to : old, dir, StandardCopyOption.ATOMIC_MOVE);
+        }
+        deleteTree(to);
+        deleteTree(old);
+    }
+
+    private static Path beside(Path dir, String suffix) {
+        return dir.resolveSibling(dir.getFileName() + suffix);
+    }
+
+    private static void writeThrough(Path f, byte[] data) throws IOException {
+        try (FileChannel c = FileChannel.open(f, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
+            ByteBuffer b = ByteBuffer.wrap(data);
+            while (b.hasRemaining()) {
+                c.write(b);
+            }
+            c.force(true);
+        }
+    }
+
+    /** Writes the entries of a directory to the disk, where the system can do that. */
+    private static void sync(Path d) {
+        try (FileChannel c = FileChannel.open(d, StandardOpenOption.READ)) {
+            c.force(true);
+        } catch (IOException e) {
+            LOG.log(Level.FINE, "cannot sync " + d, e); // Windows opens no directories
+        }
+    }
+
+    private static void tryDelete(Path d) {
+        try {
+            deleteTree(d);
+        } catch (IOException e) {
+            LOG.log(Level.WARNING, "cannot delete " + d + "; that is tried again at the next start", e);
+        }
+    }
+
+    private static void deleteTree(Path d) throws IOException {
+        if (!Files.exists(d)) {
+            return;
+        }
+        List<Path> all;
+        try (Stream<Path> s = Files.walk(d)) {
+            all = s.collect(Collectors.toList());
+        }
+        for (int i = all.size() - 1; i >= 0; i--) {
+            Files.delete(all.get(i));
+        }
     }
 
     // ---- version 1
@@ -216,7 +360,7 @@ public final class LocalStore implements AutoCloseable {
      * A copy of the master key, to seal it under another secret (an
      * application password of the plugin). The caller zeroizes it.
      */
-    public byte[] masterKeyBytes() {
+    public synchronized byte[] masterKeyBytes() {
         return mk.bytes();
     }
 
@@ -234,11 +378,16 @@ public final class LocalStore implements AutoCloseable {
 
     /** Names of the files whose name starts with {@code subdir/} (such as {@code "mail"}), sorted. */
     public synchronized List<String> list(String subdir) throws IOException {
+        // '0' comes right after '/'
+        return new ArrayList<>(allNames().subSet(subdir + "/", subdir + "0"));
+    }
+
+    /** The names of all files but the state. */
+    private TreeSet<String> allNames() throws IOException {
         if (names == null) {
             names = readNames();
         }
-        // '0' comes right after '/'
-        return new ArrayList<>(names.subSet(subdir + "/", subdir + "0"));
+        return names;
     }
 
     private TreeSet<String> readNames() throws IOException {

@@ -421,6 +421,53 @@ class TegamiClientTest {
     }
 
     @Test
+    void thePasswordCanBeChangedAndMailGoesOn() throws Exception {
+        a = client("a");
+        a.startNode(net.addNode());
+        Files.copy(tmp.resolve("a/node/destination.txt"), tmp.resolve("nodes.txt"));
+        b = client("b");
+        b.startNode(net.addNode());
+        a.setup(utf8("correct horse"));
+        b.setup(utf8("battery staple"));
+        a.setAutoLockMinutes(0);
+        b.setAutoLockMinutes(0);
+        String alice = a.createIdentity("Alice").address().toString();
+        String bob = b.createIdentity("Bob").address().toString();
+        assertTrue(s.runUntil(() -> a.identity(alice).published() > 0 && b.identity(bob).published() > 0, 7_200_000));
+        refused(Reason.PASSWORD_TOO_SHORT, () -> a.changePassword(utf8("correct horse"), utf8("short")));
+        refused(Reason.WRONG_PASSWORD, () -> a.changePassword(utf8("wrong horse"), utf8("another horse")));
+        a.lockScreen();
+        refused(Reason.LOCKED, () -> a.changePassword(utf8("correct horse"), utf8("another horse")));
+        a.unlock(utf8("correct horse"));
+
+        // while a mail is on its way
+        a.send(alice, bob, "hello", "text", List.of(), true);
+        a.changePassword(utf8("correct horse"), utf8("another horse"));
+        assertTrue(s.runUntil(() -> !a.sending(), 7_200_000));
+        assertEquals("SENT", a.sent().get(0).state().name());
+        b.check();
+        assertTrue(s.runUntil(() -> !b.checking(), 7_200_000));
+        assertEquals(1, b.messages(bob).size());
+        a.lock();
+        refused(Reason.WRONG_PASSWORD, () -> a.unlock(utf8("correct horse")));
+        a.unlock(utf8("another horse"));
+        assertEquals("text", Mime.parse(a.sentContent(a.sent().get(0).id())).text().strip());
+
+        // without one, and with one again
+        byte[] key = new byte[32];
+        R.nextBytes(key);
+        refused(Reason.WRONG_PASSWORD, () -> a.removePassword(utf8("correct horse"), key));
+        a.removePassword(utf8("another horse"), key);
+        assertFalse(a.status().password());
+        a.lock();
+        assertTrue(a.unlockWithKey(key::clone));
+        a.changePassword(new byte[0], utf8("correct horse"));
+        a.lock();
+        a.unlock(utf8("correct horse"));
+        assertEquals(1, a.sent().size());
+    }
+
+    @Test
     void settingsAndDocumentsOfTheApplicationAreKept() throws Exception {
         a = client("a");
         a.setup(utf8("correct horse"));

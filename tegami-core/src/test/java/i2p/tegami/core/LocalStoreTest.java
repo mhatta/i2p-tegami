@@ -197,4 +197,118 @@ class LocalStoreTest {
         assertEquals(cb.myPair, b.contacts.get(bob).myPair);
         assertArrayEquals(cb.bundle.encode(), b.contacts.get(bob).bundle.encode());
     }
+
+    private static byte[] utf8(String s) {
+        return s.getBytes(StandardCharsets.UTF_8);
+    }
+
+    @Test
+    void thePasswordCanBeChangedTakenAwayAndSetAgain() throws Exception {
+        Path d = dir.resolve("mail");
+        byte[] other = utf8("battery staple");
+        java.nio.file.attribute.FileTime old = java.nio.file.attribute.FileTime.fromMillis(1_700_000_000_000L);
+        MasterKey key = MasterKey.random(R);
+        byte[] raw = key.bytes();
+        try (LocalStore s = LocalStore.create(d, PW, cheap(), R)) {
+            s.write("mail/x", utf8("one"));
+            s.write("pending/p", utf8("two"));
+            Files.setLastModifiedTime(d.resolve(LocalStore.FILES).resolve(
+                    StoreCipher.diskName(MasterKey.ofBytes(s.masterKeyBytes()), "pending/p")), old);
+            Files.write(d.resolve("apppasswords"), utf8("[]"));
+            s.changePassword(other, cheap());
+            // the same store object goes on
+            assertArrayEquals(utf8("one"), s.read("mail/x"));
+            assertEquals(old.toMillis(), s.modified("pending/p"));
+            s.write("mail/y", utf8("three"));
+            assertEquals(List.of("mail/x", "mail/y"), s.list("mail"));
+        }
+        assertFalse(Files.exists(d.resolve("apppasswords")), "it holds the old key");
+        assertOnly(d);
+        assertThrows(PasswordIncorrectException.class, () -> LocalStore.open(d, PW, R));
+        try (LocalStore s = LocalStore.open(d, other, R)) {
+            assertEquals(List.of("mail/x", "mail/y"), s.list("mail"));
+            s.changeKey(key);
+            assertArrayEquals(utf8("three"), s.read("mail/y"));
+        }
+        assertFalse(Files.exists(d.resolve(LocalStore.DERIVPARAMS)));
+        try (LocalStore s = LocalStore.withKey(d, MasterKey.ofBytes(raw), R)) {
+            assertArrayEquals(utf8("two"), s.read("pending/p"));
+            s.changePassword(PW, cheap());
+        }
+        try (LocalStore s = LocalStore.open(d, PW, R)) {
+            assertArrayEquals(utf8("two"), s.read("pending/p"));
+        }
+    }
+
+    /** Nothing but the store: no half-written or old one beside it. */
+    private void assertOnly(Path d) throws Exception {
+        try (java.util.stream.Stream<Path> l = Files.list(d.getParent())) {
+            assertEquals(List.of(d), l.toList());
+        }
+    }
+
+    private static void copy(Path from, Path to) throws Exception {
+        try (java.util.stream.Stream<Path> l = Files.walk(from)) {
+            for (Path p : l.toList()) {
+                Files.copy(p, to.resolve(from.relativize(p).toString()));
+            }
+        }
+    }
+
+    @Test
+    void aChangeOfThePasswordThatWasInterruptedLosesNothing() throws Exception {
+        byte[] other = utf8("battery staple");
+        Path before = dir.resolve("a/before");
+        Path after = dir.resolve("a/after");
+        try (LocalStore s = LocalStore.create(before, PW, cheap(), R)) {
+            s.write("mail/x", utf8("one"));
+            copy(before, after);
+        }
+        try (LocalStore s = LocalStore.open(after, PW, R)) {
+            s.changePassword(other, cheap());
+        }
+        // which of mail, mail.new and mail.old there are when it stops, and the password then
+        Object[][] cases = {
+            {before, null, null, PW},
+            {before, "half", null, PW},
+            {before, after, null, PW},
+            {null, after, before, other},
+            {after, null, before, other},
+            {null, null, before, PW},
+        };
+        int n = 0;
+        for (Object[] c : cases) {
+            Path d = Files.createDirectories(dir.resolve("case" + n++)).resolve("mail");
+            String[] suffix = {"", ".new", ".old"};
+            for (int i = 0; i < 3; i++) {
+                Path to = d.resolveSibling("mail" + suffix[i]);
+                if (c[i] instanceof Path from) {
+                    copy(from, to);
+                } else if (c[i] != null) {
+                    Files.createDirectories(to.resolve(LocalStore.FILES));
+                    Files.write(to.resolve(LocalStore.DERIVPARAMS), cheap().encode());
+                }
+            }
+            LocalStore.recover(d);
+            assertOnly(d);
+            try (LocalStore s = LocalStore.open(d, (byte[]) c[3], R)) {
+                assertArrayEquals(utf8("one"), s.read("mail/x"), "case " + (n - 1));
+            }
+        }
+        LocalStore.recover(dir.resolve("nothing/mail")); // the first start
+        assertFalse(Files.exists(dir.resolve("nothing")));
+    }
+
+    @Test
+    void aChangeOfThePasswordThatFailsLeavesTheStoreAsItWas() throws Exception {
+        Path d = dir.resolve("mail");
+        try (LocalStore s = LocalStore.create(d, PW, cheap(), R)) {
+            s.write("mail/x", utf8("one"));
+            // a state that cannot be read
+            Files.write(d.resolve("state"), new byte[] {1, 2, 3});
+            assertThrows(java.io.IOException.class, () -> s.changePassword(utf8("battery staple"), cheap()));
+            assertArrayEquals(utf8("one"), s.read("mail/x"));
+            assertOnly(d);
+        }
+    }
 }

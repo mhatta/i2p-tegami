@@ -140,6 +140,11 @@ public final class TegamiClient implements AutoCloseable {
         this.dataDir = config.dataDir();
         this.scheduler = scheduler;
         this.lastActivity = scheduler.now();
+        try {
+            LocalStore.recover(mailDir());
+        } catch (IOException e) {
+            LOG.log(Level.SEVERE, "cannot finish the last change of the password", e);
+        }
         scheduler.schedule(IDLE_CHECK_MS, this::lockWhenIdle);
     }
 
@@ -293,11 +298,51 @@ public final class TegamiClient implements AutoCloseable {
         if (initialized()) {
             throw new ClientException(Reason.ALREADY_SET_UP, "a store exists already; unlock it");
         }
+        checkLength(password);
+        open(LocalStore.create(mailDir(), password, config.kdf().get(), random));
+        PrivateFile.restrict(mailDir());
+    }
+
+    private static void checkLength(byte[] password) {
         if (password.length < 8) {
             throw new ClientException(Reason.PASSWORD_TOO_SHORT, "the password must be at least 8 characters");
         }
-        open(LocalStore.create(mailDir(), password, config.kdf().get(), random));
-        PrivateFile.restrict(mailDir());
+    }
+
+    /**
+     * Gives the open store another password, or its first one. The whole
+     * store is encrypted anew, which takes a while with much mail; mail goes
+     * on afterwards as before. The application passwords of the plugin open
+     * nothing any more, nor does a key kept elsewhere.
+     *
+     * @param old the password until now; anything if there is none
+     */
+    public synchronized void changePassword(byte[] old, byte[] password) throws IOException {
+        checkLength(password);
+        LocalStore s = openStore();
+        checkPassword(old);
+        s.changePassword(password, config.kdf().get());
+    }
+
+    /**
+     * Takes the password away: from now on {@code masterKey} opens the store,
+     * which the caller has already put where the platform keeps keys, as
+     * with {@link #setupWithKey}. As {@link #changePassword} otherwise.
+     *
+     * @param old       the password until now; anything if there is none
+     * @param masterKey {@value MasterKey#SIZE} random bytes; the caller wipes them
+     */
+    public synchronized void removePassword(byte[] old, byte[] masterKey) throws IOException {
+        LocalStore s = openStore();
+        checkPassword(old);
+        s.changeKey(MasterKey.ofBytes(masterKey));
+    }
+
+    private LocalStore openStore() {
+        if (store == null || screenLocked) {
+            throw new ClientException(Reason.LOCKED, "locked");
+        }
+        return store;
     }
 
     /**
@@ -407,10 +452,7 @@ public final class TegamiClient implements AutoCloseable {
 
     /** The master key of the open store, to keep it elsewhere. The caller wipes it. */
     public synchronized byte[] masterKey() {
-        if (store == null || screenLocked) {
-            throw new ClientException(Reason.LOCKED, "locked");
-        }
-        return store.masterKeyBytes();
+        return openStore().masterKeyBytes();
     }
 
     private void open(LocalStore s) {
