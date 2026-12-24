@@ -135,7 +135,7 @@
     <string name="sent_not_kept">このメールの本文は残していません。</string>
     <string name="state_sending">送信中…</string>
     <string name="state_sent">送りました（受け取られたかは確かめていません）</string>
-    <string name="state_waiting">送りました・相手が取りに来るのを待っています</string>
+    <string name="state_waiting">送りました・受け取りは未確認（受け取ってから確認まで7時間ほどかかることがあります）</string>
     <string name="state_delivered">相手が受け取りました</string>
     <string name="state_failed">送れませんでした：%1$s</string>
     <string name="send_again">再送</string>

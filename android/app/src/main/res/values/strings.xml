@@ -140,7 +140,7 @@
     <string name="sent_not_kept">The text of this mail was not kept.</string>
     <string name="state_sending">Sending…</string>
     <string name="state_sent">Sent. Whether it was fetched is not known.</string>
-    <string name="state_waiting">Sent; waiting for them to fetch it</string>
+    <string name="state_waiting">Sent. Not confirmed yet; that takes up to some seven hours after they receive it</string>
     <string name="state_delivered">Received</string>
     <string name="state_failed">Not sent: %1$s</string>
     <string name="send_again">Send again</string>
