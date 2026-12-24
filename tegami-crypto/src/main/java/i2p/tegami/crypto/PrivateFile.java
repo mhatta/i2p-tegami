@@ -26,6 +26,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.FileAttribute;
+import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Set;
 import java.util.logging.Level;
@@ -59,8 +60,10 @@ public final class PrivateFile {
     /** Makes a file or directory accessible to its owner only, where the file system knows owners. */
     public static void restrict(Path p) {
         try {
-            if (Files.exists(p) && Files.getFileStore(p).supportsFileAttributeView("posix")) {
-                Files.setPosixFilePermissions(p, PosixFilePermissions.fromString(
+            // Not Files.getFileStore: Android refuses it with a SecurityException.
+            PosixFileAttributeView view = Files.getFileAttributeView(p, PosixFileAttributeView.class);
+            if (view != null && Files.exists(p)) {
+                view.setPermissions(PosixFilePermissions.fromString(
                         Files.isDirectory(p) ? "rwx------" : "rw-------"));
             }
         } catch (IOException | UnsupportedOperationException e) {
