@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<verification-metadata xmlns="https://schema.gradle.org/dependency-verification" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="https://schema.gradle.org/dependency-verification https://schema.gradle.org/dependency-verification/dependency-verification-1.3.xsd">
+   <configuration>
+      <verify-metadata>true</verify-metadata>
+      <verify-signatures>false</verify-signatures>
+      <trusted-artifacts>
+         <trust file=".*-(javadoc|sources)[.]jar" regex="true" reason="read by IDEs only"/>
+      </trusted-artifacts>
+   </configuration>
+   <components>
+      <component group="javax.servlet" name="javax.servlet-api" version="4.0.1">
+         <artifact name="javax.servlet-api-4.0.1.jar">
+            <sha256 value="83a03dd877d3674576f0da7b90755c8524af099ccf0607fc61aa971535ad7c60" origin="Maven Central, 2026-12-24"/>
+         </artifact>
+         <artifact name="javax.servlet-api-4.0.1.pom">
+            <sha256 value="14055e6155b8a2a632a5eec6a1e5be0c0a0ba380f7e93f9cb4cb8f7e4f959bf1" origin="Maven Central, 2026-12-24"/>
+         </artifact>
+      </component>
+      <component group="net.i2p" name="i2p" version="2.12.0">
+         <artifact name="i2p-2.12.0.jar">
+            <sha256 value="7cc9adb83027222d5c1b93fc8d028c0a2d44b191af44bfc200ead01c015961c5" origin="Maven Central, 2026-12-24"/>
+         </artifact>
+         <artifact name="i2p-2.12.0.pom">
+            <sha256 value="f402a4bebb19c58eec51f0746eb0ee6f6477be03562e76fbd3a8932b8f9f46e5" origin="Maven Central, 2026-12-24"/>
+         </artifact>
+      </component>
+      <component group="net.java" name="jvnet-parent" version="3">
+         <artifact name="jvnet-parent-3.pom">
+            <sha256 value="30f5789efa39ddbf96095aada3fc1260c4561faf2f714686717cb2dc5049475a" origin="Maven Central, 2026-12-24"/>
+         </artifact>
+      </component>
+      <component group="org.apiguardian" name="apiguardian-api" version="1.1.2">
+         <artifact name="apiguardian-api-1.1.2.jar">
+            <sha256 value="b509448ac506d607319f182537f0b35d71007582ec741832a1f111e5b5b70b38" origin="Maven Central, 2026-12-24"/>
+         </artifact>
+         <artifact name="apiguardian-api-1.1.2.module">
+            <sha256 value="e08028131375b357d1d28734e9a4fb4216da84b240641cb3ef7e7c7d628223fc" origin="Maven Central, 2026-12-24"/>
+         </artifact>
+      </component>
+      <component group="org.bouncycastle" name="bcprov-jdk18on" version="1.87">
+         <artifact name="bcprov-jdk18on-1.87.jar">
+            <sha256 value="12d2d3dd82a9ec15e92ec7c7943ee64f6097c6dc12c07e984f1693b77565b9aa" origin="Maven Central, 2026-12-24"/>
+         </artifact>
+         <artifact name="bcprov-jdk18on-1.87.pom">
+            <sha256 value="5f47acac9808ce09227323c51fb0d2301b1a985bfb8fb8eefdfd3c0dd9825a0c" origin="Maven Central, 2026-12-24"/>
+         </artifact>
+      </component>
+      <component group="org.junit" name="junit-bom" version="5.14.5">
+         <artifact name="junit-bom-5.14.5.module">
+            <sha256 value="eb3760bac429c6741b77da5b902d76080541c28e9b991cce8b202e10c755c53b" origin="Maven Central, 2026-12-24"/>
+         </artifact>
+         <artifact name="junit-bom-5.14.5.pom">
+            <sha256 value="9b23bf6b08a974ee294ffa6b47f9acc66c8676d1265e6c46039958894c2038c1" origin="Maven Central, 2026-12-24"/>
+         </artifact>
+      </component>
+      <component group="org.junit.jupiter" name="junit-jupiter" version="5.14.5">
+         <artifact name="junit-jupiter-5.14.5.jar">
+            <sha256 value="0e69c19623d10d0992b88bf33d567d284beff0f8c5cbbee26844db6b980224cb" origin="Maven Central, 2026-12-24"/>
+         </artifact>
+         <artifact name="junit-jupiter-5.14.5.module">
+            <sha256 value="91fe6a76d9687d96cd659d6f5d4ac6a01960c52b30e7f4f1d9cab8adaa5ee953" origin="Maven Central, 2026-12-24"/>
+         </artifact>
+      </component>
+      <component group="org.junit.jupiter" name="junit-jupiter-api" version="5.14.5">
+         <artifact name="junit-jupiter-api-5.14.5.jar">
+            <sha256 value="508e560d6f5e624bcc0077982f77cfb849188bfe4ffd866c6737fd97700ba9e3" origin="Maven Central, 2026-12-24"/>
+         </artifact>
+         <artifact name="junit-jupiter-api-5.14.5.module">
+            <sha256 value="8b89898a1982e7aa609e6b05d2a8050faa8fda1e515313e2f3e0be180e7312ac" origin="Maven Central, 2026-12-24"/>
+         </artifact>
+      </component>
+      <component group="org.junit.jupiter" name="junit-jupiter-engine" version="5.14.5">
+         <artifact name="junit-jupiter-engine-5.14.5.jar">
+            <sha256 value="5af62c2d7f2667dc5c913dde20b3827941450cad8b37a4308327bc3e238e5195" origin="Maven Central, 2026-12-24"/>
+         </artifact>
+         <artifact name="junit-jupiter-engine-5.14.5.module">
+            <sha256 value="d61419959691663fb055c9a00dc5130c0d2a00f0805e0c3eff8a00def77299d5" origin="Maven Central, 2026-12-24"/>
+         </artifact>
+      </component>
+      <component group="org.junit.jupiter" name="junit-jupiter-params" version="5.14.5">
+         <artifact name="junit-jupiter-params-5.14.5.jar">
+            <sha256 value="ae3336641d3dcd118485ef592baf3714131658fcad9411d7028e6334c3b7e79b" origin="Maven Central, 2026-12-24"/>
+         </artifact>
+         <artifact name="junit-jupiter-params-5.14.5.module">
+            <sha256 value="77944a4bf02ced38f7df44ee384c849b80c4f0304697abfabdbfff8e76a494ff" origin="Maven Central, 2026-12-24"/>
+         </artifact>
+      </component>
+      <component group="org.junit.platform" name="junit-platform-commons" version="1.14.5">
+         <artifact name="junit-platform-commons-1.14.5.jar">
+            <sha256 value="30944be7344eb5637789afa7d6a8f19c657c67ce49c305b64d89fb0d4026a274" origin="Maven Central, 2026-12-24"/>
+         </artifact>
+         <artifact name="junit-platform-commons-1.14.5.module">
+            <sha256 value="3763e5fc5ac2c5724aaa20b93cefad4a942d48d7c41fedabd21531ca5f6355dd" origin="Maven Central, 2026-12-24"/>
+         </artifact>
+      </component>
+      <component group="org.junit.platform" name="junit-platform-engine" version="1.14.5">
+         <artifact name="junit-platform-engine-1.14.5.jar">
+            <sha256 value="a5cafbf2ea2ddd52bcd5b0b532db67b939d1fc3338555b6e073c32b46d7645f5" origin="Maven Central, 2026-12-24"/>
+         </artifact>
+         <artifact name="junit-platform-engine-1.14.5.module">
+            <sha256 value="4aa943f6a86613f0199eb69f613ed340f6247fc1e4abb10329347da41c6fd948" origin="Maven Central, 2026-12-24"/>
+         </artifact>
+      </component>
+      <component group="org.junit.platform" name="junit-platform-launcher" version="1.14.5">
+         <artifact name="junit-platform-launcher-1.14.5.jar">
+            <sha256 value="fe3900474a50d89e5241f3c74faaf913ffd4baffa30beba5666b65f4cef51fb9" origin="Maven Central, 2026-12-24"/>
+         </artifact>
+         <artifact name="junit-platform-launcher-1.14.5.module">
+            <sha256 value="b137f24afd511e9df304268c68dd38c4775935fe0f132ed3b8f105c644d62ffe" origin="Maven Central, 2026-12-24"/>
+         </artifact>
+      </component>
+      <component group="org.opentest4j" name="opentest4j" version="1.3.0">
+         <artifact name="opentest4j-1.3.0.jar">
+            <sha256 value="48e2df636cab6563ced64dcdff8abb2355627cb236ef0bf37598682ddf742f1b" origin="Maven Central, 2026-12-24"/>
+         </artifact>
+         <artifact name="opentest4j-1.3.0.module">
+            <sha256 value="48bf1d6c8b5dc94f74652bd17900f654deb714350248cf5e8fca27b9090c8e0d" origin="Maven Central, 2026-12-24"/>
+         </artifact>
+      </component>
+   </components>
+</verification-metadata>
