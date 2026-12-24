@@ -388,6 +388,7 @@ class EngineTest {
         String pwA = (String) map(ok(a, "POST", "/apppasswords", null, body("identity", alice, "label", "TB")))
                 .get("password");
         assertEquals(1, list(ok(a, "GET", "/apppasswords", null, null)).size());
+        ok(a, "POST", "/settings", null, body("keepSentContent", false));
         ok(a, "POST", "/lock", null, body());
 
         Line smtp = new Line(((Number) servers.get("smtpPort")).intValue());
@@ -407,11 +408,23 @@ class EngineTest {
         smtp.say("MAIL FROM:<" + alice + "@tegami>").expect("250");
         smtp.say("RCPT TO:<" + bob + "@tegami>").expect("250");
         smtp.say("DATA").expect("354");
-        smtp.say("From: Alice <" + alice + "@tegami>\r\nTo: " + bob + "@tegami\r\nSubject: via SMTP\r\n"
+        smtp.say("From: Alice <" + alice + "@tegami>\r\nTo: " + bob + "@tegami\r\n"
+                + "Subject: =?UTF-8?B?UmU6IOOBpuOBmeOBqA==?=\r\n =?UTF-8?Q?=E3=81=AE?= via SMTP\r\n"
                 + "User-Agent: Thunderbird\r\n\r\nHello from a mail program.\r\n.").expect("250");
         smtp.say("QUIT").expect("221");
+        assertEquals("Re: てすとの via SMTP", list(ok(a, "GET", "/sent", null, null)).get(0).get("subject"),
+                "readable in the list of sent mail");
         assertTrue(s.runUntil(() -> "sent".equals(list(ok(a, "GET", "/sent", null, null)).get(0).get("status")),
                 3_600_000));
+        Line sent = new Line(((Number) servers.get("imapPort")).intValue());
+        sent.expect("* OK");
+        sent.say("1 STARTTLS").expect("1 OK");
+        sent.tls();
+        assertTrue(sent.say("2 LOGIN " + alice + "@tegami " + pwA).until("2 ").contains("2 OK"));
+        assertTrue(sent.say("3 SELECT Sent").until("3 ").contains("* 1 EXISTS"));
+        String record = sent.say("4 FETCH 1 (BODY[])").until("4 ");
+        assertTrue(record.contains("keeps only the record") && record.contains("Subject: =?UTF-8?B?"), record);
+        sent.say("5 LOGOUT").until("5 ");
 
         ok(b, "POST", "/check", null, body());
         String qb = "identity=" + bob;
@@ -424,7 +437,8 @@ class EngineTest {
         assertTrue(imap.say("2 LOGIN " + bob + "@tegami " + pwB).until("2 ").contains("2 OK"));
         assertTrue(imap.say("3 SELECT INBOX").until("3 ").contains("* 1 EXISTS"));
         String body = imap.say("4 FETCH 1 (BODY[])").until("4 ");
-        assertTrue(body.contains("Hello from a mail program.") && body.contains("Subject: via SMTP"), body);
+        assertTrue(body.contains("Hello from a mail program.") && body.contains("=?UTF-8?Q?=E3=81=AE?= via SMTP"), body);
+        assertEquals("Re: てすとの via SMTP", list(ok(b, "GET", "/messages", qb, null)).get(0).get("subject"));
         assertTrue(body.contains("X-Tegami-Signature: valid; signer=" + alice + "@tegami"), body);
         assertFalse(body.contains("User-Agent"), "the mail program's headers did not travel");
         assertTrue(imap.say("5 UID MOVE 1 Trash").until("5 ").contains("5 OK"));

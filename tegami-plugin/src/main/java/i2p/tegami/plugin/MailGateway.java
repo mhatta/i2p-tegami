@@ -35,6 +35,7 @@ import java.util.Set;
 
 import i2p.tegami.client.ClientException;
 import i2p.tegami.client.MessageSummary;
+import i2p.tegami.client.Mime;
 import i2p.tegami.client.SentMail;
 import i2p.tegami.crypto.Address;
 import i2p.tegami.crypto.InvalidAddressException;
@@ -139,10 +140,11 @@ final class MailGateway implements MailBackend {
                             + " or left out for anonymous mail");
                 }
             }
+            // for the record of sent mail, which is read as plain text
+            String subject = Mime.decodeHeader(h.get("subject"));
             try {
                 for (String r : recipients) {
-                    engine.client().sendMessage(anonymous ? null : address, address, r, message, h.get("subject"),
-                            !anonymous);
+                    engine.client().sendMessage(anonymous ? null : address, address, r, message, subject, !anonymous);
                 }
             } catch (IOException | RuntimeException e) {
                 throw failed(e);
@@ -294,7 +296,7 @@ final class MailGateway implements MailBackend {
                 return message;
             }
             SentMail r = engine.client().sent(id);
-            String subject = r.subject() == null ? "" : r.subject().replaceAll("[\\r\\n]", " ");
+            String subject = r.subject() == null ? "" : Mime.encodeHeader(r.subject());
             String text = "From: " + (r.from() == null ? "(anonymous)" : r.from() + "@tegami") + "\r\n"
                     + "To: " + r.to() + "@tegami\r\n"
                     + "Subject: " + subject + "\r\n"

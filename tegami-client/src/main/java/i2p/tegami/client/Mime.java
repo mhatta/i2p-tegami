@@ -137,7 +137,7 @@ public final class Mime {
     }
 
     /** A header value, as RFC 2047 encoded words if it is not plain ASCII. */
-    static String encodeHeader(String value) {
+    public static String encodeHeader(String value) {
         String v = value.replaceAll("[\\r\\n]+", " ");
         if (isAscii(v) && !v.contains("=?")) {
             return v;
@@ -460,7 +460,7 @@ public final class Mime {
     }
 
     /** Decodes RFC 2047 encoded words in a header value; {@code null} stays {@code null}. */
-    static String decodeHeader(String v) {
+    public static String decodeHeader(String v) {
         if (v == null) {
             return null;
         }
