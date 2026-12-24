@@ -941,6 +941,11 @@ public final class TegamiClient implements AutoCloseable {
         return n;
     }
 
+    /** Whether a mail is being sent; also while the screen is locked. */
+    public synchronized boolean sending() {
+        return !inFlight.isEmpty();
+    }
+
     public synchronized boolean checking() {
         return !checking.isDone();
     }
@@ -1258,6 +1263,7 @@ public final class TegamiClient implements AutoCloseable {
                 SentMail.State.valueOf(((String) r.get("status")).toUpperCase(Locale.ROOT)), (String) r.get("error"),
                 r.get("fragments") instanceof Number n ? n.intValue() : null,
                 r.get("privateMailbox") instanceof Boolean b ? b : null,
+                r.get("confirmKeys") instanceof List<?>,
                 r.get("delivered") instanceof Number d ? d.longValue() : null, r.get("message") != null);
     }
 

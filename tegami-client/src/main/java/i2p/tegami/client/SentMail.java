@@ -28,11 +28,14 @@ package i2p.tegami.client;
  * @param error why it failed, or {@code null}
  * @param fragments into how many fragments it was cut, or {@code null} until sent
  * @param privateMailbox whether it went to a private mailbox, or {@code null} until sent
+ * @param watched whether it is looked for whether the recipient received it: so if
+ *     {@link Settings#confirmDelivery} was on when it was sent
  * @param delivered when the recipient was found to have received it, or {@code null}
  * @param kept whether its content is kept ({@link TegamiClient#sentContent})
  */
 public record SentMail(String id, String from, String via, String to, String subject, boolean signed, long time,
-        State state, String error, Integer fragments, Boolean privateMailbox, Long delivered, boolean kept) {
+        State state, String error, Integer fragments, Boolean privateMailbox, boolean watched, Long delivered,
+        boolean kept) {
 
     /** How far sending got. */
     public enum State {
