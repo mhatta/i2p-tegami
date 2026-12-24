@@ -2,3 +2,5 @@
 tegami-node: initial-upload-closes-no-bugs
 # The built-in nodes list is data the node reads, not documentation.
 tegami-node: package-contains-documentation-outside-usr-share-doc [usr/share/tegami-node/builtin-nodes.txt]
+# Bouncy Castle is a multi-release jar: Java 17 does not load the classes it has for later versions.
+tegami-node: unknown-java-class-version META-INF/versions/* [usr/share/tegami-node/lib/bcprov-jdk18on-*.jar]
