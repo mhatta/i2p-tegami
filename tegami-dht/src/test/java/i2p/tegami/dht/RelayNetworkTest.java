@@ -175,4 +175,62 @@ class RelayNetworkTest {
         sim.run(RelayService.MAX_DELAY_SECONDS * 1000 + 120_000);
         assertEquals(0, service.carried(), "everything is let go in the end");
     }
+
+    /** With few relays, as in a young network, one lost datagram must not end relaying for an hour. */
+    @Test
+    void aRelayThatMissesARequestStaysKnown() throws Exception {
+        List<SimDht.Node> ns = relayingNetwork(4);
+        RelayedNetwork a = client(ns.get(0), false);
+        sim.await(a.relays().refresh());
+        assertEquals(3, a.relays().known());
+        TestPackets.Mail m = TestPackets.mail();
+        assertTrue(sim.await(a.store(m.packet())).ok());
+        int[] lost = new int[1];
+        for (SimDht.Node x : ns.subList(1, 4)) {
+            boolean[] once = new boolean[1];
+            x.messenger().setRequestHandler((from, p) -> {
+                if (p instanceof RelayRequest && from.equals(ns.get(0).destination()) && !once[0]) {
+                    once[0] = true;
+                    lost[0]++;
+                    return null;
+                }
+                return x.dht().handle(from, p);
+            });
+        }
+        for (int i = 0; i < 12; i++) {
+            try {
+                sim.await(a.retrieveEmailAt(m.key()));
+            } catch (CompletionException e) {
+                // both attempts met a relay that missed it
+            }
+        }
+        assertEquals(3, lost[0], "each missed one");
+        assertEquals(3, a.relays().known());
+        assertTrue(sim.await(a.retrieveEmailAt(m.key())).value().isPresent());
+    }
+
+    @Test
+    void aRelayThatIsGoneIsDroppedAndTakenBackWhenItReturns() throws Exception {
+        List<SimDht.Node> ns = relayingNetwork(5);
+        RelayedNetwork a = client(ns.get(0), false);
+        sim.await(a.relays().refresh());
+        assertEquals(4, a.relays().known());
+        SimDht.Node gone = ns.get(2);
+        gone.messenger().setRequestHandler((from, p) -> p instanceof RelayRequest ? null : gone.dht().handle(from, p));
+        TestPackets.Mail m = TestPackets.mail();
+        for (int i = 0; i < 30 && a.relays().known() == 4; i++) {
+            try {
+                sim.await(a.retrieveEmailAt(m.key()));
+            } catch (CompletionException e) {
+                // met the one that is gone twice
+            }
+        }
+        assertEquals(3, a.relays().known());
+        gone.messenger().setRequestHandler(gone.dht()::handle);
+        sim.await(a.relays().refresh());
+        assertEquals(3, a.relays().known(), "not asked again at once");
+        sim.run(Relays.ASK_AGAIN_MILLIS);
+        sim.await(a.relays().refresh());
+        assertEquals(4, a.relays().known());
+    }
 }

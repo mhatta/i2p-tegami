@@ -22,6 +22,7 @@ package i2p.tegami.dht;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -92,12 +93,24 @@ public final class Relays {
     static final long RECORD_MARGIN_MILLIS = 3_600_000L;
     /** How many peers are asked for their record at a time. */
     static final int REFRESH_BATCH = 16;
+    /**
+     * How long a peer that gave no record is left alone. It may not relay, or
+     * the datagram was lost; with few nodes, each relay counts.
+     */
+    static final long ASK_AGAIN_MILLIS = 600_000L;
+    /**
+     * How many requests in a row a relay may leave unanswered. I2P loses
+     * datagrams, so one says little.
+     */
+    static final int MAX_MISSES = 3;
 
     private final DhtNode dht;
     private final Settings settings;
     private final SecureRandom random;
     private final Map<I2PDestination, NodeRecord> records = new ConcurrentHashMap<>();
     private final Map<I2PDestination, Long> asked = new ConcurrentHashMap<>();
+    /** Requests in a row that a relay did not take. */
+    private final Map<I2PDestination, Integer> misses = new ConcurrentHashMap<>();
 
     public Relays(DhtNode dht, Settings settings, SecureRandom random) {
         this.dht = dht;
@@ -113,14 +126,17 @@ public final class Relays {
     public CompletableFuture<Void> refresh() {
         long now = dht.scheduler().now();
         records.values().removeIf(r -> r.until() - RECORD_MARGIN_MILLIS <= now);
+        misses.keySet().retainAll(records.keySet());
+        asked.values().removeIf(t -> now - t >= ASK_AGAIN_MILLIS);
         List<CompletableFuture<?>> fs = new ArrayList<>();
-        for (I2PDestination d : dht.routingTable().reachable(64, now)) {
+        // also peers that missed a request: asking is how they are found to be back
+        for (I2PDestination d : dht.routingTable().closest(dht.localDestination().nodeId(), 64, now)) {
             if (records.containsKey(d) || d.equals(dht.localDestination())) {
                 continue;
             }
             Long t = asked.get(d);
-            if (t != null && now - t < 3_600_000L) {
-                continue; // asked within the hour: perhaps it does not relay
+            if (t != null && now - t < ASK_AGAIN_MILLIS) {
+                continue;
             }
             if (fs.size() >= REFRESH_BATCH) {
                 break;
@@ -170,7 +186,10 @@ public final class Relays {
         return pick(n, n);
     }
 
-    /** At least {@code n} relays, at most {@code most}, in random order. */
+    /**
+     * At least {@code n} relays, at most {@code most}, in random order, but
+     * first those that took the last request.
+     */
     private List<NodeRecord> pick(int n, int most) {
         long now = dht.scheduler().now();
         List<NodeRecord> all = new ArrayList<>();
@@ -183,6 +202,7 @@ public final class Relays {
             throw new NoRelaysException("only " + all.size() + " relays known, " + n + " needed");
         }
         Collections.shuffle(all, random);
+        all.sort(Comparator.comparing(r -> misses.containsKey(r.destination())));
         return new ArrayList<>(all.subList(0, Math.min(most, all.size())));
     }
 
@@ -210,14 +230,27 @@ public final class Relays {
         RelayRequest outer = r;
         return dht.askQuietly(path.get(0).destination(), cid -> outer.repadded(cid, dht.params(), random))
                 .thenApply(resp -> {
+                    I2PDestination first = path.get(0).destination();
                     if (resp == null || resp.status() != Status.SUCCESS) {
-                        if (resp == null || resp.status() != Status.RATE_LIMITED) {
-                            records.remove(path.get(0).destination()); // a busy relay stays known
+                        if (resp == null) {
+                            if (misses.merge(first, 1, Integer::sum) >= MAX_MISSES) {
+                                drop(first);
+                            }
+                        } else if (resp.status() != Status.RATE_LIMITED) { // a busy relay stays known
+                            drop(first);
                         }
                         throw new NoRelaysException("the first relay did not take the request");
                     }
+                    misses.remove(first);
                     return null;
                 });
+    }
+
+    /** Forgets a relay, until it is asked for its record again. */
+    private void drop(I2PDestination d) {
+        records.remove(d);
+        misses.remove(d);
+        asked.put(d, dht.scheduler().now());
     }
 
     /** Sends a store or a deletion through relays. */
