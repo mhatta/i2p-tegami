@@ -56,6 +56,7 @@
     <string name="inbox_empty_text">Give someone your address. Mail takes a while to arrive.</string>
     <string name="check_now">Check now</string>
     <string name="checking">Looking for mail…</string>
+    <string name="check_incomplete">Not every mailbox could be read. There may be more mail; try again in a moment.</string>
     <string name="status_starting">Connecting to I2P…</string>
     <string name="status_failed">Not connected to the router</string>
     <string name="status_no_peers">Looking for other nodes…</string>

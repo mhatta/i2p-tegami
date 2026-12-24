@@ -315,6 +315,7 @@ final class Api {
         m.put("unlocked", c.unlocked());
         m.put("ready", c.ready());
         m.put("checking", c.checking());
+        m.put("checkIncomplete", c.checkIncomplete());
         s.put("mail", m);
         s.put("sendRate", engine.sendRate());
         Map<String, Object> r = new LinkedHashMap<>();

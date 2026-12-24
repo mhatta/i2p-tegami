@@ -52,6 +52,7 @@
     <string name="inbox_empty_text">アドレスを相手に伝えてください。メールが届くまでには時間がかかります。</string>
     <string name="check_now">いま確認する</string>
     <string name="checking">新着を確認しています…</string>
+    <string name="check_incomplete">確認しきれませんでした。まだメールがあるかもしれません。少し待って、もう一度確認してください。</string>
     <string name="status_starting">I2Pにつないでいます…</string>
     <string name="status_failed">ルータにつながっていません</string>
     <string name="status_no_peers">ほかのノードを探しています…</string>

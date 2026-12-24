@@ -320,6 +320,24 @@ class TegamiClientTest {
         assertFalse(a.unlockWithKey(key::clone), "not after closing");
     }
 
+    @Test
+    void aCheckThatCannotReadTheMailboxesSaysSo() throws Exception {
+        a = client("a");
+        a.startNode(net.addNode());
+        a.setup(utf8("correct horse"));
+        a.setAutoLockMinutes(0);
+        a.createIdentity("Alice");
+        a.setRelays(RelayMode.ALWAYS); // and there are none
+        assertFalse(a.status().checkIncomplete());
+        a.check();
+        assertTrue(s.runUntil(() -> !a.checking(), 3_600_000));
+        assertTrue(a.status().checkIncomplete());
+        a.setRelays(RelayMode.AUTO);
+        a.check();
+        assertTrue(s.runUntil(() -> !a.checking(), 3_600_000));
+        assertFalse(a.status().checkIncomplete());
+    }
+
     /** The clock goes on while a phone sleeps, but no timer runs. */
     @Test
     void whoeverWakesTheDeviceFindsTheScreenLocked() throws Exception {

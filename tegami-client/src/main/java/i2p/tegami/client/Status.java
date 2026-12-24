@@ -32,9 +32,11 @@ package i2p.tegami.client;
  * @param ready whether mail can be sent: {@code unlocked}, and the node runs
  * @param password whether the store has a password; if not, a key kept elsewhere opens it
  * @param checking whether a {@link TegamiClient#check} is under way
+ * @param checkIncomplete whether the last check could not read every mailbox, so that there may be mail it did not see
  */
 public record Status(NodeState node, String nodeError, String destination, int peers, boolean initialized,
-        boolean unlocked, boolean screenLocked, boolean ready, boolean password, boolean checking, RelayStatus relays) {
+        boolean unlocked, boolean screenLocked, boolean ready, boolean password, boolean checking,
+        boolean checkIncomplete, RelayStatus relays) {
 
     /** The state of the DHT node. */
     public enum NodeState {

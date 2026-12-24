@@ -113,6 +113,7 @@ public final class TegamiClient implements AutoCloseable {
     private final Map<String, MessageSummary> summaries = new HashMap<>();
     /** The last {@link #check}. */
     private CompletableFuture<Void> checking = CompletableFuture.completedFuture(null);
+    private boolean checkIncomplete;
     /** Sent records whose send is still running. */
     private final Set<String> inFlight = ConcurrentHashMap.newKeySet();
     private volatile RelayMode relayMode = RelayMode.AUTO;
@@ -267,7 +268,7 @@ public final class TegamiClient implements AutoCloseable {
         return new Status(nodeState, nodeError, node == null ? null : node.destination().b32(),
                 node == null ? 0 : node.dht().routingTable().size(), initialized(), store != null && !screenLocked,
                 store != null && screenLocked, mail != null && node != null && !screenLocked, hasPassword(),
-                !checking.isDone(), new Status.RelayStatus(relayMode, node == null ? 0 : node.relays().known(),
+                !checking.isDone(), checkIncomplete, new Status.RelayStatus(relayMode, node == null ? 0 : node.relays().known(),
                         Relays.Settings.DEFAULT.needed(), network != null && network.relayed(),
                         node != null && node.dht().relaying()));
     }
@@ -894,6 +895,7 @@ public final class TegamiClient implements AutoCloseable {
      * screen is locked.
      *
      * @return completes when every mailbox was read, or could not be read
+     *     twice: then {@link Status#checkIncomplete} says so
      */
     public CompletableFuture<Void> check() {
         MailClient m = connected(mailBehindTheScreen());
@@ -905,15 +907,19 @@ public final class TegamiClient implements AutoCloseable {
             }
             List<CompletableFuture<?>> fs = new ArrayList<>();
             for (Identity id : m.identities()) {
-                fs.add(m.poll(id).handle((r, e) -> {
-                    if (e != null) {
-                        LOG.log(Level.INFO, "polling " + id + " failed", e);
-                    }
-                    return null;
-                }));
+                // once more if a mailbox could not be read: datagrams get lost
+                fs.add(m.poll(id).handle((r, e) -> e == null ? CompletableFuture.completedFuture(r) : m.poll(id))
+                        .thenCompose(poll -> poll));
             }
-            done = CompletableFuture.allOf(
-                    fs.toArray(new CompletableFuture<?>[0]));
+            done = CompletableFuture.allOf(fs.toArray(new CompletableFuture<?>[0])).handle((v, e) -> {
+                if (e != null) {
+                    LOG.log(Level.INFO, "not every mailbox could be read", e);
+                }
+                synchronized (this) {
+                    checkIncomplete = e != null;
+                }
+                return null;
+            });
             checking = done;
             f = folders;
         }

@@ -163,6 +163,7 @@ private fun StatusLine(model: MainViewModel, s: Status) {
             s.node == Status.NodeState.FAILED -> R.string.status_failed
             s.node == Status.NodeState.STARTING -> R.string.status_starting
             s.peers == 0 -> R.string.status_no_peers
+            s.checkIncomplete -> R.string.check_incomplete
             s.relays.inUse -> R.string.status_relayed
             else -> R.string.status_direct
         }

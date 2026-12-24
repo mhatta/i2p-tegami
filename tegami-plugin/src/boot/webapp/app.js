@@ -517,12 +517,14 @@ function wire() {
     }
     notice('Checking for new mail…');
     const wait = async () => {
+      let incomplete = false;
       try {
         const s = await refreshStatus();
         if (s.mail.checking) { setTimeout(wait, 3000); return; }
+        incomplete = s.mail.checkIncomplete;
       } catch (err) { /* router restarting */ }
       done();
-      notice('');
+      notice(incomplete ? 'Not every mailbox could be read, so there may be more mail. Try again in a moment.' : '');
       if (!$('v-inbox').hidden) showInbox();
     };
     setTimeout(wait, 2000);
