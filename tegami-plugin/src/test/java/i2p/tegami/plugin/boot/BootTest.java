@@ -101,7 +101,8 @@ class BootTest {
         assertTrue(cfg.getProperty("version").matches("\\d+(\\.\\d+)*"), cfg.getProperty("version"));
         assertFalse(cfg.getProperty("signer").contains("@SIGNER@"));
         assertEquals("/tegami/", cfg.getProperty("consoleLinkURL"));
-        assertNull(cfg.getProperty("updateURL.su3"), "no update URL unless one is given");
+        assertTrue(cfg.getProperty("updateURL.su3")
+                .matches("http://[a-z2-7]{52}\\.b32\\.i2p/tegami/tegami\\.su3"), cfg.getProperty("updateURL.su3"));
         assertTrue(Files.exists(plugin.resolve("LICENSE")));
         // the production list: every line a destination, none twice
         List<I2PDestination> nodes;

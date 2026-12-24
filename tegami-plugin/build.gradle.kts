@@ -58,7 +58,10 @@ val pluginConfig by tasks.registering {
     description = "plugin.config with the version and signer filled in."
     val out = layout.buildDirectory.file("plugin/plugin.config")
     val signer = providers.gradleProperty("tegami.signer").orElse("tegami@mail.i2p")
-    val updateUrl = providers.gradleProperty("tegami.updateURL").orElse("")
+    // The project's own I2P site, by the hash of its key: no address book has to
+    // know a name. An empty -Ptegami.updateURL= leaves the line out.
+    val updateUrl = providers.gradleProperty("tegami.updateURL")
+        .orElse("http://uogr2wgmxd6ds5bdbrefyrcigh2kcrg673hhrvneo472syb5gfta.b32.i2p/tegami/tegami.su3")
     val template = file("src/plugin/plugin.config")
     // locals only: the action must not refer to the script (configuration cache)
     val version = pluginVersion
