@@ -263,6 +263,7 @@ public final class TegamiClient implements AutoCloseable {
 
     /** What a screen shows of the client. */
     public synchronized Status status() {
+        lockIfIdle();
         return new Status(nodeState, nodeError, node == null ? null : node.destination().b32(),
                 node == null ? 0 : node.dht().routingTable().size(), initialized(), store != null && !screenLocked,
                 store != null && screenLocked, mail != null && node != null && !screenLocked, hasPassword(),
@@ -539,33 +540,41 @@ public final class TegamiClient implements AutoCloseable {
 
     /** Something the user did: a request from the screen that was not a background refresh, or a mail program. */
     public synchronized void touch() {
+        lockIfIdle();
         lastActivity = scheduler.now();
+    }
+
+    private void lockWhenIdle() {
+        synchronized (this) {
+            if (closed) {
+                return;
+            }
+            lockIfIdle();
+        }
+        scheduler.schedule(IDLE_CHECK_MS, this::lockWhenIdle);
     }
 
     /**
      * Locks the store, or the screen alone ({@link ClientConfig#autoLock}),
      * after {@code autoLockMinutes} without activity, so that
      * a screen left open, or a script of another console application,
-     * cannot use it for ever after one unlock.
+     * cannot use it for ever after one unlock. Asked on a timer, and before
+     * anything is shown or counted as activity: timers stand still while a
+     * phone or laptop sleeps, and whoever wakes it must not find the mail open.
      */
-    private void lockWhenIdle() {
-        synchronized (this) {
-            if (closed) {
-                return;
-            }
-            if (store != null && !screenLocked && autoLockMinutes > 0
-                    && scheduler.now() - lastActivity >= autoLockMinutes * 60_000L) {
-                boolean screenOnly = config.autoLock() == ClientConfig.AutoLock.SCREEN;
-                LOG.log(Level.INFO, "locking the " + (screenOnly ? "screen" : "mail store") + " after "
-                        + autoLockMinutes + " minutes without activity");
-                if (screenOnly) {
-                    lockScreen();
-                } else {
-                    lock();
-                }
-            }
+    private synchronized void lockIfIdle() {
+        if (store == null || screenLocked || autoLockMinutes <= 0
+                || scheduler.now() - lastActivity < autoLockMinutes * 60_000L) {
+            return;
         }
-        scheduler.schedule(IDLE_CHECK_MS, this::lockWhenIdle);
+        boolean screenOnly = config.autoLock() == ClientConfig.AutoLock.SCREEN;
+        LOG.log(Level.INFO, "locking the " + (screenOnly ? "screen" : "mail store") + " after "
+                + autoLockMinutes + " minutes without activity");
+        if (screenOnly) {
+            lockScreen();
+        } else {
+            lock();
+        }
     }
 
     /**

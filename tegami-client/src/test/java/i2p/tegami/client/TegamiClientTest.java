@@ -47,6 +47,7 @@ import i2p.tegami.core.ReceivedMessage;
 import i2p.tegami.crypto.Address;
 import i2p.tegami.crypto.store.KdfParameters;
 import i2p.tegami.protocol.ProtocolParams;
+import i2p.tegami.transport.Scheduler;
 import i2p.tegami.transport.VirtualScheduler;
 import i2p.tegami.transport.i2cp.I2cpConfig;
 import i2p.tegami.transport.sim.NetworkConditions;
@@ -317,6 +318,39 @@ class TegamiClientTest {
         assertEquals(1, a.contacts().size());
         a.close();
         assertFalse(a.unlockWithKey(key::clone), "not after closing");
+    }
+
+    /** The clock goes on while a phone sleeps, but no timer runs. */
+    @Test
+    void whoeverWakesTheDeviceFindsTheScreenLocked() throws Exception {
+        long[] asleep = new long[1];
+        Scheduler sleepy = new Scheduler() {
+            @Override
+            public long now() {
+                return s.now() + asleep[0];
+            }
+
+            @Override
+            public void execute(Runnable task) {
+                s.execute(task);
+            }
+
+            @Override
+            public Cancellable schedule(long delayMillis, Runnable task) {
+                return s.schedule(delayMillis, task);
+            }
+        };
+        a = new TegamiClient(new ClientConfig(tmp.resolve("a"), tmp.resolve("nodes.txt"), 0, null,
+                ClientConfig.AutoLock.SCREEN, TegamiClientTest::cheap, ProtocolParams.DEFAULT, MailConfig.DEFAULT), sleepy);
+        a.setup(utf8("correct horse"));
+        asleep[0] = 29 * 60_000;
+        assertTrue(a.status().unlocked());
+        asleep[0] = 30 * 60_000;
+        assertTrue(a.status().screenLocked(), "asked for what to show");
+        a.unlock(utf8("correct horse"));
+        asleep[0] = 60 * 60_000;
+        a.touch();
+        assertTrue(a.status().screenLocked(), "touched before anything was asked");
     }
 
     @Test
