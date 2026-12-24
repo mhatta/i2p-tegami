@@ -125,6 +125,8 @@ public final class TegamiClient implements AutoCloseable {
     /** The session being connected by the start thread, so that close() can end the attempt. */
     private I2cpTransport connecting;
     private Thread starter;
+    /** Ends the wait before the next attempt to connect. */
+    private boolean connectNow;
 
     /** A client with its node not started yet; see {@link #connect}. */
     public TegamiClient(ClientConfig config) {
@@ -208,14 +210,24 @@ public final class TegamiClient implements AutoCloseable {
                 long until = System.currentTimeMillis() + RETRY_START_MS;
                 try {
                     // close() wakes this up
-                    for (long left = RETRY_START_MS; !closed && left > 0; left = until - System.currentTimeMillis()) {
+                    for (long left = RETRY_START_MS; !closed && !connectNow && left > 0; left = until - System.currentTimeMillis()) {
                         wait(left);
                     }
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     return;
                 }
+                connectNow = false;
             }
+        }
+    }
+
+    /** Tries to connect again at once, if the last attempt failed: the user has just started the router, say. */
+    public synchronized void connectNow() {
+        if (nodeState == Status.NodeState.FAILED) {
+            nodeState = Status.NodeState.STARTING;
+            connectNow = true;
+            notifyAll();
         }
     }
 

@@ -26,6 +26,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.net.InetAddress;
+import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -46,6 +48,7 @@ import i2p.tegami.crypto.Address;
 import i2p.tegami.crypto.store.KdfParameters;
 import i2p.tegami.protocol.ProtocolParams;
 import i2p.tegami.transport.VirtualScheduler;
+import i2p.tegami.transport.i2cp.I2cpConfig;
 import i2p.tegami.transport.sim.NetworkConditions;
 import i2p.tegami.transport.sim.SimNetwork;
 
@@ -212,6 +215,27 @@ class TegamiClientTest {
         String id = b.send(null, alice, "found", "x", List.of(), false);
         assertTrue(s.runUntil(() -> state(b, id) != SentMail.State.SENDING, 3_600_000));
         assertEquals(SentMail.State.SENT, state(b, id), () -> error(b, id));
+    }
+
+    @Test
+    void aRouterThatWasOffIsTriedAgainOnRequest() throws Exception {
+        a = client("a");
+        int port;
+        try (ServerSocket s = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            port = s.getLocalPort();
+        }
+        a.connect(new I2cpConfig("127.0.0.1", port, Map.of()));
+        for (int i = 0; a.status().node() != Status.NodeState.FAILED; i++) {
+            assertTrue(i < 600, "fails within a minute");
+            Thread.sleep(100);
+        }
+        assertTrue(a.status().nodeError() != null);
+        try (ServerSocket router = new ServerSocket(port, 1, InetAddress.getLoopbackAddress())) {
+            router.setSoTimeout(20_000); // less than the minute between attempts
+            a.connectNow();
+            assertEquals(Status.NodeState.STARTING, a.status().node());
+            router.accept().close();
+        }
     }
 
     private static String only(TegamiClient c) {
