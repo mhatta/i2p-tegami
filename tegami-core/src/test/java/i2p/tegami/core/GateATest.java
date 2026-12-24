@@ -159,7 +159,7 @@ class GateATest {
         assertEquals(0, net.await(bob.poll(b)).size(), "nothing comes twice");
 
         // 6. the mail and the state survive a restart, and stay encrypted on disk
-        assertEquals(3, bob.messages(b).size());
+        assertEquals(3, bob.messageIds(b).size());
         bob.close();
         MailClient bob2 = net.reopen(tmp.resolve("bob"), 1);
         Identity b2 = bob2.identities().get(0);
@@ -220,7 +220,7 @@ class GateATest {
         bob.renameIdentity(b, "Bob H.");
         bob.deleteIdentity(work);
         assertEquals(List.of("Bob H."), bob.identities().stream().map(Identity::name).toList());
-        assertEquals(1, bob.messages(b).size(), "the other identity's mail stays");
+        assertEquals(1, bob.messageIds(b).size(), "the other identity's mail stays");
         assertTrue(work.keys().stream().allMatch(k -> k.seed() == null || isZero(k.seed())), "keys erased");
 
         // as saved
@@ -343,11 +343,52 @@ class GateATest {
         net.await(net.nodes.get(5).store(i2p.tegami.protocol.data.IndexPacket.forStore(mbx, e.key(), e.dv(),
                 i2p.tegami.protocol.ProofOfWork.compute(mbx, e.key(), bundle.pow()))));
         assertTrue(net.await(bob.poll(b)).isEmpty(), "taken from the DHT, but not delivered");
-        assertEquals(1, bob.messages(b).size());
+        assertEquals(1, bob.messageIds(b).size());
         assertTrue(bob.messages(b).get(0).text().contains("the real text"));
     }
 
     private static long holders(MailNet net, MailClient.SendResult r) {
         return net.stores.stream().filter(n -> r.keys().stream().anyMatch(k -> n.emailMeta(k) != null)).count();
+    }
+
+    /** A mailbox that could not be read says nothing about the others, and is read again. */
+    @Test
+    void oneMailboxThatCannotBeReadDoesNotHideTheOthers() throws Exception {
+        MailNet net = new MailNet(NetworkConditions.PERFECT, 5, 6, MailConfig.DEFAULT);
+        MailClient alice = net.client(tmp.resolve("alice"), 0);
+        int[] asked = new int[1];
+        int[] fail = {0, 0}; // the first and the last call to retrieveIndex that fail
+        i2p.tegami.dht.MailNetwork flaky = (i2p.tegami.dht.MailNetwork) java.lang.reflect.Proxy.newProxyInstance(
+                getClass().getClassLoader(), new Class<?>[] {i2p.tegami.dht.MailNetwork.class}, (p, method, args) -> {
+                    if (method.getName().equals("retrieveIndex")) {
+                        asked[0]++;
+                        if (asked[0] >= fail[0] && asked[0] <= fail[1]) {
+                            return java.util.concurrent.CompletableFuture.failedFuture(new IllegalStateException("lost"));
+                        }
+                    }
+                    return method.invoke(net.nodes.get(1), args);
+                });
+        MailClient bob = new MailClient(flaky, net.scheduler, i2p.tegami.core.LocalStore.create(tmp.resolve("bob"),
+                MailNet.PASSWORD, LocalStoreTest.cheap(), MailNet.R), net.config, MailNet.P, MailNet.R);
+        Identity b = bob.createIdentity("Bob");
+        net.await(bob.publishBundle(b));
+        net.await(alice.send(null, b.address(), text("hello", "body"), false));
+
+        fail[0] = 1;
+        fail[1] = 1;
+        assertInstanceOf(IllegalStateException.class, net.failure(bob.poll(b)), "says that it was not complete");
+        assertTrue(asked[0] > 1, "went on");
+        assertEquals(1, bob.messageIds(b).size(), "the mail in the next mailbox was read");
+        int all = asked[0];
+        asked[0] = 0;
+        fail[1] = 0;
+        assertTrue(net.await(bob.poll(b)).isEmpty());
+        assertEquals(all, asked[0], "the mailbox that failed was read again");
+
+        // no network at all: it does not wait for every mailbox
+        asked[0] = 0;
+        fail[1] = 100;
+        assertInstanceOf(IllegalStateException.class, net.failure(bob.poll(b)));
+        assertEquals(Math.min(3, all), asked[0]);
     }
 }

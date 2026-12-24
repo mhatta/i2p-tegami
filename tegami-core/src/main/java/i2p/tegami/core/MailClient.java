@@ -369,6 +369,9 @@ public final class MailClient implements AutoCloseable {
 
     // ---- receiving
 
+    /** Failures in a row after which a poll gives up: there seems to be no network. */
+    static final int MAX_POLL_FAILURES = 3;
+
     /** A mailbox to read: its base ({@code AH} or {@code P}) and whether it is the public one. */
     private record Box(Bytes32 base, boolean pub, long fromEpoch) {
         Bytes32 at(long epoch) {
@@ -377,9 +380,14 @@ public final class MailClient implements AutoCloseable {
     }
 
     /**
-     * Reads every watched mailbox of {@code id} for new mail (spec 9.4).
+     * Reads every watched mailbox of {@code id} for new mail (spec 9.4). If
+     * one cannot be read, the others still are, unless
+     * {@value #MAX_POLL_FAILURES} fail in a row; it is read again by the next
+     * poll.
      *
-     * @return the messages completed in this poll
+     * @return the messages completed in this poll; if a mailbox could not be
+     *     read, it fails with the first reason, and what was completed is in
+     *     {@link #messages}
      */
     public CompletableFuture<List<ReceivedMessage>> poll(Identity id) {
         sendDueDeletions(); // those left waiting when the client stopped
@@ -399,23 +407,47 @@ public final class MailClient implements AutoCloseable {
             }
         }
         List<ReceivedMessage> got = new ArrayList<>();
+        java.util.Set<Box> unread = new java.util.HashSet<>();
+        Throwable[] reason = new Throwable[1];
+        int[] failures = new int[1]; // in a row
         CompletableFuture<Void> chain = CompletableFuture.completedFuture(null);
         for (Box b : boxes) {
             long from = Math.max(oldest, Math.min(b.fromEpoch(), current - 1));
             for (long e = from; e <= current + 1; e++) {
                 Bytes32 mbx = b.at(e);
-                chain = chain.thenCompose(v -> readMailbox(id, mbx, b.pub(), IndexCursor.START, 0, got));
+                // one after another, so nothing here runs twice at once
+                chain = chain.thenCompose(v -> {
+                    if (failures[0] >= MAX_POLL_FAILURES) {
+                        unread.add(b);
+                        return CompletableFuture.completedFuture(null);
+                    }
+                    return readMailbox(id, mbx, b.pub(), IndexCursor.START, 0, got).handle((ok, x) -> {
+                        if (x == null) {
+                            failures[0] = 0;
+                        } else {
+                            failures[0]++;
+                            unread.add(b);
+                            if (reason[0] == null) {
+                                reason[0] = x instanceof CompletionException && x.getCause() != null ? x.getCause() : x;
+                            }
+                        }
+                        return null;
+                    });
+                });
             }
         }
-        return chain.thenApply(v -> {
+        return chain.thenCompose(v -> {
             synchronized (this) {
                 MailState.Account acc = account(id);
                 for (Box b : boxes) {
-                    acc.lastEpoch.put(b.base(), current);
+                    if (!unread.contains(b)) {
+                        acc.lastEpoch.put(b.base(), current);
+                    }
                 }
                 save();
             }
-            return got;
+            return reason[0] == null ? CompletableFuture.completedFuture(got)
+                    : Futures.failed(reason[0]);
         });
     }
 
