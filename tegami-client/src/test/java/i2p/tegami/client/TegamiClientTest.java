@@ -195,6 +195,25 @@ class TegamiClientTest {
         assertTrue(s.runUntil(a.check()::isDone, 3_600_000));
     }
 
+    @Test
+    void aBundleIsNotPublishedToNobody() throws Exception {
+        a = client("a");
+        a.setup(utf8("correct horse"));
+        a.setAutoLockMinutes(0);
+        String alice = a.createIdentity("Alice").address().toString();
+        a.startNode(net.addNode());
+        s.advance(2 * 3_600_000);
+        assertEquals(0, a.identity(alice).published(), "there is nobody else yet");
+        Files.copy(tmp.resolve("a/node/destination.txt"), tmp.resolve("nodes.txt"));
+        b = client("b");
+        b.startNode(net.addNode());
+        b.setup(utf8("battery staple"));
+        assertTrue(s.runUntil(() -> a.identity(alice).published() > 0, 600_000));
+        String id = b.send(null, alice, "found", "x", List.of(), false);
+        assertTrue(s.runUntil(() -> state(b, id) != SentMail.State.SENDING, 3_600_000));
+        assertEquals(SentMail.State.SENT, state(b, id), () -> error(b, id));
+    }
+
     private static String only(TegamiClient c) {
         try {
             return c.sent().get(0).id();

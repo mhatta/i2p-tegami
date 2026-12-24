@@ -82,6 +82,8 @@ public final class TegamiClient implements AutoCloseable {
     /** How often to ask whether sent mail was delivered, if that is turned on. */
     private static final long DELIVERY_CHECK_MS = 3_600_000;
     static final long RETRY_START_MS = 60_000;
+    /** How often to look for peers before the upkeep starts. */
+    static final long PEERS_WAIT_MS = 5_000;
     /** How often to look for peers before publishing a new identity's bundle. */
     static final long PUBLISH_WAIT_MS = 30_000;
     /** How long close() waits for the start thread, so that a plugin's class loader outlives it. */
@@ -426,13 +428,29 @@ public final class TegamiClient implements AutoCloseable {
         }
     }
 
-    /** Starts polling, key rotation and asking about deliveries, once there are both a mail client and a node. */
+    /**
+     * Starts polling, key rotation and asking about deliveries, once there are
+     * a mail client and a node that knows others. Rotation publishes key
+     * bundles that are due, and a node alone would store them only on itself
+     * and count that as published: nobody could write to the identity until
+     * the next day (see {@link #publish}).
+     */
     private void startUpkeep() {
-        if (mail == null || node == null) {
+        MailClient m = mail;
+        if (m == null || node == null) {
             return;
         }
-        mail.start(config.poll());
-        MailClient m = mail;
+        if (node.dht().routingTable().size() == 0) {
+            scheduler.schedule(PEERS_WAIT_MS, () -> {
+                synchronized (this) {
+                    if (!closed && mail == m) {
+                        startUpkeep();
+                    }
+                }
+            });
+            return;
+        }
+        m.start(config.poll());
         scheduler.schedule(DELIVERY_CHECK_MS, () -> deliveryRound(m));
     }
 
