@@ -8,12 +8,44 @@ users themselves, so there is no mail server to seize or shut down. Unlike
 Bote, Tegami requires post-quantum cryptography and is not wire-compatible
 with Bote.
 
-**Status: early development (milestones M0 to M8; no release yet).** The I2P
-router plugin sends and receives mail through three built-in nodes, all run
-by the author. While
+**Status: early.** Releases are numbered 0.x: the protocol may still change,
+and then all have to update together. It has had no outside review, so do
+not rely on it where a mistake would hurt someone. Mail travels through three
+built-in nodes, all run by the author, and whoever else runs Tegami. While
 there are so few nodes, their operators can see when packets of which size
 arrive for which mailbox identifier, though not the mail or who writes to
-whom. The protocol has not been reviewed; do not rely on it.
+whom.
+
+## Installing
+
+You need a running I2P router. The files are on the
+[releases page](https://github.com/mhatta/i2p-tegami/releases); each release
+says what changed and what has to be updated together.
+
+**The plugin**, for the Java I2P router 2.9.0 or later on Java 17 or later:
+
+1. Copy `tegami_at_mail.i2p.crt` to `certificates/plugin/` in the router's
+   configuration directory, making the directory if needed:
+   `%LOCALAPPDATA%\I2P` on Windows, `~/.i2p` on Linux, or
+   `/var/lib/i2p/i2p-config` for the Debian package. Keep the file's name.
+2. In the router console, open <http://127.0.0.1:7657/configplugins> and
+   install `tegami-VERSION.su3` from file.
+3. Open <http://127.0.0.1:7657/tegami/>, choose a password and make an
+   address. Forgetting the password loses keys and mail: nobody can reset it.
+
+The router looks for a later version whenever it has itself been updated, and
+when you ask it to on the page where you installed the plugin. In between,
+watch the releases here.
+
+**A node**, to support the network without a mailbox: install
+`tegami-node_VERSION-1_all.deb` on Debian or Ubuntu, or unpack
+`tegami-node-VERSION-windows-x64.zip` on Windows and follow
+`windows/README.txt`. It needs a router with I2CP enabled, Java I2P or i2pd.
+Every node run by someone else makes the network better.
+
+**The Android app** is not released yet.
+
+Found a weakness? See [SECURITY.md](SECURITY.md).
 
 ## Design in brief
 
@@ -71,6 +103,14 @@ Requires JDK 21 (the code targets Java 17 bytecode, as I2P does).
 
 Builds are reproducible: CI builds every jar twice and compares the bytes.
 
+`gradle/verification-metadata.xml` holds the hash of every library, and the
+build refuses one that differs. After changing a version in
+`gradle/libs.versions.toml`, renew it and review the diff:
+
+    ./gradlew --write-verification-metadata sha256 build
+
+The Android build does not check hashes yet.
+
 The Android app also needs the Android SDK, and is built apart:
 
     ./gradlew -p android :app:assembleDebug
@@ -125,7 +165,8 @@ replaced entirely.
 ## License
 
 GNU General Public License, version 3 or (at your option) any later version.
-See [LICENSE](LICENSE).
+See [LICENSE](LICENSE), and [THIRD-PARTY.md](THIRD-PARTY.md) for the software
+of others in the packages.
 
 The X-Wing test vectors in `tegami-crypto/src/test/resources/xwing/` are
 taken unmodified from draft-connolly-cfrg-xwing-kem-10.
