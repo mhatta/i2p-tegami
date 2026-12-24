@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The window until Compose draws; the colours are in ui/Theme.kt -->
+    <color name="window">#FAF8F4</color>
+    <style name="Theme.Tegami" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/window</item>
+    </style>
+</resources>

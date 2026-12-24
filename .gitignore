@@ -14,3 +14,6 @@ build/
 bin/
 __pycache__/
 /dev/data/
+
+# the Android SDK of whoever builds
+local.properties

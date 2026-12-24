@@ -1,0 +1,29 @@
+[versions]
+# Android Gradle Plugin 8.13 is the last that runs on the Gradle 8.14 of the main build.
+agp = "8.13.2"
+kotlin = "2.3.21"
+composeBom = "2026.01.01"
+activity = "1.12.4"
+lifecycle = "2.10.0"
+zxing = "3.6.0"
+junit4 = "4.13.2"
+robolectric = "4.18.1"
+
+[libraries]
+tegami-client = { module = "net.i2p.tegami:tegami-client" }
+compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }
+compose-material3 = { module = "androidx.compose.material3:material3" }
+compose-ui-test-junit4 = { module = "androidx.compose.ui:ui-test-junit4" }
+compose-ui-test-manifest = { module = "androidx.compose.ui:ui-test-manifest" }
+activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity" }
+lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-runtime-compose", version.ref = "lifecycle" }
+lifecycle-viewmodel-compose = { module = "androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "lifecycle" }
+# QR codes; no other dependencies
+zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
+junit4 = { module = "junit:junit", version.ref = "junit4" }
+robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
+kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
+kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }

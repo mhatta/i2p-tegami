@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- To the router's I2CP port on this device, and nowhere else -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Android 17: to another app over 127.0.0.1 -->
+    <uses-permission android:name="android.permission.USE_LOOPBACK_INTERFACE" />
+
+    <!-- The router apps the first screen can open -->
+    <queries>
+        <package android:name="net.i2p.android" />
+        <package android:name="net.i2p.android.router" />
+        <package android:name="net.i2p.android.donate" />
+        <package android:name="org.purplei2p.i2pd" />
+    </queries>
+
+    <!-- No backups: they would hand the store, and the keys of the node, to someone else -->
+    <application
+        android:name=".TegamiApplication"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="false"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:localeConfig="@xml/locales_config"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.Tegami"
+        tools:targetApi="36">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

@@ -54,10 +54,12 @@ and can require relays. The setup screen says so too.
 | `tegami-daemon` | Headless node (`tegami-node`) and the measurement tool (`tegami-measure`) | M5 |
 | `tegami-mailserver` | Local SMTP and IMAP servers for mail programs, with STARTTLS | M8 |
 | `tegami-plugin` | I2P router plugin: JSON API and web interface in the router console | M6, M8 |
+| `android` | The Android app, a Gradle build of its own; calls `tegami-client` directly | M9 |
 | `tegami-testvectors` | Generator for the specification's test vectors | M0, M1 |
 
-The Android app (M9) is not written yet; it will call `tegami-client`
-directly, as the plugin does. To run a node, see
+The Android app (M9) is being written: so far it sets up the router, the
+store and an address, and receives and shows mail; see
+[android/README.md](android/README.md). To run a node, see
 docs/milestones/m5.md; to build, sign and install the plugin,
 docs/milestones/m6.md; on relays, docs/milestones/m7.md; to read and send
 Tegami mail with a mail program, docs/milestones/m8.md.
@@ -69,6 +71,10 @@ Requires JDK 21 (the code targets Java 17 bytecode, as I2P does).
     ./gradlew build
 
 Builds are reproducible: CI builds every jar twice and compares the bytes.
+
+The Android app also needs the Android SDK, and is built apart:
+
+    ./gradlew -p android :app:assembleDebug
 
 ### Tests against an I2P router
 

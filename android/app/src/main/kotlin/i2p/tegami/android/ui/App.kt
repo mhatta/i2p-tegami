@@ -1,0 +1,93 @@
+/*
+ * Copyright (C) 2026  Masayuki Hatta <mhatta@mhatta.org>
+ *
+ * This file is part of I2P-Tegami.
+ *
+ * I2P-Tegami is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * I2P-Tegami is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with I2P-Tegami.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package i2p.tegami.android.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import i2p.tegami.android.MainViewModel
+import i2p.tegami.android.Place
+import i2p.tegami.android.Problem
+import i2p.tegami.android.R
+import i2p.tegami.client.ClientException.Reason
+
+/** The screen that the state of the store asks for, and within the open store the place the user went to. */
+@Composable
+fun App(model: MainViewModel) {
+    val owner = LocalLifecycleOwner.current
+    LaunchedEffect(model, owner) {
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { model.watch() }
+    }
+    Surface(Modifier.fillMaxSize()) {
+        val s = model.status
+        when {
+            s == null -> Waiting()
+            !s.initialized && !model.routerDone -> RouterScreen(model, s)
+            !s.initialized -> {
+                BackHandler { model.backToRouter() }
+                PasswordScreen(model)
+            }
+            !s.unlocked -> UnlockScreen(model, s)
+            model.identities == null -> Waiting()
+            model.identities.orEmpty().isEmpty() -> NewIdentityScreen(model, back = null)
+            else -> {
+                BackHandler(enabled = model.place != Place.Inbox) { model.go(Place.Inbox) }
+                when (model.place) {
+                    Place.Inbox -> InboxScreen(model, s)
+                    is Place.Message -> MessageScreen(model)
+                    Place.Address -> AddressScreen(model)
+                    Place.NewIdentity -> NewIdentityScreen(model, back = { model.go(Place.Inbox) })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun Waiting() {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+}
+
+/** What went wrong, in the user's language. */
+@Composable
+fun text(p: Problem): String = when (p) {
+    is Problem.KeyFailed -> stringResource(R.string.unlock_key_failed, "Android Keystore")
+    is Problem.Failed -> stringResource(R.string.error_other, p.message)
+    is Problem.Refused -> when (p.reason) {
+        Reason.PASSWORD_TOO_SHORT -> stringResource(R.string.error_password_short)
+        Reason.WRONG_PASSWORD -> stringResource(R.string.error_password_wrong)
+        Reason.TOO_MANY_ATTEMPTS -> pluralStringResource(R.plurals.error_wait, p.detail.toInt(), p.detail.toInt())
+        Reason.NOT_CONNECTED -> stringResource(R.string.error_not_connected)
+        Reason.BUSY -> stringResource(R.string.error_busy)
+        Reason.NO_SUCH_MESSAGE -> stringResource(R.string.error_no_message)
+        else -> stringResource(R.string.error_other, p.reason.name)
+    }
+}

@@ -77,6 +77,32 @@ jobs:
           name: tegami-node-windows-x64
           path: tegami-daemon/build/distributions/tegami-node-*-windows-x64.zip
 
+  android:
+    # A build of its own (android/), so that the others need no Android SDK;
+    # the runner has one.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build, test and lint
+        run: ./gradlew --no-daemon -p android :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease
+      - name: Upload reports and screens
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-reports
+          path: |
+            android/app/build/reports/
+            android/app/build/screens/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tegami-android-debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+
   reproducible:
     # Builds the jars, distributions and the plugin twice from clean trees and
     # fails if any byte differs.
