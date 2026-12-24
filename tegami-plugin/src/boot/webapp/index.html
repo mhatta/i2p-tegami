@@ -174,8 +174,8 @@
 
         <h3>Mail programs</h3>
         <p class="muted">A mail program such as Thunderbird can read and send Tegami mail on this
-          computer. Set it up with the identity's address as the user name, an application password
-          made below, and these servers, both with STARTTLS:</p>
+          computer. Set it up with the user name and an application password from below, and these
+          servers, both with STARTTLS:</p>
         <dl class="kv" id="mp-servers"></dl>
         <p class="muted">The servers use a certificate Tegami made for itself; your mail program asks you
           once to accept it. Accept it only if its SHA-256 fingerprint is the one above.</p>
@@ -185,6 +185,9 @@
         </table>
         <form id="mp-form">
           <label>Identity <select id="mp-identity"></select></label>
+          <div class="copy-line"><span class="muted">User name</span>
+            <code id="mp-user"></code>
+            <button type="button" class="quiet" id="mp-user-copy">Copy</button></div>
           <label>For <input id="mp-label" maxlength="64" placeholder="Thunderbird on this laptop"></label>
           <button type="submit">Make an application password</button>
           <p class="error" role="alert"></p>
@@ -192,7 +195,12 @@
         <div id="mp-new" class="notice-box" hidden>
           <p>The application password for <strong id="mp-new-for"></strong>. It is shown only now: type
             or paste it into your mail program.</p>
-          <p><code id="mp-new-pw" class="big"></code></p>
+          <div class="copy-line"><span class="muted">User name</span>
+            <code id="mp-new-user"></code>
+            <button type="button" class="quiet" id="mp-new-user-copy">Copy</button></div>
+          <div class="copy-line"><span class="muted">Password</span>
+            <code id="mp-new-pw" class="big"></code>
+            <button type="button" class="quiet" id="mp-new-pw-copy">Copy</button></div>
         </div>
       </div>
 

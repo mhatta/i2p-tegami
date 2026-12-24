@@ -164,12 +164,29 @@ async function loadIdentities() {
   el('option', { value: '' }, 'Anonymous'));
 }
 
+// copies a text and says so on the button; where the browser gives a page no
+// clipboard (not on 127.0.0.1 or https), selects the text to copy by hand
+async function copy(button, text, shown) {
+  const label = button.dataset.label || button.textContent;
+  button.dataset.label = label;
+  try {
+    await navigator.clipboard.writeText(text);
+    button.textContent = 'Copied';
+  } catch (e) {
+    getSelection().selectAllChildren(shown);
+    button.textContent = 'Press Ctrl+C';
+  }
+  clearTimeout(button.copied);
+  button.copied = setTimeout(() => { button.textContent = label; }, 2500);
+}
+
 function renderIdentities() {
   $('identity-list').replaceChildren(...state.identities.map((i) => el('div', { class: 'ident-card' },
     el('strong', null, i.name),
     el('div', { class: 'addr' }, i.mailAddress),
     el('div', { class: 'bar' },
-      el('button', { class: 'quiet', onclick: () => navigator.clipboard.writeText(i.mailAddress) }, 'Copy address'),
+      el('button', { class: 'quiet', onclick: (e) =>
+        copy(e.target, i.mailAddress, e.target.closest('.ident-card').querySelector('.addr')) }, 'Copy address'),
       el('span', { class: 'muted' }, i.published ? 'Key bundle published ' + when(i.published) : 'Key bundle not published yet'),
       el('span', { class: 'spacer' }),
       el('button', { class: 'quiet', onclick: async () => {
@@ -344,8 +361,17 @@ async function showMailPrograms() {
       await api('POST', '/apppasswords/delete', { id: p.id });
       showMailPrograms();
     } }, 'Withdraw')))));
+  const chosen = $('mp-identity').value || state.identity;
   $('mp-identity').replaceChildren(...state.identities.map((i) =>
-    el('option', { value: i.address }, i.name + ' (' + short(i.address) + ')')));
+    el('option', { value: i.address, selected: i.address === chosen }, i.name + ' (' + short(i.address) + ')')));
+  showMailUser();
+}
+
+// the user name a mail program logs in with
+function showMailUser() {
+  const address = $('mp-identity').value;
+  $('mp-user').textContent = address ? address + '@tegami' : '—';
+  $('mp-user-copy').disabled = !address;
 }
 
 // whether a From header names the address that signed the mail
@@ -541,6 +567,10 @@ function wire() {
     await api('POST', '/message/delete', { identity: state.identity, id: state.current.id });
     showInbox();
   });
+  $('mp-identity').addEventListener('change', showMailUser);
+  for (const id of ['mp-user', 'mp-new-user', 'mp-new-pw']) {
+    $(id + '-copy').addEventListener('click', (e) => copy(e.target, $(id).textContent, $(id)));
+  }
   $('mp-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const err = e.target.querySelector('.error');
@@ -548,6 +578,7 @@ function wire() {
     try {
       const r = await api('POST', '/apppasswords', { identity: $('mp-identity').value, label: $('mp-label').value });
       $('mp-new-for').textContent = (state.identities.find((i) => i.address === r.identity) || {}).name || r.identity;
+      $('mp-new-user').textContent = r.identity + '@tegami';
       $('mp-new-pw').textContent = r.password;
       $('mp-new').hidden = false;
       $('mp-label').value = '';

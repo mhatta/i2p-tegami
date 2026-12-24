@@ -96,4 +96,8 @@ dialog {
 dl.kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 8px 0; }
 dl.kv dt { color: var(--muted); }
 dl.kv dd { margin: 0; overflow-wrap: anywhere; font-family: ui-monospace, monospace; font-size: 13px; }
+.copy-line { display: flex; align-items: center; gap: 4px 12px; margin: 8px 0; }
+.copy-line .muted { flex: 0 0 5.5em; }
+.copy-line button { flex: none; }
+.copy-line code { font-size: 13px; overflow-wrap: anywhere; min-width: 0; user-select: all; }
 code.big { font-size: 18px; letter-spacing: 0.05em; user-select: all; }
