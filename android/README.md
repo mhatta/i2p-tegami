@@ -3,21 +3,31 @@
 The Android app: Kotlin and Jetpack Compose on `tegami-client`, which it calls
 directly. Android 8.0 (API 26) or later.
 
-## So far
+## What it does
 
 - finding and setting up the I2P router
 - the store, with a password or with the device's key alone
-- addresses, each with a QR code (the address only)
+- addresses, each with a QR code (the address only); renaming and deleting them
+- reading the address of someone else from a QR code, with the camera or from
+  a picture
 - the inbox: reading, answering and deleting mail
 - writing, signed or anonymously, with attachments; one draft, kept in the
   encrypted store
 - sent mail and how far it got; contacts; settings
 - the screen lock; mail is still received behind it
+- changing the password, setting one later, and going without
 - looking for mail in the background, with notifications that say only how
   many are unread
 
-Not yet: scanning QR codes, renaming and deleting addresses, and changing the
-password (the store cannot do that yet).
+Left out on purpose: SMTP and IMAP servers, and backups. The app keeps
+everything on the device and lets Android copy nothing off it, so whoever loses
+the device loses the addresses on it and their mail.
+
+## The camera
+
+The camera is asked for when a code is to be read, and only used while that
+screen is open. The frames stay in memory, are read on the device (CameraX and
+ZXing; nothing of Google Play), and are dropped.
 
 ## In the background
 
@@ -59,6 +69,38 @@ network, on Android 8.0 and 16; they leave pictures of the screens in
 
 The debug build is a separate app (`i2p.tegami.android.debug`). The app
 refuses screenshots, as do the pictures in the list of recent apps.
+
+The hashes of the libraries are in `android/gradle/verification-metadata.xml`.
+After changing a version in `android/gradle/libs.versions.toml`, renew it and
+review the diff. Gradle adds only the `aapt2` of the system it runs on; keep
+the entries for the others.
+
+    ./gradlew -p android --write-verification-metadata sha256 \
+        :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease
+
+## Releasing
+
+The app needs a signing key of its own; the one of the plugin does not fit.
+Android accepts an update only if the same key signed it, so whoever loses the
+key can never update the app again. Make it once, and keep two copies apart:
+
+    keytool -genkeypair -keystore tegami-android.jks -alias tegami \
+        -keyalg RSA -keysize 4096 -validity 20000 -dname "CN=I2P-Tegami"
+
+With `tegami.version` in `gradle.properties` set (0.2.0 becomes version code
+200):
+
+    read -rs TEGAMI_KEYSTORE_PASSWORD; export TEGAMI_KEYSTORE_PASSWORD
+    ./gradlew -p android :app:assembleRelease -Ptegami.keystore=/path/to/tegami-android.jks
+    apksigner verify --print-certs android/app/build/outputs/apk/release/app-release.apk
+
+Publish the fingerprint of the certificate together with the APK. Without
+`tegami.keystore` the same command makes `app-release-unsigned.apk`, from which
+others can check the build, as F-Droid does: the contents are the same byte
+for byte.
+
+The texts and pictures for F-Droid are in `fastlane/metadata/android`; add a
+changelog named after the version code for each release.
 
 ## Strings
 

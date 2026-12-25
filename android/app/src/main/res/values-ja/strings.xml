@@ -216,6 +216,8 @@
     <string name="scan_picture">画像から読み取る</string>
     <string name="scan_none">画像の中にQRコードが見つかりませんでした</string>
     <string name="scan_no_camera">カメラを使えません</string>
+    <string name="licences">ライセンス</string>
+    <string name="licences_note">自由ソフトウェアです。ソース：github.com/mhatta/i2p-tegami</string>
     <plurals name="notice_mail">
         <item quantity="other">新着メール（未読%1$d通）</item>
     </plurals>

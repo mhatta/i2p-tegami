@@ -89,6 +89,7 @@ sealed interface Place {
     data object RenameAddress : Place
     data object DeleteAddress : Place
     data object Password : Place
+    data object Licences : Place
 
     /** Reading a QR code: the recipient of the draft, or a new contact, whose [name] may be typed already. */
     data class Scan(val forDraft: Boolean, val name: String = "") : Place

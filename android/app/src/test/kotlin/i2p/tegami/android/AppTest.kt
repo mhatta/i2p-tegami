@@ -337,6 +337,11 @@ class AppTest {
 
         model.back()
         settle()
+        ui.onNodeWithText(text(R.string.licences)).performScrollTo().performClick()
+        see("Bouncy Castle")
+        picture("43-licences")
+        model.back()
+        settle()
         ui.onNodeWithText(text(R.string.set_lock_now)).performScrollTo().performClick()
         see(text(R.string.unlock_title))
     }

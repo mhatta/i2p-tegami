@@ -10,7 +10,7 @@ plugins {
 val tegamiVersion: String = Properties().run {
     rootDir.resolve("../gradle.properties").inputStream().use { load(it) }
     getProperty("tegami.version")
-}
+}.let { providers.gradleProperty("tegami.version").getOrElse(it) } // a test version, as in the main build
 
 android {
     namespace = "i2p.tegami.android"
@@ -27,9 +27,25 @@ android {
         versionName = tegamiVersion
     }
 
+    // The key of the releases, where it is given (README, "Releasing"); without it they are left unsigned.
+    val keystore = providers.gradleProperty("tegami.keystore").orNull
+    if (keystore != null) {
+        signingConfigs.create("release") {
+            storeFile = file(keystore)
+            storePassword = providers.environmentVariable("TEGAMI_KEYSTORE_PASSWORD").get()
+            keyAlias = "tegami"
+            keyPassword = storePassword
+        }
+    }
+
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
+        }
+        release {
+            signingConfig = signingConfigs.findByName("release")
+            // or the commit is written into the APK, which then differs between a clone and an archive
+            vcsInfo.include = false
         }
     }
 
@@ -38,7 +54,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/builtinNodes"))
+    sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/shared"))
 
     packaging {
         resources.excludes += setOf("META-INF/versions/9/OSGI-INF/MANIFEST.MF", "META-INF/*.md", "org/bouncycastle/pqc/**/*.properties")
@@ -68,12 +84,12 @@ kotlin {
     }
 }
 
-// the built-in nodes of the plugin
-val builtinNodes = tasks.register<Copy>("builtinNodes") {
-    from("../../tegami-plugin/src/plugin/builtin-nodes.txt")
-    into(layout.buildDirectory.dir("generated/builtinNodes"))
+// the built-in nodes of the plugin, and the licences to show
+val sharedAssets = tasks.register<Sync>("sharedAssets") {
+    from("../../tegami-plugin/src/plugin/builtin-nodes.txt", "../../LICENSE", "../../THIRD-PARTY.md", "../licenses/Apache-2.0.txt")
+    into(layout.buildDirectory.dir("generated/shared"))
 }
-tasks.named("preBuild") { dependsOn(builtinNodes) }
+tasks.named("preBuild") { dependsOn(sharedAssets) }
 
 dependencies {
     implementation(libs.tegami.client)

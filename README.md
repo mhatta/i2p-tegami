@@ -89,8 +89,8 @@ and can require relays. The setup screen says so too.
 | `android` | The Android app, a Gradle build of its own; calls `tegami-client` directly | M9 |
 | `tegami-testvectors` | Generator for the specification's test vectors | M0, M1 |
 
-The Android app (M9) sends and receives mail, also in the background; what is
-missing is in [android/README.md](android/README.md). To run a node, see
+On the Android app (M9), see [android/README.md](android/README.md) and
+docs/milestones/m9.md. To run a node, see
 docs/milestones/m5.md; to build, sign and install the plugin,
 docs/milestones/m6.md; on relays, docs/milestones/m7.md; to read and send
 Tegami mail with a mail program, docs/milestones/m8.md.
@@ -109,7 +109,7 @@ build refuses one that differs. After changing a version in
 
     ./gradlew --write-verification-metadata sha256 build
 
-The Android build does not check hashes yet.
+The Android build has a file of its own, `android/gradle/verification-metadata.xml`.
 
 The Android app also needs the Android SDK, and is built apart:
 

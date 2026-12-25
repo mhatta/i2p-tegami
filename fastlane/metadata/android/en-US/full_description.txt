@@ -1,0 +1,13 @@
+I2P-Tegami carries mail over the anonymous network I2P, without servers and without an account. Mail is encrypted from end to end and kept, in encrypted pieces, by the nodes of the network until the recipient fetches it. It is the successor of I2P-Bote, and cannot exchange mail with it.
+
+- An address is made on your device in a moment; you can have several, and nobody can tell that they belong together
+- Encryption and signatures that combine classical and post-quantum algorithms
+- Mail signed or anonymous, with attachments
+- Relays hide from the nodes that keep your mail that it was your node that stored or fetched it, when enough of them are known
+- Addresses read from QR codes
+- Everything on the device is encrypted, under a password or the key of the device
+- New mail is looked for in the background, without Google services
+
+You need an I2P router on the same device: "I2P" or "i2pd", with I2CP turned on. The app shows how.
+
+Good to know: the protocol has had no outside review yet, and may still change before version 1.0. Do not rely on it where a mistake would hurt someone. Mail takes minutes to arrive, or longer. Nobody can reset a password, and there are no backups: whoever loses the device loses its addresses and mail.

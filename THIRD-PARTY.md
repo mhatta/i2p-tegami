@@ -1,7 +1,7 @@
 # Software of others in the packages
 
 I2P-Tegami is under the GPL, version 3 or later (LICENSE). Its packages also
-carry these, unmodified, from Maven Central:
+carry these, unmodified, from Maven Central and Google's Maven repository:
 
 ## Bouncy Castle
 
@@ -40,6 +40,20 @@ Its parts are under several free licences, among them public domain
 dedications, BSD, MIT and Apache-2.0. They are listed in `LICENSE.txt` and
 `licenses/` of its source, https://github.com/i2p/i2p.i2p. It comes without
 any warranty.
+
+## AndroidX, Kotlin and others in the Android app
+
+Under the Apache License, version 2.0 (`android/licenses/Apache-2.0.txt`):
+
+- AndroidX: Jetpack Compose, CameraX, Activity, Lifecycle and what they need,
+  Copyright (c) The Android Open Source Project.
+  https://developer.android.com/jetpack/androidx
+- Kotlin and kotlinx.coroutines, kotlinx.serialization and AtomicFU, Copyright
+  (c) JetBrains s.r.o. and Kotlin contributors. https://kotlinlang.org
+- ZXing, Copyright (c) ZXing authors. https://github.com/zxing/zxing
+- Guava's ListenableFuture and Failureaccess, Copyright (c) The Guava Authors.
+  https://github.com/google/guava
+- JSpecify, Copyright (c) The JSpecify Authors. https://jspecify.dev
 
 ## Java runtime
 

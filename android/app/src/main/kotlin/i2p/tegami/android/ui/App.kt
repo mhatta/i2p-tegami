@@ -75,6 +75,7 @@ fun App(model: MainViewModel) {
                     Place.RenameAddress -> RenameAddressScreen(model)
                     Place.DeleteAddress -> DeleteAddressScreen(model, s)
                     Place.Password -> ChangePasswordScreen(model, s)
+                    Place.Licences -> LicencesScreen(model)
                     is Place.Scan -> ScanScreen(model)
                 }
                 model.waitingDraft?.let { WaitingDraftDialog(model) }

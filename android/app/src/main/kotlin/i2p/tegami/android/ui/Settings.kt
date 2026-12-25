@@ -27,11 +27,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
@@ -45,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -63,6 +67,8 @@ import i2p.tegami.android.Place
 import i2p.tegami.android.R
 import i2p.tegami.client.RelayMode
 import i2p.tegami.client.Status
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private val AUTO_LOCK = listOf(5, 30, 60, 240, 1440, 0)
 
@@ -124,10 +130,33 @@ fun SettingsScreen(model: MainViewModel, s: Status) {
                 }
             }
             RouterRow(model, s)
+            LinkRow(stringResource(R.string.licences), stringResource(R.string.licences_note)) { model.go(Place.Licences) }
             Quiet(
-                "Tegami " + remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() },
+                "I2P-Tegami " + remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() },
                 Modifier.padding(20.dp),
             )
+        }
+    }
+}
+
+/** What the licences of Tegami and of the libraries in it ask to be shown. */
+@Composable
+fun LicencesScreen(model: MainViewModel) {
+    val assets = LocalContext.current.assets
+    // by the paragraph: laid out as one text, they take a second
+    val paragraphs by produceState(emptyList<String>()) {
+        value = withContext(Dispatchers.IO) {
+            listOf("THIRD-PARTY.md", "Apache-2.0.txt", "LICENSE").flatMap { f ->
+                assets.open(f).bufferedReader().use { it.readText() }.trim('\n').split(Regex("\n{2,}"))
+            }
+        }
+    }
+    Scaffold(topBar = { BackBar(stringResource(R.string.licences), { model.back() }) }) { padding ->
+        LazyColumn(
+            Modifier.padding(padding).fillMaxSize(), contentPadding = PaddingValues(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            items(paragraphs) { Text(it.trimIndent(), style = MaterialTheme.typography.bodySmall) }
         }
     }
 }

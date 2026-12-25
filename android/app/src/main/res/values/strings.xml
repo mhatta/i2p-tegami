@@ -221,6 +221,8 @@
     <string name="scan_picture">Choose a picture instead</string>
     <string name="scan_none">No QR code was found in the picture</string>
     <string name="scan_no_camera">The camera cannot be used</string>
+    <string name="licences">Licences</string>
+    <string name="licences_note">Free software; source: github.com/mhatta/i2p-tegami</string>
     <plurals name="notice_mail">
         <item quantity="one">%1$d unread mail</item>
         <item quantity="other">%1$d unread mails</item>
