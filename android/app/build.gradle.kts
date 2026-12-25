@@ -7,35 +7,30 @@ plugins {
 }
 
 // one version for the whole repository
-val tegamiVersion: String = Properties().run {
-    rootDir.resolve("../gradle.properties").inputStream().use { load(it) }
-    getProperty("tegami.version")
-}.let { providers.gradleProperty("tegami.version").getOrElse(it) } // a test version, as in the main build
+val shared = Properties().apply { rootDir.resolve("../gradle.properties").inputStream().use { load(it) } }
+
+/** 0.2.0 -> 200 */
+fun codeOf(version: String): Int = version.substringBefore('-').split('.').fold(0) { n, p -> n * 100 + p.toInt() }
+
+val written: String = shared.getProperty("tegami.version")
+check(shared.getProperty("tegami.versionCode") == codeOf(written).toString()) {
+    "gradle.properties: tegami.versionCode has to be ${codeOf(written)} for version $written"
+}
+val tegamiVersion: String = providers.gradleProperty("tegami.version").getOrElse(written) // a test version, as in the main build
 
 android {
     namespace = "i2p.tegami.android"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "i2p.tegami.android"
+        // Not the namespace: an ID under a domain of the author's, as F-Droid asks. It can never change.
+        applicationId = "org.mhatta.tegami"
         minSdk = 26
         // An app that targets 37 may talk to another app over 127.0.0.1 only if both hold
         // USE_LOOPBACK_INTERFACE: raise this once the router apps do.
         targetSdk = 36
-        // 0.2.0 -> 200
-        versionCode = tegamiVersion.substringBefore('-').split('.').fold(0) { n, p -> n * 100 + p.toInt() }
+        versionCode = codeOf(tegamiVersion)
         versionName = tegamiVersion
-    }
-
-    // The key of the releases, where it is given (README, "Releasing"); without it they are left unsigned.
-    val keystore = providers.gradleProperty("tegami.keystore").orNull
-    if (keystore != null) {
-        signingConfigs.create("release") {
-            storeFile = file(keystore)
-            storePassword = providers.environmentVariable("TEGAMI_KEYSTORE_PASSWORD").get()
-            keyAlias = "tegami"
-            keyPassword = storePassword
-        }
     }
 
     buildTypes {
@@ -43,8 +38,8 @@ android {
             applicationIdSuffix = ".debug"
         }
         release {
-            signingConfig = signingConfigs.findByName("release")
-            // or the commit is written into the APK, which then differs between a clone and an archive
+            // Left unsigned: apksigner signs it afterwards (README, "Releasing").
+            // Otherwise the commit is written into the APK, which then differs between a clone and an archive.
             vcsInfo.include = false
         }
     }

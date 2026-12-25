@@ -67,7 +67,7 @@ The tests run the whole app on Robolectric, with its node on the simulated
 network, on Android 8.0 and 16; they leave pictures of the screens in
 `android/app/build/screens`.
 
-The debug build is a separate app (`i2p.tegami.android.debug`). The app
+The debug build is a separate app (`org.mhatta.tegami.debug`). The app
 refuses screenshots, as do the pictures in the list of recent apps.
 
 The hashes of the libraries are in `android/gradle/verification-metadata.xml`.
@@ -87,20 +87,38 @@ key can never update the app again. Make it once, and keep two copies apart:
     keytool -genkeypair -keystore tegami-android.jks -alias tegami \
         -keyalg RSA -keysize 4096 -validity 20000 -dname "CN=I2P-Tegami"
 
-With `tegami.version` in `gradle.properties` set (0.2.0 becomes version code
-200):
+1. In `gradle.properties`, set `tegami.version` and `tegami.versionCode`
+   together (0.2.1 and 201). The build refuses two that do not fit.
+2. In `fastlane/metadata/android/*/changelogs/`, add what is new in a file
+   named after the version code, of 500 characters at most.
+3. Commit, tag (`v0.2.1`), and build from a clean clone of the tag, with
+   JDK 21:
 
-    read -rs TEGAMI_KEYSTORE_PASSWORD; export TEGAMI_KEYSTORE_PASSWORD
-    ./gradlew -p android :app:assembleRelease -Ptegami.keystore=/path/to/tegami-android.jks
-    apksigner verify --print-certs android/app/build/outputs/apk/release/app-release.apk
+       ./gradlew -p android :app:assembleRelease
 
-Publish the fingerprint of the certificate together with the APK. Without
-`tegami.keystore` the same command makes `app-release-unsigned.apk`, from which
-others can check the build, as F-Droid does: the contents are the same byte
-for byte.
+4. Sign the result by hand. F-Droid copies the signature onto its own build and
+   checks it, which works only without the old v1 signature (it would add
+   files; Android 8.0 does not need it). F-Droid also says that `apksigner`
+   from build-tools newer than 34 can fail there, so use 34.
 
-The texts and pictures for F-Droid are in `fastlane/metadata/android`; add a
-changelog named after the version code for each release.
+       B=$ANDROID_HOME/build-tools/34.0.0
+       $B/apksigner sign --ks /path/to/tegami-android.jks \
+           --v1-signing-enabled false --out tegami-android-0.2.1.apk \
+           android/app/build/outputs/apk/release/app-release-unsigned.apk
+       $B/apksigner verify --print-certs tegami-android-0.2.1.apk
+
+5. Put the APK under exactly that name into the release on GitHub, where
+   F-Droid looks for it, and publish the SHA-256 of the certificate with it.
+
+F-Droid builds the tag itself and publishes this APK only if both are the same
+apart from the signature. CI builds the APK twice and compares.
+
+The app's ID, `org.mhatta.tegami`, can never change; the Kotlin packages are
+called `i2p.tegami.android` all the same.
+
+The texts and pictures for F-Droid are in `fastlane/metadata/android`. The
+English pictures come from the test `picturesInEnglish`, which leaves them in
+`android/app/build/screens`.
 
 ## Strings
 
