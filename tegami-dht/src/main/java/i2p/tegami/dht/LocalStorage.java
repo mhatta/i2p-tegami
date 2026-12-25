@@ -46,8 +46,16 @@ import i2p.tegami.transport.Reply;
  * an earlier time is kept, so that replication does not extend the
  * retention (spec 9.6). An item whose retention has already run out is
  * refused with status 3.</li>
- * <li>A deleted {@code KEY} is not stored again: a store of it gets status 7,
- * as if it were held.</li>
+ * <li>What is held is not made worse by a second store, but it can be made
+ * better: an Index entry with the same {@code KEY} and {@code DV} takes over
+ * more work, and a {@code TIME} more than a day later. Anyone who sees an
+ * Email packet could otherwise store its entry first, without work or about
+ * to expire, and the sender would take status 7 for success. Entries with
+ * the same {@code KEY} and another {@code DV} are kept side by side.</li>
+ * <li>A deleted item is not stored again: a store of it gets status 7, as if
+ * it were held. A deletion record counts only for items whose {@code DV} its
+ * {@code DA} matches: anyone can have an entry of their own, with a foreign
+ * {@code KEY}, deleted.</li>
  * <li>{@code D} and {@code X} are answered: 0 if deleted now or before, 2 if
  * the key is unknown, 3 if a {@code DA} does not match.</li>
  * </ul>
@@ -63,6 +71,9 @@ public final class LocalStorage {
         this.config = config;
         this.retention = config.retention().toMillis();
     }
+
+    /** How much later a second {@code TIME} has to be to replace the first; replicas differ by less. */
+    static final long BETTER_TIME_MILLIS = 86_400_000L;
 
     /** Index entries held for all mailboxes, counted once and then kept up to date. */
     private long indexTotal = -1;
@@ -108,8 +119,16 @@ public final class LocalStorage {
         if (t < 0) {
             return Status.INVALID_PACKET;
         }
-        if (store.emailMeta(e.key()) != null || store.deletion(e.key()) != null) {
+        if (deleted(e.key(), e.dv())) {
             return Status.DUPLICATE;
+        }
+        PacketStore.EmailMeta held = store.emailMeta(e.key());
+        if (held != null) {
+            if (t - held.time() <= BETTER_TIME_MILLIS) {
+                return Status.DUPLICATE;
+            }
+            store.putEmail(e.withTime(t)); // KEY covers all but the time
+            return Status.SUCCESS;
         }
         if (store.emailKeys().size() >= config.maxEmails()) {
             return Status.NO_SPACE;
@@ -129,16 +148,24 @@ public final class LocalStorage {
         if (t < 0) {
             return Status.INVALID_PACKET;
         }
-        List<IndexPacket.Entry> entries = store.index(mbx);
-        for (IndexPacket.Entry x : entries) {
-            if (x.key().equals(e.key())) {
-                return Status.DUPLICATE;
-            }
-        }
-        if (store.deletion(e.key()) != null) {
+        if (deleted(e.key(), e.dv())) {
             return Status.DUPLICATE;
         }
+        List<IndexPacket.Entry> entries = store.index(mbx);
         List<IndexPacket.Entry> updated = new ArrayList<>(entries);
+        for (int i = 0; i < updated.size(); i++) {
+            IndexPacket.Entry x = updated.get(i);
+            if (x.key().equals(e.key()) && x.dv().equals(e.dv())) {
+                boolean work = e.pow().difficulty() > x.pow().difficulty();
+                boolean later = t - x.time() > BETTER_TIME_MILLIS;
+                if (!work && !later) {
+                    return Status.DUPLICATE;
+                }
+                updated.set(i, new IndexPacket.Entry(e.key(), e.dv(), later ? t : x.time(), work ? e.pow() : x.pow()));
+                store.putIndex(mbx, updated);
+                return Status.SUCCESS;
+            }
+        }
         if (entries.size() >= config.maxIndexEntries()) {
             // full: make room by dropping the entry with the least work, the
             // oldest among those, if it has less work than the new one
@@ -224,13 +251,13 @@ public final class LocalStorage {
     public synchronized Status deleteEmail(Bytes32 key, Bytes32 da, long now) {
         PacketStore.EmailMeta m = store.emailMeta(key);
         if (m == null) {
-            return store.deletion(key) != null ? Status.SUCCESS : Status.NO_DATA;
+            return deleted(key, EmailPacket.dvOf(da)) ? Status.SUCCESS : Status.NO_DATA;
         }
         if (!EmailPacket.dvOf(da).constantTimeEquals(m.dv())) {
             return Status.INVALID_PACKET;
         }
         store.removeEmail(key);
-        record(key, da, now);
+        record(key, da, now, true);
         return Status.SUCCESS;
     }
 
@@ -240,21 +267,14 @@ public final class LocalStorage {
         boolean any = false;
         boolean wrong = false;
         for (IndexDeleteRequest.Item item : items) {
-            IndexPacket.Entry hit = null;
-            for (IndexPacket.Entry e : entries) {
-                if (e.key().equals(item.key())) {
-                    hit = e;
-                    break;
-                }
-            }
-            if (hit == null) {
-                any |= store.deletion(item.key()) != null;
-            } else if (EmailPacket.dvOf(item.da()).constantTimeEquals(hit.dv())) {
-                entries.remove(hit);
-                record(item.key(), item.da(), now);
+            Bytes32 dv = EmailPacket.dvOf(item.da());
+            if (entries.removeIf(e -> e.key().equals(item.key()) && dv.constantTimeEquals(e.dv()))) {
+                record(item.key(), item.da(), now, holds(item.key(), dv));
+                any = true;
+            } else if (deleted(item.key(), dv)) {
                 any = true;
             } else {
-                wrong = true;
+                wrong |= entries.stream().anyMatch(e -> e.key().equals(item.key()));
             }
         }
         store.putIndex(mbx, entries);
@@ -272,11 +292,10 @@ public final class LocalStorage {
      */
     public synchronized boolean applyDeletion(DeletionInfo.Entry d, long now) {
         Bytes32 dv = EmailPacket.dvOf(d.da());
-        boolean matched = false;
-        PacketStore.EmailMeta m = store.emailMeta(d.key());
-        if (m != null && dv.constantTimeEquals(m.dv())) {
+        boolean proven = holds(d.key(), dv);
+        boolean matched = proven;
+        if (proven) {
             store.removeEmail(d.key());
-            matched = true;
         }
         for (Bytes32 mbx : store.mailboxes()) {
             List<IndexPacket.Entry> entries = new ArrayList<>(store.index(mbx));
@@ -288,23 +307,41 @@ public final class LocalStorage {
         }
         if (matched) {
             long t = Math.min(d.time(), now);
-            if (store.deletion(d.key()) == null && t + retention > now) {
-                putRecord(new DeletionInfo.Entry(d.key(), d.da(), t));
+            if (t + retention > now) {
+                record(d.key(), d.da(), t, proven);
             }
         }
         return matched;
     }
 
-    private void record(Bytes32 key, Bytes32 da, long now) {
-        if (store.deletion(key) == null) {
-            putRecord(new DeletionInfo.Entry(key, da, now));
-        }
+    /** Whether the Email packet {@code key} is held with this {@code DV}; {@code KEY} covers it, so it is the real one. */
+    private boolean holds(Bytes32 key, Bytes32 dv) {
+        PacketStore.EmailMeta m = store.emailMeta(key);
+        return m != null && dv.constantTimeEquals(m.dv());
     }
 
-    private void putRecord(DeletionInfo.Entry e) {
+    /** Whether there is a deletion record for {@code key} that belongs to an item with this {@code DV}. */
+    private boolean deleted(Bytes32 key, Bytes32 dv) {
+        DeletionInfo.Entry d = store.deletion(key);
+        return d != null && EmailPacket.dvOf(d.da()).constantTimeEquals(dv);
+    }
+
+    /**
+     * Remembers a deletion. There is one record per {@code KEY}; one that is
+     * {@code proven} by the Email packet replaces one of another {@code DA},
+     * which came from a made-up Index entry.
+     */
+    private void record(Bytes32 key, Bytes32 da, long time, boolean proven) {
+        DeletionInfo.Entry old = store.deletion(key);
+        if (old != null) {
+            if (proven && !old.da().equals(da)) {
+                store.putDeletion(new DeletionInfo.Entry(key, da, time));
+            }
+            return;
+        }
         // Over the limit the item is still deleted, only not remembered.
         if (store.deletionKeys().size() < config.maxDeletions()) {
-            store.putDeletion(e);
+            store.putDeletion(new DeletionInfo.Entry(key, da, time));
         }
     }
 

@@ -592,7 +592,7 @@ public final class DhtNode implements AutoCloseable, MailNetwork {
                             }
                             last = last == null || IndexCursor.newestFirst(e, last) > 0 ? e : last;
                             if (e.pow().verify(mbx, e.key())) {
-                                merged.merge(e.key(), e, (x, y) -> x.time() <= y.time() ? x : y);
+                                merged.merge(e.key(), e, DhtNode::better);
                             }
                         }
                         if (a.size() >= Protocol.INDEX_RESPONSE_MAX && last != null
@@ -605,6 +605,12 @@ public final class DhtNode implements AutoCloseable, MailNetwork {
                     return new IndexPage(out, resume == null ? Optional.empty()
                             : Optional.of(IndexCursor.after(resume)));
                 }));
+    }
+
+    /** Of two entries for a {@code KEY}, the one a hostile node is less likely to have made up: more work, then later. */
+    static IndexPacket.Entry better(IndexPacket.Entry a, IndexPacket.Entry b) {
+        int d = Integer.compare(a.pow().difficulty(), b.pow().difficulty());
+        return d > 0 || d == 0 && a.time() >= b.time() ? a : b;
     }
 
     /** One page of an Index: its entries, newest first, and where the next page starts. */

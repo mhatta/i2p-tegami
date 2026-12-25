@@ -125,6 +125,57 @@ abstract class LocalStorageTest {
         assertEquals(Status.NO_DATA, s.retrieve(DataPacket.TYPE_INDEX, Bytes32.random(R)).status());
     }
 
+    /** N1 of the December 2026 audit. */
+    @Test
+    void aWorseEntryDoesNotKeepOutABetterOne() throws Exception {
+        Bytes32 mbx = Bytes32.random(R);
+        TestPackets.Mail m = TestPackets.mail();
+        long now = T0 + 99 * DAY;
+        IndexPacket old = new IndexPacket(mbx, List.of(new IndexPacket.Entry(m.key(), m.packet().dv(), T0,
+                ProofOfWork.NONE)));
+        assertEquals(Status.SUCCESS, s.store(old, now));
+        ProofOfWork w = ProofOfWork.compute(mbx, m.key(), 4);
+        assertEquals(Status.SUCCESS, s.store(IndexPacket.forStore(mbx, m.key(), m.packet().dv(), w), now));
+        assertEquals(List.of(new IndexPacket.Entry(m.key(), m.packet().dv(), now, w)), s.indexEntries(mbx));
+        assertEquals(Status.DUPLICATE, s.store(old, now), "nor does it replace it");
+        assertEquals(Status.DUPLICATE, s.store(m.entry(mbx), now + DAY), "a replica's small difference in time");
+        assertEquals(1, s.counts()[1]);
+        // the same for the Email packet, whose KEY covers everything but the time
+        assertEquals(Status.SUCCESS, s.store(m.packet().withTime(T0), now));
+        assertEquals(Status.SUCCESS, s.store(m.packet(), now));
+        assertEquals(Status.DUPLICATE, s.store(m.packet().withTime(T0), now));
+        assertEquals(now, ((EmailPacket) data(s.retrieve(DataPacket.TYPE_EMAIL, m.key()))).time());
+    }
+
+    /** N1: an entry with a made-up DV stands beside the real one, which its owner can still delete. */
+    @Test
+    void aForeignDvStandsAside() throws Exception {
+        Bytes32 mbx = Bytes32.random(R);
+        TestPackets.Mail m = TestPackets.mail();
+        Bytes32 dv = Bytes32.random(R);
+        assertEquals(Status.SUCCESS, s.store(IndexPacket.forStore(mbx, m.key(), dv, ProofOfWork.NONE), T0));
+        assertEquals(Status.SUCCESS, s.store(m.entry(mbx), T0));
+        assertEquals(Status.SUCCESS, s.deleteIndexEntries(mbx, List.of(new IndexDeleteRequest.Item(m.key(), m.da())),
+                T0));
+        assertEquals(List.of(dv), s.indexEntries(mbx).stream().map(IndexPacket.Entry::dv).toList());
+    }
+
+    /** N2 of the December 2026 audit. */
+    @Test
+    void aMadeUpDeletionCountsForNothing() throws Exception {
+        Bytes32 mbx = Bytes32.random(R);
+        TestPackets.Mail m = TestPackets.mail();
+        Bytes32 da = Bytes32.random(R);
+        s.store(IndexPacket.forStore(mbx, m.key(), EmailPacket.dvOf(da), ProofOfWork.NONE), T0);
+        assertEquals(Status.SUCCESS, s.deleteIndexEntries(mbx, List.of(new IndexDeleteRequest.Item(m.key(), da)), T0));
+        assertEquals(Status.SUCCESS, s.store(m.packet(), T0));
+        assertEquals(Status.SUCCESS, s.store(m.entry(mbx), T0));
+        assertEquals(Status.SUCCESS, s.deleteEmail(m.key(), m.da(), T0 + 1));
+        DeletionInfo t = (DeletionInfo) data(s.deletionQuery(m.key()));
+        assertEquals(List.of(new DeletionInfo.Entry(m.key(), m.da(), T0 + 1)), t.entries(), "the real one is kept");
+        assertEquals(Status.DUPLICATE, s.store(m.packet(), T0 + 2));
+    }
+
     @Test
     void indexIsReadNewestFirstAPageAtATime() throws Exception {
         Bytes32 mbx = Bytes32.random(R);
