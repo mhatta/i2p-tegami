@@ -62,8 +62,8 @@ Found a weakness? See [SECURITY.md](SECURITY.md).
 - **I2CP only.** Tegami connects to an existing I2P router (Java I2P or
   i2pd) and uses repliable datagrams (Datagram2). It never embeds a router.
 
-The protocol specification (draft, in Japanese) is maintained alongside this
-repository; this code is its reference implementation.
+The protocol is specified, provisionally, in [docs/spec](docs/spec/README.md);
+this code is its reference implementation.
 
 ## What it hides
 
