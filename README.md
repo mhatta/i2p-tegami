@@ -18,6 +18,9 @@ whom.
 
 ## Installing
 
+New here? [Getting started](docs/getting-started.md) goes from installing to
+the first mail, and shows how to run a node.
+
 You need a running I2P router. The files are on the
 [releases page](https://github.com/mhatta/i2p-tegami/releases); each release
 says what changed and what has to be updated together.
