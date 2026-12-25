@@ -110,6 +110,10 @@ fun SettingsScreen(model: MainViewModel, s: Status) {
                 AutoLock(model, c.store.autoLockMinutes, free)
                 LinkRow(stringResource(R.string.set_lock_now), null) { model.lockNow() }
             }
+            LinkRow(
+                stringResource(if (s.password) R.string.set_password_change else R.string.set_password_first),
+                if (s.password) null else stringResource(R.string.set_password_first_note),
+            ) { model.go(Place.Password) }
             KeepSent(model, c.store.keepSentContent, free)
             Line()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

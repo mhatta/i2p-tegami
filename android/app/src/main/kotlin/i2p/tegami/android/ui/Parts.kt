@@ -42,6 +42,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
@@ -110,11 +111,13 @@ fun Quiet(text: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun BigButton(text: String, enabled: Boolean = true, onClick: () -> Unit) {
+fun BigButton(text: String, enabled: Boolean = true, bad: Boolean = false, onClick: () -> Unit) {
+    val c = MaterialTheme.colorScheme
     Button(
         onClick,
         Modifier.fillMaxWidth().heightIn(min = 56.dp),
         enabled = enabled,
+        colors = if (bad) ButtonDefaults.buttonColors(c.error, c.onError) else ButtonDefaults.buttonColors(),
         contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
     ) { Text(text, style = MaterialTheme.typography.titleMedium) }
 }
@@ -159,6 +162,19 @@ fun BackBar(title: String, back: () -> Unit, actions: @Composable () -> Unit = {
         },
         actions = { actions() },
     )
+}
+
+/** A screen to fill in, with the way back at the top. */
+@Composable
+fun Form(title: Int, model: MainViewModel, content: @Composable ColumnScope.() -> Unit) {
+    Scaffold(topBar = { BackBar(stringResource(title), { model.back() }) }) { padding ->
+        Column(
+            Modifier.padding(padding).fillMaxSize().imePadding().verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+            content = content,
+        )
+    }
 }
 
 /** The four places at the bottom. */

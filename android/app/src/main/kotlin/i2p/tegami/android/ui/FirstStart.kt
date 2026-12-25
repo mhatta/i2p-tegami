@@ -20,6 +20,7 @@
 package i2p.tegami.android.ui
 
 import android.content.Context
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
@@ -234,7 +235,7 @@ fun PasswordScreen(model: MainViewModel) {
         BigButton(
             stringResource(if (model.working) R.string.working else R.string.password_set),
             !model.working && one.isNotEmpty() && two.isNotEmpty(),
-            ::set,
+            onClick = ::set,
         )
         TextButton({ without = true }, Modifier.fillMaxWidth(), enabled = !model.working) {
             Text(stringResource(R.string.password_none))
@@ -249,6 +250,59 @@ fun PasswordScreen(model: MainViewModel) {
                 TextButton({ without = false; model.goWithoutPassword() }) { Text(stringResource(R.string.password_none_go)) }
             },
             dismissButton = { TextButton({ without = false }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+}
+
+/** Another password for the open store, its first one, or none. */
+@Composable
+fun ChangePasswordScreen(model: MainViewModel, s: Status) {
+    val context = LocalContext.current
+    var old by remember { mutableStateOf("") } // not saveable, as above
+    var one by remember { mutableStateOf("") }
+    var two by remember { mutableStateOf("") }
+    var differs by remember { mutableStateOf(false) }
+    var without by rememberSaveable { mutableStateOf(false) }
+    val had = rememberSaveable { s.password } // it changes before the screen closes
+    fun edited() {
+        differs = false
+        model.problem = null
+    }
+    fun say(what: Int) = Toast.makeText(context, what, Toast.LENGTH_SHORT).show()
+    fun set() {
+        differs = one != two
+        if (!differs) {
+            model.changePassword(old, one) { say(R.string.password_changed) }
+        }
+    }
+    Form(if (had) R.string.set_password_change else R.string.set_password_first, model) {
+        if (had) {
+            PasswordField(old, { old = it; edited() }, stringResource(R.string.password_old), last = false)
+        }
+        PasswordField(one, { one = it; edited() }, stringResource(R.string.password_new), last = false)
+        PasswordField(two, { two = it; edited() }, stringResource(R.string.password_again), last = true, ::set)
+        if (differs) {
+            Text(stringResource(R.string.password_differs), color = MaterialTheme.colorScheme.error)
+        }
+        ProblemText(model.problem)
+        Quiet(stringResource(R.string.password_rule))
+        Quiet(stringResource(R.string.password_change_note))
+        BigButton(
+            stringResource(if (model.working) R.string.working else R.string.password_set),
+            !model.working && (!had || old.isNotEmpty()) && one.isNotEmpty() && two.isNotEmpty(),
+            onClick = ::set,
+        )
+        if (had) {
+            TextButton({ without = true }, Modifier.fillMaxWidth(), enabled = !model.working && old.isNotEmpty()) {
+                Text(stringResource(R.string.password_none))
+            }
+        }
+    }
+    if (without) {
+        Ask(
+            stringResource(R.string.password_none_title), stringResource(R.string.password_none_text),
+            stringResource(R.string.password_none_go), stringResource(R.string.cancel),
+            { without = false; model.removePassword(old) { say(R.string.password_removed) } }, { without = false },
         )
     }
 }
@@ -284,7 +338,7 @@ fun UnlockScreen(model: MainViewModel, s: Status) {
             BigButton(
                 stringResource(if (model.working) R.string.working else R.string.unlock),
                 !model.working && password.isNotEmpty(),
-                ::open,
+                onClick = ::open,
             )
         } else {
             ProblemText(model.problem)

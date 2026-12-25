@@ -17,6 +17,11 @@
     <!-- The hourly check goes on after a restart of the device -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
+    <!-- Reading a QR code; asked for only then -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+
     <!-- The router apps the first screen can open -->
     <queries>
         <package android:name="net.i2p.android" />

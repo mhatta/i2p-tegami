@@ -38,12 +38,18 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -63,7 +69,9 @@ import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import com.google.zxing.qrcode.encoder.ByteMatrix
 import com.google.zxing.qrcode.encoder.Encoder
 import i2p.tegami.android.MainViewModel
+import i2p.tegami.android.Place
 import i2p.tegami.android.R
+import i2p.tegami.client.Status
 import kotlinx.coroutines.launch
 
 /** One of the user's addresses, to give to others: as a QR code (spec 4.3: the address alone) and as text. */
@@ -116,7 +124,56 @@ fun AddressScreen(model: MainViewModel) {
                 ) { Text(stringResource(R.string.share)) }
             }
             Quiet(stringResource(R.string.address_text), Modifier.fillMaxWidth())
+            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
+                TextButton({ model.go(Place.RenameAddress) }, Modifier.weight(1f)) {
+                    Text(stringResource(R.string.contact_rename))
+                }
+                TextButton({ model.go(Place.DeleteAddress) }, Modifier.weight(1f)) {
+                    Text(stringResource(R.string.address_delete), color = MaterialTheme.colorScheme.error)
+                }
+            }
         }
+    }
+}
+
+@Composable
+fun RenameAddressScreen(model: MainViewModel) {
+    val mine = model.currentIdentity ?: return
+    var name by rememberSaveable { mutableStateOf(mine.name) }
+    Form(R.string.address_rename, model) {
+        OutlinedTextField(
+            name, { name = it.take(64); model.problem = null }, Modifier.fillMaxWidth(),
+            label = { Text(stringResource(R.string.identity_name)) },
+            supportingText = { Text(stringResource(R.string.address_rename_note)) },
+            singleLine = true,
+        )
+        ProblemText(model.problem)
+        BigButton(stringResource(R.string.contact_save), !model.working && name.isNotBlank()) { model.renameAddress(name) }
+    }
+}
+
+@Composable
+fun DeleteAddressScreen(model: MainViewModel, s: Status) {
+    val mine = model.currentIdentity ?: return
+    var password by remember { mutableStateOf("") } // not saveable: it does not go into the state the system keeps
+    fun delete() {
+        model.deleteAddress(password)
+        password = ""
+    }
+    Form(R.string.address_delete, model) {
+        Text(stringResource(R.string.address_delete_title, mine.name), style = MaterialTheme.typography.titleLarge)
+        SelectionContainer {
+            Text(mine.mailAddress, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodyMedium)
+        }
+        Text(stringResource(R.string.address_delete_text))
+        if (s.password) {
+            PasswordField(password, { password = it; model.problem = null }, stringResource(R.string.password), last = true)
+        }
+        ProblemText(model.problem)
+        BigButton(
+            stringResource(if (model.working) R.string.working else R.string.address_delete),
+            !model.working && (!s.password || password.isNotEmpty()), bad = true, onClick = ::delete,
+        )
     }
 }
 

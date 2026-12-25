@@ -60,6 +60,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import i2p.tegami.android.Draft
 import i2p.tegami.android.MainViewModel
+import i2p.tegami.android.Place
 import i2p.tegami.android.R
 import i2p.tegami.client.Mime
 
@@ -172,12 +173,15 @@ private fun To(model: MainViewModel, d: Draft) {
                     },
                 )
             },
-            trailingIcon = if (model.contacts.isEmpty()) {
-                null
-            } else {
-                {
-                    IconButton({ open = true }) {
-                        Icon(painterResource(R.drawable.ic_contacts), stringResource(R.string.contacts))
+            trailingIcon = {
+                Row {
+                    if (model.contacts.isNotEmpty()) {
+                        IconButton({ open = true }) {
+                            Icon(painterResource(R.drawable.ic_contacts), stringResource(R.string.contacts))
+                        }
+                    }
+                    IconButton({ model.go(Place.Scan(forDraft = true)) }) {
+                        Icon(painterResource(R.drawable.ic_scan), stringResource(R.string.scan))
                     }
                 }
             },

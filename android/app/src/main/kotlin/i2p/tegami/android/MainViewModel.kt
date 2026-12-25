@@ -86,6 +86,12 @@ sealed interface Place {
     data object Privacy : Place
     data object Address : Place
     data object NewIdentity : Place
+    data object RenameAddress : Place
+    data object DeleteAddress : Place
+    data object Password : Place
+
+    /** Reading a QR code: the recipient of the draft, or a new contact, whose [name] may be typed already. */
+    data class Scan(val forDraft: Boolean, val name: String = "") : Place
 }
 
 /** A sent mail and the name of the contact it went to, or null. */
@@ -314,6 +320,9 @@ class MainViewModel(
             contacts = r.contacts
             mails = r.mails
             offerNotices = r.offerNotices
+            r.address?.let { a -> // the address it was to go out from may be deleted
+                draft = draft?.let { d -> if (r.ids.any { it.address == d.from }) d else d.copy(from = a) }
+            }
             r.sent?.let { sent = it }
             r.choices?.let { choices = it }
         } catch (e: ClientException) {
@@ -392,6 +401,27 @@ class MainViewModel(
         client.setAutoLockMinutes(0) // there is nothing to unlock it with
     }
 
+    /** Gives the store another password, or its first one. */
+    fun changePassword(old: String, new: String, done: () -> Unit) = act(after = { back(); done() }) {
+        val had = client.status().password
+        wiping(old) { o -> wiping(new) { client.changePassword(o, it) } }
+        if (!had) {
+            host.deviceKey.forget()
+            client.setAutoLockMinutes(TegamiClient.AUTO_LOCK_DEFAULT_MINUTES)
+        }
+    }
+
+    fun removePassword(old: String, done: () -> Unit) = act(after = { back(); done() }) {
+        wiping(old) { client.checkPassword(it) }
+        val key = host.deviceKey.create() // first: the store must not have a key that is kept nowhere
+        try {
+            wiping(old) { client.removePassword(it, key) }
+        } finally {
+            key.fill(0)
+        }
+        client.setAutoLockMinutes(0) // there is nothing to unlock it with
+    }
+
     fun unlock(password: String) = act { wiping(password) { client.unlock(it) } }
 
     private inline fun wiping(password: String, block: (ByteArray) -> Unit) {
@@ -415,6 +445,20 @@ class MainViewModel(
 
     fun createIdentity(name: String) = act(after = { go(Place.Inbox) }) {
         current = client.createIdentity(name.trim()).address().toString()
+    }
+
+    fun renameAddress(name: String) {
+        val address = current ?: return
+        act(after = { back() }) { client.renameIdentity(address, name.trim()) }
+    }
+
+    /** Deletes the address shown, with its keys and the mail it received. */
+    fun deleteAddress(password: String) {
+        val address = current ?: return
+        act(after = { go(Place.Inbox) }) {
+            wiping(password) { client.deleteIdentity(address, it) }
+            current = null
+        }
     }
 
     fun show(address: String) {
@@ -488,6 +532,19 @@ class MainViewModel(
             }
         },
     ) { client.putContact(name, address) }
+
+    /** An address was read from a QR code. */
+    fun scanned(address: String) {
+        val at = place as? Place.Scan ?: return // read twice
+        if (at.forDraft) {
+            draft = draft?.copy(to = "$address@tegami")
+            back()
+        } else {
+            val name = contacts.find { it.address == address }?.name ?: at.name
+            way = way.dropLastWhile { it is Place.Scan || it is Place.Contact } + Place.Contact(address, name)
+            arrived()
+        }
+    }
 
     fun deleteContact(address: String) = act { client.deleteContact(address) }
 

@@ -50,6 +50,11 @@ class DeviceKey(
         return mk
     }
 
+    /** The store has a password now. */
+    fun forget() {
+        file.delete()
+    }
+
     /** The master key. The caller wipes it. */
     @Throws(IOException::class)
     fun read(): ByteArray {

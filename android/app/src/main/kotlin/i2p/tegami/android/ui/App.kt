@@ -72,6 +72,10 @@ fun App(model: MainViewModel) {
                     Place.Privacy -> PrivacyScreen(model, s)
                     Place.Address -> AddressScreen(model)
                     Place.NewIdentity -> NewIdentityScreen(model, back = { model.back() })
+                    Place.RenameAddress -> RenameAddressScreen(model)
+                    Place.DeleteAddress -> DeleteAddressScreen(model, s)
+                    Place.Password -> ChangePasswordScreen(model, s)
+                    is Place.Scan -> ScanScreen(model)
                 }
                 model.waitingDraft?.let { WaitingDraftDialog(model) }
             }

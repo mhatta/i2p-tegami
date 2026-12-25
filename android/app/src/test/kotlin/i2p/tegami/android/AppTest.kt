@@ -341,6 +341,156 @@ class AppTest {
         see(text(R.string.unlock_title))
     }
 
+    @Test
+    fun renamingAndDeletingAnAddress() {
+        val r = ready()
+        r.friend.send(r.hayashi, r.me, "件名", "本文", listOf(), true)
+        assertTrue(scheduler.runUntil({ !r.friend.sending() }, 7_200_000))
+        app.check()
+        assertTrue(scheduler.runUntil({ !app.checking() }, 7_200_000))
+        val other = app.createIdentity("仕事用").address().toString()
+        val model = show(r.host)
+        see("件名")
+        assertEquals(r.me, model.current)
+        model.write()
+        model.edit(model.draft!!.copy(text = "書きかけ"))
+        model.back()
+
+        model.go(Place.Address)
+        see(text(R.string.address_text))
+        tap(R.string.contact_rename)
+        see(text(R.string.address_rename_note))
+        typeInto(R.string.identity_name, "　家族用 ")
+        picture("50-rename")
+        tap(R.string.contact_save)
+        see("家族用")
+        assertEquals("家族用", app.identity(r.me).name())
+
+        tap(R.string.address_delete)
+        see(text(R.string.address_delete_title, "家族用"))
+        button(R.string.address_delete).assertIsNotEnabled()
+        typeInto(R.string.password, "wrong horse")
+        picture("51-delete-address")
+        tap(R.string.address_delete)
+        see(text(R.string.error_password_wrong))
+        assertEquals(2, app.identities().size)
+        typeInto(R.string.password, "correct horse")
+        tap(R.string.address_delete)
+        see(text(R.string.inbox_empty))
+        assertEquals(listOf(other), app.identities().map { it.address().toString() })
+        assertEquals(other, model.current)
+        assertEquals("what is being written goes out from one that is there", other, model.draft!!.from)
+
+        // the last one: a new one has to be made
+        model.go(Place.DeleteAddress)
+        typeInto(R.string.password, "correct horse")
+        tap(R.string.address_delete)
+        see(text(R.string.identity_title))
+        ui.onNodeWithText(text(R.string.identity_name)).performTextInput("また")
+        tap(R.string.identity_make)
+        see(text(R.string.inbox_empty))
+        assertEquals("また", app.identities().single().name())
+        assertEquals(app.identities().single().address().toString(), model.draft!!.from)
+    }
+
+    @Test
+    fun changingThePassword() {
+        val r = ready()
+        val model = show(r.host)
+        see(text(R.string.inbox_empty))
+        tab(R.string.settings)
+        see(text(R.string.set_check))
+        ui.onNodeWithText(text(R.string.set_password_change)).performScrollTo().performClick()
+        see(text(R.string.password_change_note))
+        typeInto(R.string.password_old, "wrong horse")
+        typeInto(R.string.password_new, "battery staple")
+        typeInto(R.string.password_again, "battery staples")
+        tap(R.string.password_set)
+        see(text(R.string.password_differs))
+        typeInto(R.string.password_again, "battery staple")
+        tap(R.string.password_set)
+        see(text(R.string.error_password_wrong))
+        picture("52-password")
+        typeInto(R.string.password_old, "correct horse")
+        tap(R.string.password_set)
+        see(text(R.string.set_check))
+        app.lock()
+        app.unlock("battery staple".toByteArray())
+
+        // none
+        ui.onNodeWithText(text(R.string.set_password_change)).performScrollTo().performClick()
+        see(text(R.string.password_change_note))
+        typeInto(R.string.password_old, "battery staple")
+        tap(R.string.password_none)
+        see(text(R.string.password_none_text))
+        tap(R.string.password_none_go)
+        see(text(R.string.set_check))
+        assertFalse(app.status().password)
+        ui.onNodeWithText(text(R.string.set_lock_now)).assertDoesNotExist()
+        app.lock() // the app opens it by itself
+        ui.waitUntil(20_000) {
+            ui.mainClock.advanceTimeBy(500)
+            app.status().unlocked
+        }
+        settle()
+        assertTrue(File(dir, "device.key").exists())
+
+        // one again
+        tab(R.string.settings)
+        ui.onNodeWithText(text(R.string.set_password_first)).performScrollTo().performClick()
+        see(text(R.string.password_change_note))
+        ui.onNodeWithText(text(R.string.password_old)).assertDoesNotExist()
+        typeInto(R.string.password_new, "correct horse")
+        typeInto(R.string.password_again, "correct horse")
+        tap(R.string.password_set)
+        see(text(R.string.set_check))
+        assertTrue(app.status().password)
+        assertEquals(TegamiClient.AUTO_LOCK_DEFAULT_MINUTES, app.settings().autoLockMinutes())
+        assertFalse("it would open nothing", File(dir, "device.key").exists())
+    }
+
+    @Test
+    fun readingAnAddressFromACode() {
+        val r = ready()
+        val model = show(r.host)
+        see(text(R.string.inbox_empty))
+        tab(R.string.contacts)
+        tap(R.string.contact_new)
+        typeInto(R.string.identity_name, "林 拓也")
+        tap(R.string.scan)
+        see(text(R.string.scan_allow_text)) // no permission yet
+        picture("53-scan")
+        model.scanned(r.hayashi)
+        model.scanned(r.hayashi) // the camera sees it more than once
+        see(r.hayashi)
+        ui.onNodeWithText("林 拓也").assertExists()
+        picture("54-scanned")
+        tap(R.string.contact_save)
+        see("林 拓也")
+        assertEquals(r.hayashi, app.contacts().single().address)
+        assertEquals(Place.Contacts, model.place)
+
+        // known already: the name is there
+        tap(R.string.contact_new)
+        tap(R.string.scan)
+        model.scanned(r.hayashi)
+        see(text(R.string.contact_rename))
+        ui.onNodeWithText("林 拓也").assertExists()
+
+        // the recipient
+        model.go(Place.Inbox)
+        model.write()
+        model.edit(model.draft!!.copy(text = "本文"))
+        settle()
+        ui.onNodeWithContentDescription(text(R.string.scan)).performClick()
+        see(text(R.string.scan_picture))
+        model.scanned(r.hayashi)
+        see("林 拓也")
+        assertEquals("${r.hayashi}@tegami", model.draft!!.to)
+        assertEquals("本文", model.draft!!.text)
+        picture("55-to")
+    }
+
     /** What [CheckJob] does while nobody looks. */
     @Test
     fun mailArrivesWhileNobodyLooks() {

@@ -196,6 +196,26 @@
     <string name="error_large_first">最初のメールには大きすぎます。相手から署名付きのメールが届くまで、添付は合わせて約%1$d KiBまでです</string>
     <string name="error_large_anonymous">匿名のメールには大きすぎます。添付は合わせて約%1$d KiBまでです</string>
     <string name="error_not_kept">本文を残していないため、再送できません</string>
+    <string name="address_rename">アドレスの名前を変える</string>
+    <string name="address_rename_note">これから署名して送るメールに付きます。</string>
+    <string name="address_delete">アドレスを削除</string>
+    <string name="address_delete_title">「%1$s」を削除しますか</string>
+    <string name="address_delete_text">このアドレスの鍵と、受け取ったメールをすべて、この端末から削除します。元には戻せません。しばらくの間、ほかの人はこのアドレスあてにメールを送れますが、だれも読めず、相手にもそのことは伝わりません。送ったメールの控えは残ります。</string>
+    <string name="set_password_change">パスワードを変える</string>
+    <string name="set_password_first">パスワードを設定する</string>
+    <string name="set_password_first_note">いまは、この端末のロックを解除できる人なら、だれでもメールを読めます。</string>
+    <string name="password_old">いまのパスワード</string>
+    <string name="password_new">新しいパスワード</string>
+    <string name="password_change_note">端末の中のメールをすべて暗号化し直します。メールが多いと時間がかかります。</string>
+    <string name="password_changed">新しいパスワードを設定しました</string>
+    <string name="password_removed">パスワードをなくしました</string>
+    <string name="scan">QRコードを読み取る</string>
+    <string name="scan_text">カメラをQRコードに向けてください。映ったものを保存したり送ったりはしません。</string>
+    <string name="scan_allow_text">QRコードを読み取るには、カメラを使います。映ったものを保存したり送ったりはしません。</string>
+    <string name="scan_allow">カメラを許可する</string>
+    <string name="scan_picture">画像から読み取る</string>
+    <string name="scan_none">画像の中にQRコードが見つかりませんでした</string>
+    <string name="scan_no_camera">カメラを使えません</string>
     <plurals name="notice_mail">
         <item quantity="other">新着メール（未読%1$d通）</item>
     </plurals>

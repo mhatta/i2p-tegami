@@ -37,7 +37,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -49,6 +51,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
@@ -142,6 +145,10 @@ fun ContactScreen(model: MainViewModel, at: Place.Contact) {
                 singleLine = true,
             )
             if (at.address == null) {
+                OutlinedButton({ model.go(Place.Scan(forDraft = false, name)) }, Modifier.fillMaxWidth()) {
+                    Icon(painterResource(R.drawable.ic_scan), null)
+                    Text(stringResource(R.string.scan), Modifier.padding(start = 12.dp))
+                }
                 OutlinedTextField(
                     typed, { t -> typed = t.filterNot { it.isWhitespace() }; model.problem = null }, Modifier.fillMaxWidth(),
                     label = { Text(stringResource(R.string.address)) },
