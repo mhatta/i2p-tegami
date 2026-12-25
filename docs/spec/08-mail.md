@@ -24,7 +24,9 @@ and MUST have removed any such header that came with the mail.
 ## 8.2. Sending
 
 1. Get the recipient's key bundle: one kept for at most 24 hours, or from the DHT.
-   Check it as in [3.2](03-identities.md#32-key-bundles).
+   Check it as in [3.2](03-identities.md#32-key-bundles). If the DHT returns none,
+   or one with a smaller `FROM`, a sender SHOULD go on with the one it has until
+   `UNTIL`.
 2. Take the private mailbox, if the mail is signed and the recipient gave one
    (8.4); else the public one. Its epoch is the current one.
 3. Filter the headers, compress, split and seal, each fragment on its own.

@@ -212,6 +212,39 @@ class HostileNodesTest {
         assertEquals(1, net.await(bob.poll(b)).size());
     }
 
+    /** Whoever holds the nodes around BKEY hides the bundle, or shows an old one. */
+    @Test
+    void aHiddenBundleDoesNotStopCorrespondents() throws Exception {
+        boolean[] hidden = {false};
+        KeyBundle[] shown = {null};
+        MailClient alice = client("alice", 0, n -> new Net(n) {
+            @Override
+            public CompletableFuture<Optional<KeyBundle>> retrieveBundle(Bytes32 bkey) {
+                return hidden[0] ? CompletableFuture.completedFuture(Optional.ofNullable(shown[0]))
+                        : n.retrieveBundle(bkey);
+            }
+        });
+        MailClient bob = net.client(tmp.resolve("bob"), 1);
+        Identity a = alice.createIdentity("Alice");
+        Identity b = bob.createIdentity("Bob");
+        net.await(bob.publishBundle(b));
+        net.await(alice.send(a, b.address(), mail("one"), true));
+        hidden[0] = true;
+        net.run(3 * 86_400_000L);
+        net.await(alice.send(a, b.address(), mail("two"), true));
+        long now = net.scheduler.now();
+        shown[0] = KeyBundle.create(b.signingKey(), b.newestKey().publicKey(), now - 20 * 86_400_000L,
+                now + 86_400_000L, 0, MailNet.R);
+        net.await(alice.send(a, b.address(), mail("three"), true));
+        assertTrue(shown[0].from() < alice.contact(a, b.address()).bundle.from(), "the newer one is kept");
+        assertEquals(3, net.await(bob.poll(b)).size(), "also what came days before the first poll");
+
+        // but not beyond its validity
+        shown[0] = null;
+        net.run(28 * 86_400_000L);
+        assertNotNull(net.failure(alice.send(a, b.address(), mail("four"), true)));
+    }
+
     @Test
     void aBundleCannotAskForEndlessWork() throws Exception {
         MailClient mallory = net.client(tmp.resolve("mallory"), 1);

@@ -355,26 +355,47 @@ public final class MailClient implements AutoCloseable {
         return f;
     }
 
-    /** The recipient's bundle: cached if valid and fresh, else fetched and verified (spec 9.2, 4.3). */
+    /**
+     * The recipient's bundle: the one at hand if valid and fresh, else the one
+     * the DHT returns, checked (spec 8.2). If the DHT has none, or only an
+     * older one, the one at hand serves until it runs out: whoever holds the
+     * nodes around the bundle's key could otherwise keep all from writing to
+     * its owner.
+     */
     private CompletableFuture<KeyBundle> bundleFor(Identity from, Address to) {
-        long now = scheduler.now();
+        KeyBundle known;
         synchronized (this) {
             Contact c = from == null ? null : account(from).contacts.get(to);
-            if (c != null && c.bundle != null && c.bundle.isUsableAt(now)
-                    && now - c.bundleFetched <= config.bundleMaxAge().toMillis()) {
-                return CompletableFuture.completedFuture(c.bundle);
+            long now = scheduler.now();
+            known = c != null && c.bundle != null && c.bundle.isUsableAt(now) ? c.bundle : null;
+            if (known != null && now - c.bundleFetched <= config.bundleMaxAge().toMillis()) {
+                return CompletableFuture.completedFuture(known);
             }
         }
-        return dht.retrieveBundle(KeyBundle.bkey(to.hash())).thenApply(found -> {
-            KeyBundle b = found.orElseThrow(() -> new CompletionException(
-                    new MailException("no key bundle found for " + to)));
+        return dht.retrieveBundle(KeyBundle.bkey(to.hash())).handle((found, err) -> {
+            KeyBundle b;
             try {
-                b.verifyFor(to);
-            } catch (InvalidPacketException e) {
-                throw new CompletionException(new MailException("bad key bundle for " + to, e));
+                if (err != null) {
+                    throw new MailException("no key bundle found for " + to, err);
+                }
+                b = found.orElseThrow(() -> new MailException("no key bundle found for " + to));
+                try {
+                    b.verifyFor(to);
+                } catch (InvalidPacketException e) {
+                    throw new MailException("bad key bundle for " + to, e);
+                }
+                if (!b.isUsableAt(scheduler.now())) {
+                    throw new MailException("the key bundle of " + to + " is not valid now");
+                }
+            } catch (MailException e) {
+                if (known != null && known.isUsableAt(scheduler.now())) {
+                    LOG.log(Level.INFO, "the DHT returned no usable key bundle; using the one at hand");
+                    return known;
+                }
+                throw new CompletionException(e);
             }
-            if (!b.isUsableAt(scheduler.now())) {
-                throw new CompletionException(new MailException("the key bundle of " + to + " is not valid now"));
+            if (known != null && known.supersedes(b)) {
+                return known;
             }
             if (from != null) {
                 synchronized (this) {
@@ -420,7 +441,9 @@ public final class MailClient implements AutoCloseable {
             MailState.Account acc = account(id);
             acc.handled.values().removeIf(t -> t + config.retention().toMillis() <= now);
             dropStalePending(id, now);
-            boxes.add(new Box(id.ah(), true, acc.lastEpoch.getOrDefault(id.ah(), current - 1)));
+            // never read before: mail can have come since the identity was made
+            long made = id.keys().stream().mapToLong(k -> Protocol.epoch(k.from())).min().orElse(current);
+            boxes.add(new Box(id.ah(), true, acc.lastEpoch.getOrDefault(id.ah(), made - 1)));
             for (Contact c : acc.contacts.values()) {
                 if (c.watchesMyPair(config, now)) {
                     boxes.add(new Box(c.myPair, false, acc.lastEpoch.getOrDefault(c.myPair, c.myPairFrom - 1)));
