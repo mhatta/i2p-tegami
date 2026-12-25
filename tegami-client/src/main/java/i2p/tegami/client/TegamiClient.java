@@ -1143,7 +1143,7 @@ public final class TegamiClient implements AutoCloseable {
         synchronized (this) {
             sending = m.send(from, rcpt, message, signed);
             if (sending.isCompletedExceptionally()) {
-                refuseAtOnce(sending);
+                refuseAtOnce(sending, signed);
             }
             rec.put("time", scheduler.now());
             rec.put("status", "sending");
@@ -1169,7 +1169,7 @@ public final class TegamiClient implements AutoCloseable {
      * A send that failed before it started because the message does not fit
      * its mailbox: an error for the request, no sent record.
      */
-    private void refuseAtOnce(CompletableFuture<MailClient.SendResult> sending) {
+    private void refuseAtOnce(CompletableFuture<MailClient.SendResult> sending, boolean signed) {
         Throwable c;
         try {
             sending.join();
@@ -1180,7 +1180,9 @@ public final class TegamiClient implements AutoCloseable {
         if (c instanceof MessageTooLargeException t) {
             if (t.allowed() == config.params().pubMaxFragments()) {
                 throw new ClientException(Reason.TOO_LARGE_FIRST_MAIL, approxKib(t.allowed()),
-                        "Too large for a first mail to this address (" + t.needed() + " fragments, at most "
+                        !signed ? "Too large for anonymous mail (" + t.needed() + " fragments, at most " + t.allowed()
+                        + ", about " + approxKib(t.allowed()) + " KiB)."
+                        : "Too large for a first mail to this address (" + t.needed() + " fragments, at most "
                         + t.allowed() + ", about " + approxKib(t.allowed())
                         + " KiB). Once they have written to you with a signed mail, you can send up to "
                         + approxMib(config.params().maxFragments()) + " MiB.");

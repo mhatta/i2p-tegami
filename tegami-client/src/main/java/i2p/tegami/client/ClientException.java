@@ -53,7 +53,7 @@ public final class ClientException extends RuntimeException {
         CONTENT_NOT_KEPT,
         /** {@link ClientException#detail} is about how many KiB of attachments fit. */
         TOO_LARGE,
-        /** As {@link #TOO_LARGE}, but more fits once the recipient has written a signed mail. */
+        /** As {@link #TOO_LARGE}; more fits in signed mail once the recipient has written a signed mail. */
         TOO_LARGE_FIRST_MAIL,
         BAD_SETTING
     }

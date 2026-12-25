@@ -49,7 +49,7 @@ class HeaderFilterTest {
                 + "X-Mailer: Thunderbird\nSubject: long\n subject\nContent-Type: text/plain;\n charset=utf-8\n"
                 + "Date: Tue, 15 Dec 2026 10:17:42 +0900\nMessage-ID: <abc@host>\nUser-Agent: x\n\nHello\n");
         Bytes32 msid = Bytes32.random(R);
-        HeaderFilter.Message m = HeaderFilter.parse(HeaderFilter.outgoing(raw, msid, NOW));
+        HeaderFilter.Message m = HeaderFilter.parse(HeaderFilter.outgoing(raw, msid, NOW, true));
         assertEquals("Alice <alice@example>", m.get("From"));
         assertEquals("long subject", m.get("Subject"));
         assertEquals("text/plain; charset=utf-8", m.get("Content-Type"));
@@ -65,7 +65,7 @@ class HeaderFilterTest {
 
     @Test
     void missingOrOddDateBecomesTheSendingMinute() {
-        String d = HeaderFilter.parse(HeaderFilter.outgoing(mail("Subject: x\n\nbody"), Bytes32.random(R), NOW))
+        String d = HeaderFilter.parse(HeaderFilter.outgoing(mail("Subject: x\n\nbody"), Bytes32.random(R), NOW, true))
                 .get("Date");
         assertEquals(HeaderFilter.formatDate(null, NOW), d);
         assertTrue(d.endsWith(":00 +0000"));
@@ -123,7 +123,7 @@ class HeaderFilterTest {
     @Test
     void nonAsciiBytesPassUnchanged() {
         byte[] subject = "Subject: 件名\r\n\r\n本文".getBytes(StandardCharsets.UTF_8);
-        byte[] out = HeaderFilter.outgoing(subject, Bytes32.random(R), NOW);
+        byte[] out = HeaderFilter.outgoing(subject, Bytes32.random(R), NOW, true);
         String s = new String(out, StandardCharsets.UTF_8);
         assertTrue(s.contains("Subject: 件名\r\n"));
         assertTrue(s.endsWith("\r\n\r\n本文"));

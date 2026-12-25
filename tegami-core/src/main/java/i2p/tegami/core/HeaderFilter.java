@@ -44,7 +44,10 @@ import i2p.tegami.protocol.Bytes32;
  * {@code Date}, {@code Message-ID}, {@code In-Reply-To}, {@code References},
  * {@code MIME-Version} and {@code Content-*} are kept; {@code Bcc} always
  * goes. {@code Date} is cut to the minute and given in {@code +0000};
- * {@code Message-ID} becomes {@code <Base32(MSID)@tegami>}.
+ * {@code Message-ID} becomes {@code <Base32(MSID)@tegami>}. An unsigned
+ * mail is anonymous, so {@code From} goes too, and so do
+ * {@code In-Reply-To} and {@code References}: they name mail that only the
+ * sender has.
  *
  * <p>Incoming: the same list is applied again, so a sender cannot plant
  * other headers. For a signed mail the address in {@code From} is replaced
@@ -174,15 +177,23 @@ public final class HeaderFilter {
         return out;
     }
 
-    /** Prepares a message for sending (spec 7.6). */
-    public static byte[] outgoing(byte[] raw, Bytes32 msid, long nowMillis) {
+    /** What an unsigned mail leaves out: it would tell who sent it. */
+    private static final Set<String> TELLS_SENDER = Set.of("from", "in-reply-to", "references");
+
+    /**
+     * Prepares a message for sending (spec 7.6).
+     *
+     * @param signed whether the mail is signed; one that is not says nothing of its sender
+     */
+    public static byte[] outgoing(byte[] raw, Bytes32 msid, long nowMillis, boolean signed) {
         Message m = parse(raw);
         List<String[]> fields = new ArrayList<>();
         String date = null;
         for (String[] f : keepAllowed(m.fields())) {
             if (f[0].equalsIgnoreCase("date")) {
                 date = f[1];
-            } else if (!f[0].equalsIgnoreCase("message-id")) {
+            } else if (!f[0].equalsIgnoreCase("message-id")
+                    && (signed || !TELLS_SENDER.contains(f[0].toLowerCase(Locale.ROOT)))) {
                 fields.add(f);
             }
         }

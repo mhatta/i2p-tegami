@@ -66,7 +66,9 @@ import i2p.tegami.transport.Scheduler;
  * each with retries at growing intervals. Mail goes to the recipient's
  * private mailbox if they gave us one recently, otherwise to the public one
  * with the proof of work their bundle asks for. A signed mail offers the
- * recipient a private mailbox for replies (PAIR).
+ * recipient a private mailbox for replies (PAIR). An unsigned mail is
+ * anonymous: it always goes to the public mailbox, since a private one
+ * belongs to a single correspondent and would tell who is writing.
  *
  * <p><b>Receiving</b> (9.4): for the public mailbox and each private one
  * still watched, every epoch from the last one read (but at least the
@@ -89,11 +91,19 @@ public final class MailClient implements AutoCloseable {
     static final int PARALLEL_FRAGMENTS = 4;
 
     /**
-     * How long after its {@code TIME} an Index entry's Email packet may still
-     * be on its way. The sender stores the packet before the entry, so one
-     * missing past this is junk (or lost), and the entry is passed over.
+     * How long an Index entry's Email packet is looked for after it was first
+     * not found, by this client's own clock: the entry's {@code TIME} comes
+     * from a storage node. The sender stores the packet before the entry, so
+     * one missing past this is junk (or lost), and the entry is passed over.
      */
     static final long MISSING_GRACE_MILLIS = 86_400_000L;
+
+    /**
+     * The most proof of work a sender does for one fragment, in bits: about
+     * a second. A bundle can ask for up to 255, which would keep the node
+     * busy for ever; mail to one that asks for more is refused.
+     */
+    static final int MAX_POW = 20;
 
     private final MailNetwork dht;
     private final Scheduler scheduler;
@@ -104,8 +114,14 @@ public final class MailClient implements AutoCloseable {
     private final MailState state;
     private final Map<String, Scheduler.Cancellable> timers = new HashMap<>();
     private boolean closed;
+    /** Index entries whose Email packet was not found, by KEY; not kept over a restart. */
+    private final Map<Bytes32, Missing> missing = new java.util.LinkedHashMap<>();
+    static final int MAX_MISSING = 20_000;
 
-    /** What a send did. */
+    /** When an Email packet was first looked for in vain, how often, and when to look again. */
+    private record Missing(long since, int tries, long next) {
+    }
+
     /**
      * A sent mail: its MSID, how many fragments, whether it went to a private
      * mailbox, and each fragment's KEY and DV, with which the sender can see
@@ -239,7 +255,7 @@ public final class MailClient implements AutoCloseable {
         long now = scheduler.now();
         long epoch = Protocol.epoch(now);
         synchronized (this) {
-            Contact c = from == null ? null : account(from).contact(to);
+            Contact c = signed ? account(from).contact(to) : null;
             priv = c != null && c.usesPrivateMailbox(config, now);
             mbx = priv ? Mailboxes.pair(c.theirPair, epoch) : Mailboxes.pub(Bytes32.of(to.hash()), epoch);
             Bytes32 pair = null;
@@ -248,7 +264,7 @@ public final class MailClient implements AutoCloseable {
                 pair = c.myPair == null ? Bytes32.random(random) : c.myPair;
                 pairFrom = c.myPair == null ? epoch : c.myPairFrom;
             }
-            byte[] filtered = HeaderFilter.outgoing(message, msid, now);
+            byte[] filtered = HeaderFilter.outgoing(message, msid, now, signed);
             try {
                 fragments = MessageCodec.encode(filtered, msid, Bytes32.of(to.hash()),
                         signed ? from.signingKey() : null, pair, pairFrom, params,
@@ -267,6 +283,10 @@ public final class MailClient implements AutoCloseable {
         List<Bytes32[]> sent = new ArrayList<>();
         return bundleFor(from, to).thenCompose(bundle -> {
             int pow = p ? config.powFloor() : Math.max(bundle.pow(), config.powFloor());
+            if (pow > Math.max(MAX_POW, config.powFloor())) {
+                return Futures.failed(new MailException(to + " asks for more proof of work than this program does ("
+                        + pow + " bits, at most " + MAX_POW + ")"));
+            }
             // a few fragments at a time: faster than one by one, without a burst
             CompletableFuture<Void> chain = CompletableFuture.completedFuture(null);
             for (int i = 0; i < fragments.size(); i += PARALLEL_FRAGMENTS) {
@@ -472,6 +492,10 @@ public final class MailClient implements AutoCloseable {
                     if (pub && e.pow().difficulty() < id.pow()) {
                         continue; // spec 8.4: not enough work for the public mailbox
                     }
+                    Missing m = missing.get(e.key());
+                    if (m != null && scheduler.now() < m.next()) {
+                        continue; // looked for not long ago
+                    }
                     todo.add(e);
                 }
             }
@@ -487,7 +511,7 @@ public final class MailClient implements AutoCloseable {
                 CompletableFuture<Void> chain = CompletableFuture.completedFuture(null);
                 for (int i = lane; i < todo.size(); i += PARALLEL_FRAGMENTS) {
                     IndexPacket.Entry e = todo.get(i);
-                    chain = chain.thenCompose(v -> fetch(id, e, got, del)).thenAccept(ok -> {
+                    chain = chain.thenCompose(v -> fetch(id, e, pub, got, del)).thenAccept(ok -> {
                         synchronized (progress) {
                             progress[0] |= ok;
                         }
@@ -684,12 +708,12 @@ public final class MailClient implements AutoCloseable {
      *
      * @return whether the entry was dealt with (opened or found not to be ours)
      */
-    private CompletableFuture<Boolean> fetch(Identity id, IndexPacket.Entry entry, List<ReceivedMessage> got,
-            Deletions del) {
+    private CompletableFuture<Boolean> fetch(Identity id, IndexPacket.Entry entry, boolean pub,
+            List<ReceivedMessage> got, Deletions del) {
         return dht.retrieveEmailAt(entry.key()).thenCompose(located -> {
             if (!located.value().isPresent()) {
-                if (scheduler.now() - entry.time() < MISSING_GRACE_MILLIS) {
-                    return CompletableFuture.completedFuture(false); // perhaps later
+                if (perhapsLater(entry.key())) {
+                    return CompletableFuture.completedFuture(false);
                 }
                 // its packet never came: not ours to wait for, and an entry
                 // cannot be deleted without its DA, so remember it as handled
@@ -711,6 +735,13 @@ public final class MailClient implements AutoCloseable {
                     save();
                     return CompletableFuture.completedFuture(true);
                 }
+                missing.remove(entry.key());
+                if (pub && f.nfr() > params.pubMaxFragments()) {
+                    // spec 7.2: more than a public mailbox takes; anyone can write there, so nothing is kept
+                    acc.handled.put(entry.key(), scheduler.now());
+                    save();
+                    return CompletableFuture.completedFuture(true);
+                }
                 try {
                     store.write(pendingName(id, f.msid(), f.frid()), f.encode(params.fragmentSize()));
                 } catch (IOException ex) {
@@ -724,6 +755,28 @@ public final class MailClient implements AutoCloseable {
             assemble(id, f.msid(), f.nfr(), got);
             return CompletableFuture.completedFuture(true);
         });
+    }
+
+    /**
+     * Notes that an Email packet was not found, and tells whether to look
+     * again: at the next poll, then at growing intervals for
+     * {@link #MISSING_GRACE_MILLIS}, so that entries without a packet, which
+     * anyone can make, do not cost a lookup each at every poll.
+     */
+    private synchronized boolean perhapsLater(Bytes32 key) {
+        long now = scheduler.now();
+        Missing m = missing.remove(key);
+        int tries = m == null ? 1 : m.tries() + 1;
+        long since = m == null ? now : m.since();
+        if (now - since >= MISSING_GRACE_MILLIS) {
+            return false;
+        }
+        if (missing.size() >= MAX_MISSING) {
+            missing.remove(missing.keySet().iterator().next());
+        }
+        long wait = tries < 2 ? 0 : Math.min(6 * 3_600_000L, 600_000L << Math.min(tries - 2, 10));
+        missing.put(key, new Missing(since, tries, now + wait));
+        return true;
     }
 
     private static String owner(Identity id) {
