@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pow_title">Tegami: work</string>
+    <string name="pow_text">Measures how fast this device does proof of work, for 15 seconds. Nothing is sent.</string>
+    <string name="pow_start">Measure</string>
+    <string name="pow_running">Measuring…</string>
+    <string name="pow_share">Share the result</string>
+</resources>
