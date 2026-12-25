@@ -11,7 +11,9 @@ unless told not to; storage nodes then see which node reads which mailbox.
 make enough of them to surround a DHT key: a public mailbox can be computed for
 days to come, and a key bundle's place never changes. Such a person can drop
 or hide mail, though not read or forge it. The sibling list and parallel requests
-help only against a few such nodes.
+help only against a few such nodes. For now the built-in nodes keep a copy of
+everything ([6.8](06-dht.md#68-anchors)), so that hiding it takes them, too; watching
+it does not.
 
 **The public mailbox** can be watched by all who know the address: they see how
 many packets of what age are in it, and link the days. Key bundles are public and

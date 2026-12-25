@@ -151,6 +151,7 @@ public final class Node implements AutoCloseable {
     }
 
     private void join() throws IOException {
+        dht.setAnchors(builtins());
         List<I2PDestination> seeds = seeds();
         LOG.log(Level.INFO, "joining through " + seeds.size() + " known nodes");
         dht.bootstrap(seeds).whenComplete((n, e) -> LOG.log(Level.INFO,
@@ -173,16 +174,19 @@ public final class Node implements AutoCloseable {
         });
     }
 
+    private List<I2PDestination> builtins() throws IOException {
+        if (!Files.exists(builtinNodes)) {
+            LOG.log(Level.WARNING, "no built-in nodes file at " + builtinNodes);
+            return List.of();
+        }
+        try (Reader r = Files.newBufferedReader(builtinNodes, StandardCharsets.US_ASCII)) {
+            return List.copyOf(BuiltinNodes.read(r));
+        }
+    }
+
     /** The built-in nodes and the peers saved last time, without this node. */
     public List<I2PDestination> seeds() throws IOException {
-        Set<I2PDestination> out = new LinkedHashSet<>();
-        if (Files.exists(builtinNodes)) {
-            try (Reader r = Files.newBufferedReader(builtinNodes, StandardCharsets.US_ASCII)) {
-                out.addAll(BuiltinNodes.read(r));
-            }
-        } else {
-            LOG.log(Level.WARNING, "no built-in nodes file at " + builtinNodes);
-        }
+        Set<I2PDestination> out = new LinkedHashSet<>(builtins());
         Path peers = dataDir.resolve("peers.txt");
         if (Files.exists(peers)) {
             try {

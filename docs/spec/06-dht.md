@@ -19,8 +19,9 @@ program, and then looks up its own ID.
 
 ## 6.2. Storing
 
-A node finds the `K` closest nodes and sends `S` to all. A store succeeded when
-min(3, number of nodes found) of them answered with status 0 or 7.
+A node finds the `K` closest nodes and sends `S` to all of them, and to the
+anchors ([6.8](#68-anchors)). A store succeeded when min(3, number of closest nodes
+found) nodes answered with status 0 or 7.
 
 ## 6.3. TIME
 
@@ -82,7 +83,7 @@ equal times the larger `KEY` first. An entry comes after the cursor if its TIME
 is smaller, or equal and its `KEY` smaller. A cursor of zeros means from the
 newest.
 
-A reader asks all `K` nodes and merges the answers. If several entries for one
+A reader asks all `K` nodes and the anchors, and merges the answers. If several entries for one
 `KEY` differ, it SHOULD take the one with the most difficulty, then the latest.
 If some node returned 100 entries, there may be more: the next cursor is
 the newest among the last entries of such full answers, so that nothing is
@@ -117,3 +118,23 @@ each Email packet and Index entry it holds:
 
 Key bundles are sent without step 1. A node that is no longer among the closest
 MAY keep an item until it expires.
+
+## 6.8. Anchors
+
+Whoever puts `K` nodes closer to a key than all others can make what is stored
+there disappear. In a network of 100 nodes, trying about 2000 destinations is
+enough. Therefore everything that is stored, retrieved, asked about with `Y` or
+deleted at the `K` closest nodes also goes to the built-in nodes of
+[6.1](#61-routing), the *anchors*, whether they are close or not.
+
+A sender SHOULD try an anchor that does not answer a second time, whatever the
+others answer. A reader that asks a few nodes at a time SHOULD have an anchor
+among the first. Anchors that are away MUST NOT make a store fail.
+
+Lookups do not treat anchors differently, and replication does not go to them:
+they replicate like all other nodes what they hold.
+
+This is for a young network. It leaves the built-in nodes with a copy of
+everything, and lets those who run them see more. It is to be replaced by storing
+in the whole region of the key that holds `K` honest nodes on average, however
+many nodes someone adds to it.

@@ -208,7 +208,7 @@ public final class DhtNode implements AutoCloseable, MailNetwork {
 
     /** Any deletion record of {@code key} from the closest nodes, for a fetch with DTYP T (spec 9.8). */
     public CompletableFuture<Optional<DeletionInfo>> retrieveDeletion(Bytes32 key) {
-        return findClosest(key).thenCompose(nodes -> askAll(nodes, cid -> new DeletionQuery(cid, key))
+        return nodesFor(key).thenCompose(nodes -> askAll(nodes, cid -> new DeletionQuery(cid, key))
                 .thenApply(rs -> {
                     for (Response r : rs) {
                         DeletionInfo t = r == null ? null : as(r, DeletionInfo.class);
@@ -321,6 +321,39 @@ public final class DhtNode implements AutoCloseable, MailNetwork {
         return new NodeLookup(key, self, table, this::ask, scheduler, config, params).run(List.of());
     }
 
+    private volatile List<I2PDestination> anchors = List.of();
+
+    /**
+     * Sets the anchors: nodes at which everything is stored, and which are
+     * asked for everything, besides the {@code k} closest (spec 6.8). They
+     * must be the same for everybody, so they are the built-in nodes. While
+     * the network is small, anyone can place enough nodes around a key to be
+     * all of the closest, and could make what is stored there disappear.
+     */
+    public void setAnchors(Collection<I2PDestination> nodes) {
+        anchors = List.copyOf(new LinkedHashSet<>(nodes));
+    }
+
+    /** The nodes for an item: the {@code k} closest and the anchors. */
+    private CompletableFuture<List<I2PDestination>> nodesFor(Bytes32 key) {
+        return findClosest(key).thenApply(this::withAnchors);
+    }
+
+    /** Every third is an anchor, so that a retrieval, which asks three at a time, soon comes to one. */
+    private List<I2PDestination> withAnchors(List<I2PDestination> closest) {
+        List<I2PDestination> extra = new ArrayList<>(anchors);
+        extra.removeAll(closest);
+        List<I2PDestination> out = new ArrayList<>();
+        for (I2PDestination n : closest) {
+            out.add(n);
+            if (out.size() % 3 == 2 && !extra.isEmpty()) {
+                out.add(extra.remove(0));
+            }
+        }
+        out.addAll(extra);
+        return out;
+    }
+
     /**
      * Joins the network (spec 6.4): asks each built-in node for peers with
      * {@code A}, then looks up this node's own ID starting from them. The
@@ -393,7 +426,7 @@ public final class DhtNode implements AutoCloseable, MailNetwork {
 
     /**
      * Stores an E, an I with one entry, or a B on the {@code k} closest nodes
-     * (spec 9.2). Succeeds when {@code min(storeMinAck, nodes found)} nodes
+     * and the anchors (spec 6.2). Succeeds when {@code min(storeMinAck, nodes found)} nodes
      * answered 0 or 7; the result comes as soon as that is reached, and the
      * requests to the other nodes go on (see {@link #storeTracked}). Retrying
      * a failed store is left to the caller.
@@ -405,7 +438,8 @@ public final class DhtNode implements AutoCloseable, MailNetwork {
     /** How long a store reuses the nodes found for the same key. */
     static final long STORE_LOOKUP_REUSE_MS = 60_000;
     private static final int STORE_LOOKUP_REUSE_KEYS = 64;
-    private record Found(List<I2PDestination> nodes, long time) {
+    /** The {@code closest} nodes, {@code nodes} with the anchors, and when they were looked up. */
+    private record Found(List<I2PDestination> closest, List<I2PDestination> nodes, long time) {
     }
     private final Map<Bytes32, Found> storeLookups = new java.util.LinkedHashMap<>(16, 0.75f, true) {
         private static final long serialVersionUID = 1L;
@@ -422,19 +456,20 @@ public final class DhtNode implements AutoCloseable, MailNetwork {
      * looking it up again for each one cost a request per fragment. A store
      * that fails forgets them.
      */
-    private CompletableFuture<List<I2PDestination>> closestForStore(Bytes32 key) {
+    private CompletableFuture<Found> nodesForStore(Bytes32 key) {
         long now = scheduler.now();
         synchronized (storeLookups) {
             Found f = storeLookups.get(key);
             if (f != null && now - f.time() < STORE_LOOKUP_REUSE_MS) {
-                return CompletableFuture.completedFuture(f.nodes());
+                return CompletableFuture.completedFuture(f);
             }
         }
-        return findClosest(key).thenApply(nodes -> {
+        return findClosest(key).thenApply(closest -> {
+            Found f = new Found(closest, withAnchors(closest), now);
             synchronized (storeLookups) {
-                storeLookups.put(key, new Found(nodes, now));
+                storeLookups.put(key, f);
             }
-            return nodes;
+            return f;
         });
     }
 
@@ -450,13 +485,15 @@ public final class DhtNode implements AutoCloseable, MailNetwork {
         StoreRequest check = new StoreRequest(Bytes32.ZERO, packet); // validates the packet type
         CompletableFuture<StoreResult> enough = new CompletableFuture<>();
         CompletableFuture<StoreResult> all = new CompletableFuture<>();
-        closestForStore(key).whenComplete((nodes, e) -> {
+        nodesForStore(key).whenComplete((found, e) -> {
             if (e != null) {
                 enough.completeExceptionally(e);
                 all.completeExceptionally(e);
                 return;
             }
-            int needed = Math.min(config.storeMinAck(), nodes.size());
+            List<I2PDestination> nodes = found.nodes();
+            // an anchor that is away does not raise the bar
+            int needed = Math.min(config.storeMinAck(), Math.max(1, found.closest().size()));
             int[] counts = new int[2]; // acks, answers (including timeouts)
             Map<String, Integer> answers = new java.util.TreeMap<>();
             Function<Status, Void> tally = st -> {
@@ -488,8 +525,13 @@ public final class DhtNode implements AutoCloseable, MailNetwork {
                 if (n.equals(self)) {
                     tally.apply(storage.store(check.data(), scheduler.now()));
                 } else {
-                    askQuietly(n, cid -> new StoreRequest(cid, packet))
-                            .thenAccept(r -> tally.apply(r == null ? null : r.status()));
+                    CompletableFuture<Response> f = askQuietly(n, cid -> new StoreRequest(cid, packet));
+                    if (!found.closest().contains(n)) {
+                        // answers of the closest can be enough, but they may lie: try an anchor twice
+                        f = f.thenCompose(r -> r != null ? CompletableFuture.completedFuture(r)
+                                : askQuietly(n, cid -> new StoreRequest(cid, packet)));
+                    }
+                    f.thenAccept(r -> tally.apply(r == null ? null : r.status()));
                 }
             }
         });
@@ -511,7 +553,7 @@ public final class DhtNode implements AutoCloseable, MailNetwork {
      * lookup.
      */
     public CompletableFuture<Located<EmailPacket>> retrieveEmailAt(Bytes32 key) {
-        return findClosest(key).thenCompose(nodes -> firstValid(nodes, DataPacket.TYPE_EMAIL, key, r -> {
+        return nodesFor(key).thenCompose(nodes -> firstValid(nodes, DataPacket.TYPE_EMAIL, key, r -> {
             EmailPacket e = as(r, EmailPacket.class);
             if (e == null || !e.key().equals(key)) {
                 return null;
@@ -527,7 +569,7 @@ public final class DhtNode implements AutoCloseable, MailNetwork {
 
     /** Fetches the newest valid key bundle at {@code bkey} from all {@code k} closest nodes (spec 4.3). */
     public CompletableFuture<Optional<KeyBundle>> retrieveBundle(Bytes32 bkey) {
-        return findClosest(bkey).thenCompose(nodes -> askAll(nodes, cid -> new RetrieveRequest(cid,
+        return nodesFor(bkey).thenCompose(nodes -> askAll(nodes, cid -> new RetrieveRequest(cid,
                 DataPacket.TYPE_BUNDLE, bkey)).thenApply(rs -> {
                     List<KeyBundle> found = new ArrayList<>();
                     for (Response r : rs) {
@@ -570,7 +612,7 @@ public final class DhtNode implements AutoCloseable, MailNetwork {
      * and no entry is skipped.
      */
     public CompletableFuture<IndexPage> retrieveIndex(Bytes32 mbx, int minPow, IndexCursor after) {
-        return findClosest(mbx).thenCompose(nodes -> askAll(nodes, cid -> RetrieveRequest.index(cid, mbx, minPow,
+        return nodesFor(mbx).thenCompose(nodes -> askAll(nodes, cid -> RetrieveRequest.index(cid, mbx, minPow,
                 after)).thenApply(rs -> {
                     List<List<IndexPacket.Entry>> answers = new ArrayList<>();
                     for (Response r : rs) {
@@ -624,7 +666,7 @@ public final class DhtNode implements AutoCloseable, MailNetwork {
     public CompletableFuture<Optional<DeletionInfo.Entry>> queryDeletion(Bytes32 key, Bytes32 dv) {
         Predicate<DeletionInfo.Entry> valid = e -> e.key().equals(key)
                 && EmailPacket.dvOf(e.da()).constantTimeEquals(dv);
-        return findClosest(key).thenCompose(nodes -> askAll(nodes, cid -> new DeletionQuery(cid, key))
+        return nodesFor(key).thenCompose(nodes -> askAll(nodes, cid -> new DeletionQuery(cid, key))
                 .thenApply(rs -> {
                     for (Response r : rs) {
                         DeletionInfo t = r == null ? null : as(r, DeletionInfo.class);
@@ -647,13 +689,13 @@ public final class DhtNode implements AutoCloseable, MailNetwork {
      *         other requests go on
      */
     public CompletableFuture<Integer> deleteEmail(Bytes32 key, Bytes32 da) {
-        return findClosest(key).thenCompose(nodes -> deleteEmail(key, da, nodes));
+        return nodesFor(key).thenCompose(nodes -> deleteEmail(key, da, nodes));
     }
 
     /** As {@link #deleteEmail(Bytes32, Bytes32)}, on nodes a retrieval has just found; looks them up if empty. */
     public CompletableFuture<Integer> deleteEmail(Bytes32 key, Bytes32 da, List<I2PDestination> nodes) {
         if (nodes.isEmpty()) {
-            return findClosest(key).thenCompose(ns -> ns.isEmpty() ? CompletableFuture.completedFuture(0)
+            return nodesFor(key).thenCompose(ns -> ns.isEmpty() ? CompletableFuture.completedFuture(0)
                     : deleteEmail(key, da, ns));
         }
         List<CompletableFuture<Status>> fs = new ArrayList<>();
@@ -675,7 +717,7 @@ public final class DhtNode implements AutoCloseable, MailNetwork {
      *         other requests go on
      */
     public CompletableFuture<Integer> deleteIndexEntries(Bytes32 mbx, List<IndexDeleteRequest.Item> items) {
-        return findClosest(mbx).thenCompose(nodes -> {
+        return nodesFor(mbx).thenCompose(nodes -> {
             List<CompletableFuture<Status>> fs = new ArrayList<>();
             for (I2PDestination n : nodes) {
                 if (n.equals(self)) {
