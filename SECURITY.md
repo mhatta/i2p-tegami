@@ -24,7 +24,8 @@ Only the latest release. Before 1.0 there are no fixes for older ones.
 
 ## What is known
 
-These are limits of the design or of a young network, not news:
+These are limits of the design or of a young network, not news.
+[Section 10 of the specification](docs/spec/10-security.md) has more:
 
 - While few nodes are known, or relays are off, storage nodes see which
   mailboxes a node reads, and when. While most nodes are run by one person,
@@ -32,6 +33,8 @@ These are limits of the design or of a young network, not news:
 - Someone who runs many nodes can come to hold a mailbox, or many relays.
 - Whoever can read the memory of the router, or runs code in it, can read an
   open mail store.
+- A relay forgets after a day, or when restarted, which packets it has passed
+  on, and could be given an old one again.
 - The key of the node, not of the mail, is stored unencrypted.
 
 ## Is this file ours?

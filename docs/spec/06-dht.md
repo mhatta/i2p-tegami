@@ -1,0 +1,118 @@
+# 6. The DHT
+
+## 6.1. Routing
+
+The DHT is Kademlia with 256-bit keys, the XOR metric and the sibling list of
+S/Kademlia. `K` (bucket size, and the number of nodes that store an item) is
+20, `ALPHA` 10, and the sibling list has 100 entries. In a network of fewer than
+20 nodes every node stores everything.
+
+A lookup sends `F` to up to `ALPHA` of the closest nodes known at a time, until
+the `K` closest that answered do not change any more, or for 5 minutes. A node
+that did not answer is not asked again in the same lookup.
+
+A peer that failed three times in a row is dropped, and one that failed is left
+alone for 2, 4, 8, ... minutes. Buckets are refreshed every hour.
+
+A new node sends `A` to the built-in nodes, whose destinations come with the
+program, and then looks up its own ID.
+
+## 6.2. Storing
+
+A node finds the `K` closest nodes and sends `S` to all. A store succeeded when
+min(3, number of nodes found) of them answered with status 0 or 7.
+
+## 6.3. TIME
+
+A storage node treats the TIME of an `E`, or of an Index entry, like this,
+whether it comes from a sender or from another storage node:
+
+- 0, or a time in the future, becomes the time of receipt;
+- an earlier time is kept, so that replication does not keep items longer;
+- if `RETENTION` has passed since, the item is refused with status 3.
+
+## 6.4. What a storage node checks
+
+It MUST do the following when it gets an `S`.
+
+**Email packet.** Check the length and `KEY`, else status 3. If there is a
+deletion record for `KEY` whose `DA` matches the packet's `DV`: status 7. If it
+holds the packet already: take over a TIME that is more than one day later than
+its own, with status 0; else status 7.
+
+**Index entry.** Check the proof of work: status 4 if it is invalid, 5 if its
+difficulty is below `POW_FLOOR`. If there is a deletion record for `KEY` whose
+`DA` matches the entry's `DV`: status 7. If the mailbox has an entry with the
+same `KEY` *and* `DV`:
+
+- if the new one has more difficulty, take its POW;
+- if its TIME is more than one day later, take its TIME;
+- status 0 if anything changed, else 7.
+
+Entries with the same `KEY` and different `DV` are kept side by side.
+
+> Whoever sees an Email packet knows the `KEY` and `DV` of the entry that will
+> follow it, and can store that entry first: without proof of work, so that the
+> recipient ignores it, or with a TIME about to expire. This is why an entry must
+> be open to improvement, and why the comparison includes `DV`.
+
+**Key bundle.** Check it as in [3.2](03-identities.md#32-key-bundles), and refuse
+it if `FROM` is more than one day in the future. Of two bundles for one
+`BKEY`, keep the one with the larger `FROM`; status 7 for the other.
+
+A node MUST limit what it stores, and answers status 6 when it is full. If a
+mailbox is full (10000 entries in the reference implementation), a new entry
+with more difficulty than the weakest one takes its place; among the weakest
+the oldest goes first.
+
+Email packets and Index entries are kept for `RETENTION` from TIME, deletion
+records for `RETENTION` from the deletion, and bundles MAY be dropped
+`RETENTION` after `UNTIL`.
+
+## 6.5. Retrieving
+
+`Q` for `E` or `B` returns the packet or status 2. The one who asks MUST check
+the packet by itself. Of several bundles it takes the one with the largest
+`FROM`.
+
+`Q` for `I` returns at most 100 entries: those with a difficulty of at least
+`MINPOW` which come after the cursor (`BTIME`, `BKEY`), newest first; among
+equal times the larger `KEY` first. An entry comes after the cursor if its TIME
+is smaller, or equal and its `KEY` smaller. A cursor of zeros means from the
+newest.
+
+A reader asks all `K` nodes and merges the answers. If several entries for one
+`KEY` differ, it SHOULD take the one with the most difficulty, then the latest.
+If some node returned 100 entries, there may be more: the next cursor is
+the newest among the last entries of such full answers, so that nothing is
+skipped.
+
+## 6.6. Deleting
+
+`D` and `X` carry `DA`, which only the recipient learns, by opening the packet.
+A storage node MUST delete an item only if `H("tegami/dv/v1", DA)` is its `DV`.
+It then keeps a deletion record (`KEY`, `DA`, time).
+
+There is one record per `KEY`. A record proven by the Email packet itself
+replaces one with another `DA`, which can only come from a made-up Index entry.
+
+The answers are 0 for deleted now or before, 2 for unknown, 3 for a `DA` that does
+not match. For an `X` with several items: 3 if any does not match, else 0 if any
+was deleted, else 2.
+
+`Y` returns the record for `KEY` in a `T`, or status 2. The one who asks MUST
+check `DA` against the `DV` it knows.
+
+## 6.7. Replication
+
+Every hour, give or take five minutes, a node looks up its own ID, and then for
+each Email packet and Index entry it holds:
+
+1. asks the `K` nodes closest to the item's DHT key with `Y`;
+2. if one returns a record whose `DA` matches: deletes its own copy, records the
+   deletion with the time in the record, and sends `D` or `X` to those that had
+   no record;
+3. else sends them the item with `S`, with its TIME.
+
+Key bundles are sent without step 1. A node that is no longer among the closest
+MAY keep an item until it expires.

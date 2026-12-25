@@ -17,3 +17,8 @@ dependencies {
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
 }
+
+// SpecParametersTest compares the constants with the specification
+tasks.test {
+    inputs.file(rootProject.file("docs/spec/09-parameters.md")).withPathSensitivity(PathSensitivity.RELATIVE)
+}

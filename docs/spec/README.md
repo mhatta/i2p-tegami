@@ -1,0 +1,32 @@
+# I2P-Tegami protocol specification
+
+Version 1, provisional. This describes the protocol as I2P-Tegami 0.2.0 speaks
+it. It may still change before 1.0, in ways that do not interoperate; nobody
+outside the project has reviewed it. Where this text and the code disagree,
+one of them has a bug: please report it.
+
+The style follows Tor's specifications: what goes over the wire, what each
+side does with it, and what an implementation has to get right.
+
+1. [Preliminaries](01-preliminaries.md): notation, what the system does, threat model
+2. [Cryptography](02-crypto.md): the suite, signatures, sealing, hash labels
+3. [Addresses and key bundles](03-identities.md)
+4. [Nodes and messages](04-nodes.md): I2P, node IDs, node records, requests and responses
+5. [Data packets](05-data-packets.md): mail, fragments, mailboxes, proof of work
+6. [The DHT](06-dht.md): routing, what a storage node does, replication, deletion
+7. [Relays](07-relays.md): storing and fetching through other nodes
+8. [Mail](08-mail.md): sending, receiving, private mailboxes, headers
+9. [Parameters](09-parameters.md): every constant in one place
+10. [Security considerations](10-security.md): what is known to be weak
+
+Appendices, which do not concern interoperation:
+
+- [A. Local storage](a-local-storage.md): how the reference implementation keeps keys and mail
+- B. Test vectors: [crypto-v1](../test-vectors/crypto-v1.md) and
+  [protocol-v1](../test-vectors/protocol-v1.md), with JSON files beside them
+
+## Changes
+
+| Date | Change |
+|---|---|
+| 2026-12-25 | First version of this text. Email packets carry random bytes (`RAND`) where they named the recipient's key (`KEMID`) up to 0.1.90. An Index entry can be improved by a second store; deletion records count only for items whose `DV` they match. Unsigned mail always goes to the public mailbox. |

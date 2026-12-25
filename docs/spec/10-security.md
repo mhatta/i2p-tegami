@@ -1,0 +1,51 @@
+# 10. Security considerations
+
+What follows is known, and not solved in version 1.
+
+**The network is small.** As long as there are fewer than `K` nodes, each stores
+everything, and as long as most are run by one person, relays hide little from
+that person. Without enough relays the reference implementation goes directly,
+unless told not to; storage nodes then see which node reads which mailbox.
+
+**Sybil and eclipse attacks.** I2P destinations cost nothing, so someone can
+make enough of them to surround a DHT key: a public mailbox can be computed for
+days to come, and a key bundle's place never changes. Such a person can drop
+or hide mail, though not read or forge it. The sibling list and parallel requests
+help only against a few such nodes.
+
+**The public mailbox** can be watched by all who know the address: they see how
+many packets of what age are in it, and link the days. Key bundles are public and
+contain the signing keys, so storage nodes know the addresses of the bundles
+they hold. This is what private mailboxes are for.
+
+**Sizes and times.** All Email packets have one size, but the number of entries
+that arrive together shows how long a mail is. `SLEN` in `R` and `DLEN` in `K`
+differ from hop to hop, and can tell a relay its place in the path.
+
+**Relays** can drop what they carry. A relay that fetches can say that it found
+nothing; the reader notices no difference and asks again later, through others.
+A relay sends in its own name what others ask for, up to its limits, so load can
+be put on storage nodes through it.
+
+**Replays through relays.** A relay forgets after 24 hours, or when it is
+restarted, what it opened, but keeps its key for up to 37 days. Someone who
+recorded an `R` or `K` can then send it once more and see where the next packet
+goes; in the case of `K` two answers are encrypted with one key and nonce.
+
+**Quantum computers.** The contents of mail, and signatures on mail, bundles
+and node records, do not rest on classical cryptography alone. The authentication
+of I2P datagrams and destinations does.
+
+**Signatures cannot be denied.** The recipient of a signed mail can prove to
+others who wrote it. Whoever does not want that has to write anonymously.
+
+**Spam.** Twelve bits of proof of work take a few milliseconds. They slow down a
+flood, but do not stop it.
+
+**Deletion.** Storage nodes may ignore it. What they keep stays encrypted, and
+cannot be opened by anyone once the recipient has erased the key.
+
+**Made-up deletion records.** A storage node that has no copy of an Email packet
+cannot tell which of two `DA` for its `KEY` is real, and keeps the first. The
+worst that follows is that an entry its owner has deleted comes back by
+replication; the owner ignores it, and it expires.

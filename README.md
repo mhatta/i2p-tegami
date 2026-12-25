@@ -95,6 +95,9 @@ docs/milestones/m5.md; to build, sign and install the plugin,
 docs/milestones/m6.md; on relays, docs/milestones/m7.md; to read and send
 Tegami mail with a mail program, docs/milestones/m8.md.
 
+The protocol is described in [docs/spec](docs/spec/README.md), provisionally:
+packet layouts, what each node has to check, and what is known to be weak.
+
 ## Building
 
 Requires JDK 21 (the code targets Java 17 bytecode, as I2P does).
@@ -126,7 +129,7 @@ See [dev/README.md](dev/README.md) for i2pd and for two-router runs.
 
 ### Test vectors
 
-`docs/test-vectors/` holds the test vectors for Appendix C of the
+`docs/test-vectors/` holds the test vectors for Appendix B of the
 specification: `crypto-v1` (addresses, signatures, X-Wing, seals, storage)
 and `protocol-v1` (key bundle, Email packets, mailbox keys, proof of work,
 return path, node record). They are regenerated and compared on every build. After an

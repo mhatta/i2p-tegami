@@ -1,0 +1,81 @@
+# 8. Mail
+
+## 8.1. Message format
+
+A message is MIME mail as in RFC 5322. Before sending, all headers but `From`,
+`To`, `Cc`, `Subject`, `Date`, `Message-ID`, `In-Reply-To`, `References`,
+`MIME-Version` and `Content-*` MUST be removed. `Date` SHOULD be cut to the
+minute and given in `+0000`, and `Message-ID` be `<Base32(MSID)@tegami>`.
+
+A mail without a signature is anonymous. The sender MUST remove `From`,
+`In-Reply-To` and `References` from it, and MUST NOT use a private mailbox: only
+one person knows that mailbox. (What the text gives away is up to its author.)
+
+The recipient applies the same list of headers again. In a signed mail it MUST
+replace the address in `From` by the one computed from `SSIGPK`; the display name
+MAY stay, but nothing vouches for it. From an unsigned mail it MUST remove
+`From`. It SHOULD then add
+
+    X-Tegami-Signature: valid; signer=ADDR@tegami; ...
+    X-Tegami-Signature: none; ...
+
+and MUST have removed any such header that came with the mail.
+
+## 8.2. Sending
+
+1. Get the recipient's key bundle: one kept for at most 24 hours, or from the DHT.
+   Check it as in [3.2](03-identities.md#32-key-bundles).
+2. Take the private mailbox, if the mail is signed and the recipient gave one
+   (8.4); else the public one. Its epoch is the current one.
+3. Filter the headers, compress, split and seal, each fragment on its own.
+4. For each fragment store the Email packet, and when that succeeded, its Index
+   entry, with proof of work. Repeat a store that failed, at growing intervals.
+
+A mail to several people is sent to each of them separately.
+
+## 8.3. Receiving
+
+At intervals the recipient reads its public mailbox, and each private one it gave
+out, for every epoch from the last one it read (and at least yesterday) to
+tomorrow. In the public mailbox it asks with MINPOW set to its own bundle's `POW`,
+and MUST ignore entries with less. For each entry not seen before it
+
+1. fetches the Email packet and checks `KEY`;
+2. tries to open it with each of its encryption keys. The packet does not say
+   which one, and MUST NOT;
+3. saves the fragment, and then deletes the packet with `D` and the entry with
+   `X`;
+4. when all fragments are there, checks and assembles the mail.
+
+If no key opens a packet it is not for this recipient, who leaves it alone and
+does not try it again.
+
+If the Email packet is not found, the recipient SHOULD try again for a day *by
+its own clock*, at growing intervals, before it gives up. It MUST NOT decide
+by the entry's TIME, which any storage node can make up.
+
+A second mail with an `MSID` that is there already MUST NOT replace the first.
+
+## 8.4. Private mailboxes
+
+An identity B makes a secret `P` for each correspondent A, and sends it in every
+signed mail to A: `PAIRSEC` = `P`, and `PAIRFROM` = the first epoch it reads that
+mailbox for. A MUST accept it only from a mail that carries B's valid signature.
+
+From the epoch PAIRFROM on, A writes to `MBX_pair(P, d)` as long as the last mail with `P` came no more than
+90 days ago, and to the public mailbox after that. B reads the mailbox, from
+`PAIRFROM` - 1 on, for 90 + 100 days after it last sent `P`.
+
+## 8.5. Deletion and delivery
+
+The sender knows the `KEY` and `DV` of what it sent, and can ask with `Y`, or `G`
+with DTYP `T`, whether the recipient deleted it, that is, got it. As that also
+tells when the recipient was there, a recipient SHOULD wait a random time, up
+to 6 hours, before deleting; and a sender's program SHOULD NOT ask unless its
+user wants it to.
+
+## 8.6. Local interfaces
+
+SMTP and IMAP listen on 127.0.0.1 only. They MUST NOT take a password before
+STARTTLS, nor take commands that arrived together with it. SMTP accepts only
+addresses of the form `ADDR@tegami`, and relays nothing to the Internet.
