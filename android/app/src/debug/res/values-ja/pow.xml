@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="pow_title">Tegami 計測</string>
-    <string name="pow_text">この端末で仕事証明を計算する速さを 15 秒間測ります。何も送信しません。</string>
-    <string name="pow_start">測る</string>
-    <string name="pow_running">測っています…</string>
-    <string name="pow_share">結果を共有</string>
-</resources>

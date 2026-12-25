@@ -134,7 +134,8 @@ and every Email packet, and a sender MUST do at least that much.
 > The floor is set by what an honest sender can bear, not by what stops an
 > attacker, since a graphics card does the work a thousand times faster than a
 > phone. The largest mail has 3000 fragments, with two proofs each. At 12 bits
-> that is 25 million hashes: about 15 seconds on a PC.
+> that is 25 million hashes: about 15 seconds on a PC, and 41 on a fast phone of
+> 2023 (Sony XQ-DQ44, 598,000 hashes a second).
 
 ## 5.6. Deletion records (T)
 
