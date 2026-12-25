@@ -156,7 +156,7 @@ class AppTest {
     }
 
     /** The app past the first start, with an address, and a friend it can write to. */
-    private fun ready(password: Boolean = true): Ready {
+    private fun ready(password: Boolean = true, mine: String = "個人用", theirs: String = "林 拓也"): Ready {
         val host = host()
         app.startNode(net.addNode())
         if (password) {
@@ -168,8 +168,8 @@ class AppTest {
         app.setAutoLockMinutes(0)
         host.askedForNotices = true
         val f = makeFriend()
-        val me = app.createIdentity("個人用").address().toString()
-        val hayashi = f.createIdentity("林 拓也").address().toString()
+        val me = app.createIdentity(mine).address().toString()
+        val hayashi = f.createIdentity(theirs).address().toString()
         assertTrue(scheduler.runUntil({ app.identity(me).published() > 0 && f.identity(hayashi).published() > 0 }, 7_200_000))
         return Ready(host, f, me, hayashi)
     }
@@ -652,6 +652,51 @@ class AppTest {
         tap(R.string.password_set)
         see("At least 8 characters, please")
         picture("20-english-dark")
+    }
+
+    /** The English pictures in fastlane/metadata/android are these. */
+    @Test
+    @Config(qualifiers = "en-w390dp-h844dp-xhdpi")
+    fun picturesInEnglish() {
+        val r = ready(mine = "Personal", theirs = "Anna Berg")
+        val f = r.friend
+        val stranger = f.createIdentity("Tom Reed").address().toString()
+        assertTrue(scheduler.runUntil({ f.identity(stranger).published() > 0 }, 7_200_000))
+        app.putContact("Anna Berg", r.hayashi)
+        f.send(stranger, r.me, "Hello from the meetup", "We spoke on Tuesday.", listOf(Mime.Attachment("slides.pdf", "application/pdf", ByteArray(84_000))), true)
+        f.send(null, r.me, "About the documents", "Not signed.", listOf(), false)
+        f.send(r.hayashi, r.me, "Draft for Friday", "Does Friday work for you?", listOf(), true)
+        assertTrue(scheduler.runUntil({ !f.sending() }, 7_200_000))
+        app.check()
+        assertTrue(scheduler.runUntil({ !app.checking() }, 7_200_000))
+        val model = show(r.host)
+        see("Draft for Friday")
+        see("Hello from the meetup")
+        picture("en-1-inbox")
+
+        ui.onNodeWithText("Draft for Friday").performClick()
+        see("Does Friday work")
+        tap(R.string.reply)
+        see("Re: Draft for Friday")
+        typeInto(R.string.text, "Friday is fine. I will send the rest tonight.")
+        picture("en-2-write")
+
+        model.go(Place.Contacts)
+        tap(R.string.contact_new)
+        tap(R.string.scan)
+        see(text(R.string.scan_picture))
+        model.scanned(stranger)
+        see(stranger)
+        typeInto(R.string.identity_name, "Tom Reed")
+        picture("en-3-contact")
+
+        model.go(Place.Address)
+        see(text(R.string.address_text))
+        picture("en-4-address")
+
+        model.go(Place.Privacy)
+        see(text(R.string.relays))
+        picture("en-5-privacy")
     }
 
     /** What the first page says fits the smallest phones, with large text. */
