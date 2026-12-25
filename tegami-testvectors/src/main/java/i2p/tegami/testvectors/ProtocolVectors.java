@@ -161,7 +161,8 @@ final class ProtocolVectors {
         for (int i = 0; i < 2; i++) {
             Fragment f = frags[i];
             byte[] u = f.encode(P.fragmentSize());
-            EmailPacket e = EmailPacket.sealDerand(f, bobKemPk, P, input("mail/eseed" + i, 64));
+            EmailPacket e = EmailPacket.sealDerand(f, bobKemPk, P,
+                    input("mail/rand" + i, EmailPacket.RAND_SIZE), input("mail/eseed" + i, 64));
             packets[i] = e;
             list.add(Json.obj()
                     .put("frid", i)
@@ -169,7 +170,7 @@ final class ProtocolVectors {
                     .put("eseed", toHex(input("mail/eseed" + i, 64)))
                     .put("fragment", toHex(u))
                     .put("dv", e.dv().toHex())
-                    .put("kemid", toHex(e.kemId()))
+                    .put("rand", toHex(e.rand()))
                     .put("key", e.key().toHex())
                     .put("email_packet", toHex(e.encode())));
             String[] col = {

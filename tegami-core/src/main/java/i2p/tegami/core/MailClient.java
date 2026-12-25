@@ -71,8 +71,8 @@ import i2p.tegami.transport.Scheduler;
  * <p><b>Receiving</b> (9.4): for the public mailbox and each private one
  * still watched, every epoch from the last one read (but at least the
  * previous day) to tomorrow is read. Entries below the bundle's proof of
- * work are ignored in the public mailbox. Each Email packet is opened with
- * the key its {@code KEMID} names; one that does not open is left alone.
+ * work are ignored in the public mailbox. Each Email packet is tried with
+ * the identity's keys; one that does not open is left alone.
  * A fragment that opens is saved, and then the packet and its entry are
  * deleted from the DHT (9.5). When all fragments of a message are there it
  * is checked, put together and saved.
@@ -703,12 +703,8 @@ public final class MailClient implements AutoCloseable {
             Fragment f;
             synchronized (this) {
                 MailState.Account acc = account(id);
-                byte[] seed = id.seedFor(e.kemId());
                 try {
-                    if (seed == null) {
-                        throw new DecryptionException("no key for this KEMID");
-                    }
-                    f = e.open(seed, params);
+                    f = id.open(e, params);
                 } catch (DecryptionException | MalformedPacketException | InvalidPacketException ex) {
                     // spec 9.4: not openable, perhaps not ours: leave it in the DHT
                     acc.handled.put(entry.key(), scheduler.now());

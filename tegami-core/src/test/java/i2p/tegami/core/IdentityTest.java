@@ -22,13 +22,18 @@ package i2p.tegami.core;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.security.SecureRandom;
 
 import org.junit.jupiter.api.Test;
 
+import i2p.tegami.crypto.DecryptionException;
+import i2p.tegami.protocol.Bytes32;
+import i2p.tegami.protocol.ProtocolParams;
+import i2p.tegami.protocol.data.EmailPacket;
+import i2p.tegami.protocol.data.Fragment;
 import i2p.tegami.protocol.data.KeyBundle;
 
 /** Spec 4.1, 4.3: encryption keys are rotated and erased. */
@@ -49,19 +54,22 @@ class IdentityTest {
     }
 
     @Test
-    void rotationAndErasure() {
+    void rotationAndErasure() throws Exception {
         Identity id = Identity.create("alice", 0, c, T0, R);
-        byte[] firstId = id.newestKey().kemId();
+        Fragment f = new Fragment(Bytes32.random(R),
+                Bytes32.random(R), 1, 2, null, 0, new byte[1]);
+        EmailPacket first = EmailPacket.seal(f,
+                id.newestKey().publicKey(), ProtocolParams.DEFAULT, R);
         assertFalse(id.rotate(c, T0 + 22 * DAY, R));
         assertTrue(id.rotate(c, T0 + 23 * DAY, R), "seven days before UNTIL");
         assertEquals(2, id.keys().size());
         assertEquals(T0 + 23 * DAY, id.newestKey().from());
-        assertNotNull(id.seedFor(firstId), "the old key still opens mail");
+        assertNotNull(id.open(first, ProtocolParams.DEFAULT), "the old key still opens mail");
         assertEquals(T0 + 23 * DAY, id.bundle(R).from(), "the bundle carries the new key");
         assertTrue(id.rotate(c, T0 + 46 * DAY, R));
-        assertNotNull(id.seedFor(firstId));
+        assertNotNull(id.open(first, ProtocolParams.DEFAULT));
         id.rotate(c, T0 + 130 * DAY, R);
-        assertNull(id.seedFor(firstId), "erased RETENTION after UNTIL");
+        assertThrows(DecryptionException.class, () -> id.open(first, ProtocolParams.DEFAULT), "erased RETENTION after UNTIL");
         assertTrue(id.keys().size() >= 1);
     }
 }

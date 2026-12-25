@@ -23,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -64,7 +65,7 @@ class EmailPacketTest {
         Fragment f0 = F.fragment0(msid, 1, MSG);
         EmailPacket e = F.email(f0);
         e.verifyKey();
-        assertArrayEquals(Hashes.h(Labels.EMAIL_KEY, e.dv().bytes(), e.kemId(), e.sealed()), e.key().bytes());
+        assertArrayEquals(Hashes.h(Labels.EMAIL_KEY, e.dv().bytes(), e.rand(), e.sealed()), e.key().bytes());
         assertArrayEquals(Hashes.h(Labels.DV, f0.da().bytes()), e.dv().bytes());
 
         Fragment g = EmailPacket.decode(e.encode(), P).open(F.bobKem.seed(), P);
@@ -84,7 +85,7 @@ class EmailPacketTest {
     void storageCheckCatchesAnyChangeExceptTime() throws Exception {
         EmailPacket e = F.email(F.fragment(Bytes32.random(F.random), 1, 2, new byte[100]));
         byte[] enc = e.encode();
-        // KEY, DV, KEMID, SEALED (start, middle, end)
+        // KEY, DV, RAND, SEALED (start, middle, end)
         for (int off : new int[] {2, 42, 74, 86, 1000, 8191}) {
             byte[] bad = enc.clone();
             bad[off] ^= 1;
@@ -102,10 +103,20 @@ class EmailPacketTest {
         byte[] enc = e.encode();
         Bytes32 otherDv = Bytes32.random(F.random);
         otherDv.copyTo(enc, 42);
-        EmailPacket.keyOf(otherDv, e.kemId(), e.sealed()).copyTo(enc, 2);
+        EmailPacket.keyOf(otherDv, e.rand(), e.sealed()).copyTo(enc, 2);
         EmailPacket swapped = EmailPacket.decode(enc, P);
         swapped.verifyKey();
         assertThrows(DecryptionException.class, () -> swapped.open(F.bobKem.seed(), P));
+    }
+
+    /** Nothing in the packet but the ciphertext depends on whom it is for (audit of December 2026). */
+    @Test
+    void doesNotSayWhomItIsFor() {
+        Bytes32 msid = Bytes32.random(F.random);
+        EmailPacket a = F.email(F.fragment(msid, 1, 2, new byte[10]));
+        EmailPacket b = F.email(F.fragment(msid, 1, 2, new byte[10]));
+        assertFalse(java.util.Arrays.equals(a.rand(), b.rand()));
+        assertFalse(java.util.Arrays.equals(KeyBundle.kemIdOf(F.bobKem.publicKey()), a.rand()));
     }
 
     /** A sender who seals with a DV that is not H(DA) is caught when opening. */
@@ -113,11 +124,11 @@ class EmailPacketTest {
     void dvMustMatchDa() throws Exception {
         Fragment f = F.fragment(Bytes32.random(F.random), 1, 2, new byte[10]);
         Bytes32 wrongDv = Bytes32.random(F.random);
-        byte[] kemId = KeyBundle.kemIdOf(F.bobKem.publicKey());
-        byte[] aad = Bytes.concat(new byte[] {'E', 1}, wrongDv.bytes(), kemId);
+        byte[] rand = new byte[EmailPacket.RAND_SIZE];
+        byte[] aad = Bytes.concat(new byte[] {'E', 1}, wrongDv.bytes(), rand);
         byte[] sealed = Seal.seal(F.bobKem.publicKey(), Labels.MAIL, aad, f.encode(P.fragmentSize()), F.random);
-        byte[] enc = new ByteWriter().u8('E').u8(1).bytes32(EmailPacket.keyOf(wrongDv, kemId, sealed)).u64(0)
-                .bytes32(wrongDv).bytes(kemId).var32(sealed).toByteArray();
+        byte[] enc = new ByteWriter().u8('E').u8(1).bytes32(EmailPacket.keyOf(wrongDv, rand, sealed)).u64(0)
+                .bytes32(wrongDv).bytes(rand).var32(sealed).toByteArray();
         EmailPacket e = EmailPacket.decode(enc, P);
         e.verifyKey();
         assertThrows(InvalidPacketException.class, () -> e.open(F.bobKem.seed(), P));

@@ -27,8 +27,14 @@ import java.util.List;
 
 import i2p.tegami.crypto.Address;
 import i2p.tegami.crypto.CompositeSignature;
+import i2p.tegami.crypto.DecryptionException;
 import i2p.tegami.crypto.XWing;
 import i2p.tegami.protocol.Bytes32;
+import i2p.tegami.protocol.InvalidPacketException;
+import i2p.tegami.protocol.MalformedPacketException;
+import i2p.tegami.protocol.ProtocolParams;
+import i2p.tegami.protocol.data.EmailPacket;
+import i2p.tegami.protocol.data.Fragment;
 import i2p.tegami.protocol.data.KeyBundle;
 
 /**
@@ -157,14 +163,27 @@ public final class Identity {
         return keys().get(keys.size() - 1);
     }
 
-    /** The secret seed for {@code KEMID}, or {@code null} if it is unknown or erased. */
-    byte[] seedFor(byte[] kemId) {
-        for (KemKey k : keys) {
-            if (Arrays.equals(k.kemId(), kemId)) {
-                return k.seed();
+    /**
+     * Opens an Email packet with whichever of the keys it is sealed to: the
+     * packet does not say which, since that would say whose it is.
+     *
+     * @throws DecryptionException if it is sealed to none of them
+     */
+    Fragment open(EmailPacket e, ProtocolParams params)
+            throws DecryptionException, MalformedPacketException, InvalidPacketException {
+        List<KemKey> newestFirst = keys();
+        java.util.Collections.reverse(newestFirst);
+        for (KemKey k : newestFirst) {
+            byte[] seed = k.seed();
+            try {
+                return e.open(seed, params);
+            } catch (DecryptionException ex) {
+                // not this one
+            } finally {
+                Arrays.fill(seed, (byte) 0);
             }
         }
-        return null;
+        throw new DecryptionException("sealed to none of our keys");
     }
 
     /**

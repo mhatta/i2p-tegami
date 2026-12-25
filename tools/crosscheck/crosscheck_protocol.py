@@ -155,12 +155,12 @@ def main():
         check(len(e) == EMAIL_SIZE, "Email packet length")
         r = Reader(e)
         check(r.take(2) == b"E\x01", "Email TYPE/VER")
-        k, t, dv, kid, slen = r.take(32), r.u64(), r.take(32), r.take(8), r.u32()
+        k, t, dv, rnd, slen = r.take(32), r.u64(), r.take(32), r.take(8), r.u32()
         sealed = r.rest()
         check(t == 0 and slen == len(sealed) == EMAIL_SIZE - 86, "TIME = 0, SLEN")
-        check(kid == cc.h("tegami/kemid/v1", bob_kem_pk)[:8], "Email KEMID")
-        check(k == cc.h("tegami/email-key/v1", dv, kid, sealed) and k.hex() == fr["key"], "Email KEY")
-        aad = b"E\x01" + dv + kid
+        check(rnd.hex() == fr["rand"], "Email RAND")
+        check(k == cc.h("tegami/email-key/v1", dv, rnd, sealed) and k.hex() == fr["key"], "Email KEY")
+        aad = b"E\x01" + dv + rnd
         u = open_seal(bob_kem_seed, "tegami/mail/v1", aad, sealed)
         check(u.hex() == fr["fragment"] and len(u) == U_SIZE, "fragment plaintext")
         # the seal itself, recomputed with the given eseed
