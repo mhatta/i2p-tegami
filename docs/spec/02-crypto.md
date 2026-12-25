@@ -58,6 +58,6 @@ shows as a failure of the tag.
 | `tegami/mail/v1`, `tegami/email-key/v1`, `tegami/dv/v1` | Email packets ([5.1](05-data-packets.md#51-email-packets-e)) |
 | `tegami/msg/v1` | hash of a whole message ([5.2](05-data-packets.md#52-fragments-u)) |
 | `tegami/mbx/pub/v1`, `tegami/mbx/pair/v1` | mailboxes ([5.3](05-data-packets.md#53-mailboxes)) |
-| `tegami/pow/v1` | proof of work ([5.5](05-data-packets.md#55-proof-of-work)) |
+| `tegami/pow/v1`, `tegami/email-pow/v1` | proof of work ([5.5](05-data-packets.md#55-proof-of-work)) |
 | `tegami/relay/v1`, `tegami/ret/v1`, `tegami/ret-layer/v1` | relays ([7](07-relays.md)) |
 | `tegami/store/v2`, `tegami/store-name/v1`, `tegami/store-index/v1` | local storage ([A](a-local-storage.md)) |

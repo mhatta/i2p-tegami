@@ -27,6 +27,7 @@ import i2p.tegami.crypto.XWing;
 import i2p.tegami.protocol.Bytes32;
 import i2p.tegami.protocol.I2PDestination;
 import i2p.tegami.protocol.ProofOfWork;
+import i2p.tegami.protocol.Protocol;
 import i2p.tegami.protocol.ProtocolParams;
 import i2p.tegami.protocol.data.EmailPacket;
 import i2p.tegami.protocol.data.Fragment;
@@ -51,14 +52,15 @@ final class TestPackets {
         }
 
         IndexPacket entry(Bytes32 mbx) {
-            return IndexPacket.forStore(mbx, packet.key(), packet.dv(), ProofOfWork.NONE);
+            return IndexPacket.forStore(mbx, packet.key(), packet.dv(),
+                    ProofOfWork.compute(mbx, packet.key(), Protocol.POW_FLOOR));
         }
     }
 
     static Mail mail() {
         Bytes32 da = Bytes32.random(R);
         Fragment f = new Fragment(Bytes32.random(R), da, 1, 2, null, 0, new byte[200]);
-        return new Mail(EmailPacket.seal(f, KEM, P, R), da);
+        return new Mail(EmailPacket.seal(f, KEM, P, R).withWork(Protocol.POW_FLOOR), da);
     }
 
     static KeyBundle bundle(CompositeSignature.PrivateKey id, long from) {

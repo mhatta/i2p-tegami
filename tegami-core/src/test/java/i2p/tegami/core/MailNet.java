@@ -54,7 +54,7 @@ final class MailNet {
     long lastWait;
 
     MailNet(NetworkConditions conditions, long seed, int size, MailConfig config) {
-        this(conditions, seed, size, config, DhtConfig.DEFAULT);
+        this(conditions, seed, size, config, DhtConfig.DEFAULT.withPowFloor(config.powFloor()));
     }
 
     MailNet(NetworkConditions conditions, long seed, int size, MailConfig config, DhtConfig dhtConfig) {

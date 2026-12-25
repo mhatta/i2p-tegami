@@ -31,6 +31,7 @@ import i2p.tegami.protocol.ByteWriter;
 import i2p.tegami.protocol.Bytes32;
 import i2p.tegami.protocol.InvalidPacketException;
 import i2p.tegami.protocol.MalformedPacketException;
+import i2p.tegami.protocol.ProofOfWork;
 import i2p.tegami.protocol.Protocol;
 import i2p.tegami.protocol.ProtocolParams;
 
@@ -38,7 +39,7 @@ import i2p.tegami.protocol.ProtocolParams;
  * Email packet {@code E} (spec 7.1): one sealed fragment, stored at {@code KEY}.
  *
  * <pre>
- * TYPE 'E' ‖ VER ‖ KEY[32] ‖ TIME u64 ‖ DV[32] ‖ RAND[8] ‖ SLEN u32 ‖ SEALED
+ * TYPE 'E' ‖ VER ‖ KEY[32] ‖ TIME u64 ‖ DV[32] ‖ RAND[8] ‖ POW[10] ‖ SLEN u32 ‖ SEALED
  *
  * KEY    = H("tegami/email-key/v1", DV ‖ RAND ‖ SEALED)
  * DV     = H("tegami/dv/v1", DA)
@@ -60,17 +61,19 @@ public final class EmailPacket implements DataPacket {
     private final long time;
     private final Bytes32 dv;
     private final byte[] rand;
+    private final ProofOfWork pow;
     private final byte[] sealed;
 
-    private EmailPacket(Bytes32 key, long time, Bytes32 dv, byte[] rand, byte[] sealed) {
+    private EmailPacket(Bytes32 key, long time, Bytes32 dv, byte[] rand, ProofOfWork pow, byte[] sealed) {
         this.key = key;
         this.time = time;
         this.dv = dv;
         this.rand = rand;
+        this.pow = pow;
         this.sealed = sealed;
     }
 
-    /** Seals {@code fragment} to the recipient's bundle key. {@code TIME} is 0, as senders send it. */
+    /** Seals {@code fragment} to the recipient's bundle key. {@code TIME} is 0, as senders send it, and there is no work yet. */
     public static EmailPacket seal(Fragment fragment, byte[] kemPublicKey, ProtocolParams params,
             SecureRandom random) {
         byte[] rand = new byte[RAND_SIZE];
@@ -87,12 +90,12 @@ public final class EmailPacket implements DataPacket {
     private static EmailPacket build(Fragment fragment, byte[] kemPublicKey, ProtocolParams params,
             SecureRandom random, byte[] rand, byte[] eseed) {
         Bytes32 dv = dvOf(fragment.da());
-                byte[] aad = aad(dv, rand);
+        byte[] aad = aad(dv, rand);
         byte[] u = fragment.encode(params.fragmentSize());
         byte[] sealed = eseed == null
                 ? Seal.seal(kemPublicKey, Labels.MAIL, aad, u, random)
                 : Seal.sealDerand(kemPublicKey, Labels.MAIL, aad, u, eseed);
-        return new EmailPacket(keyOf(dv, rand, sealed), 0, dv, rand, sealed);
+        return new EmailPacket(keyOf(dv, rand, sealed), 0, dv, rand, ProofOfWork.NONE, sealed);
     }
 
     /** {@code DV = H("tegami/dv/v1", DA)}. */
@@ -126,12 +129,13 @@ public final class EmailPacket implements DataPacket {
         long time = r.u64("TIME");
         Bytes32 dv = r.bytes32("DV");
         byte[] rand = r.bytes(RAND_SIZE, "RAND");
+        ProofOfWork pow = ProofOfWork.read(r);
         int slen = r.length32("SLEN", Integer.MAX_VALUE);
         if (slen != r.remaining()) {
             throw new MalformedPacketException("SLEN does not match the packet length");
         }
         byte[] sealed = r.bytes(slen, "SEALED");
-        return new EmailPacket(key, time, dv, rand, sealed);
+        return new EmailPacket(key, time, dv, rand, pow, sealed);
     }
 
     @Override
@@ -142,7 +146,7 @@ public final class EmailPacket implements DataPacket {
     @Override
     public byte[] encode() {
         return new ByteWriter(ProtocolParams.EMAIL_HEADER_SIZE + sealed.length).u8(TYPE_EMAIL).u8(Protocol.VERSION)
-                .bytes32(key).u64(time).bytes32(dv).bytes(rand).var32(sealed).toByteArray();
+                .bytes32(key).u64(time).bytes32(dv).bytes(rand).bytes(pow.encode()).var32(sealed).toByteArray();
     }
 
     /** Storage node check (spec 7.1, MUST): {@code KEY} recomputed from the contents. Status 3 on failure. */
@@ -154,7 +158,17 @@ public final class EmailPacket implements DataPacket {
 
     /** The same packet with {@code TIME} set, as a storage node records it. */
     public EmailPacket withTime(long timeMillis) {
-        return new EmailPacket(key, timeMillis, dv, rand, sealed);
+        return new EmailPacket(key, timeMillis, dv, rand, pow, sealed);
+    }
+
+    /** The same packet with a proof of work; {@code KEY} does not cover it, since it is made for the {@code KEY}. */
+    public EmailPacket withPow(ProofOfWork work) {
+        return new EmailPacket(key, time, dv, rand, work, sealed);
+    }
+
+    /** The same packet with {@code bits} of work done for it; 0 for none. */
+    public EmailPacket withWork(int bits) {
+        return withPow(bits == 0 ? ProofOfWork.NONE : ProofOfWork.computeEmail(key, bits));
     }
 
     /**
@@ -188,6 +202,11 @@ public final class EmailPacket implements DataPacket {
     /** {@code DV}. */
     public Bytes32 dv() {
         return dv;
+    }
+
+    /** {@code POW}. */
+    public ProofOfWork pow() {
+        return pow;
     }
 
     /** {@code RAND}. */

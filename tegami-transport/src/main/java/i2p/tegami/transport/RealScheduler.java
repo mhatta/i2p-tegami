@@ -19,10 +19,15 @@
 
 package i2p.tegami.transport;
 
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -31,6 +36,13 @@ public final class RealScheduler implements Scheduler, AutoCloseable {
     private static final Logger LOG = Logger.getLogger(RealScheduler.class.getName());
 
     private final ScheduledThreadPoolExecutor executor;
+    /** One thread of low priority: work for a mail should not be felt on the rest of the machine. */
+    private final ExecutorService computer = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "Tegami-compute");
+        t.setDaemon(true);
+        t.setPriority(Thread.MIN_PRIORITY);
+        return t;
+    });
 
     public RealScheduler(int threads) {
         AtomicInteger n = new AtomicInteger();
@@ -58,6 +70,24 @@ public final class RealScheduler implements Scheduler, AutoCloseable {
         return () -> f.cancel(false);
     }
 
+    @Override
+    public <T> CompletableFuture<T> compute(Supplier<T> work) {
+        CompletableFuture<T> f = new CompletableFuture<>();
+        try {
+            computer.execute(() -> {
+                try {
+                    T result = work.get();
+                    executor.execute(guard(() -> f.complete(result)));
+                } catch (RuntimeException e) {
+                    f.completeExceptionally(e);
+                }
+            });
+        } catch (RejectedExecutionException e) {
+            f.completeExceptionally(e); // closed
+        }
+        return f;
+    }
+
     private static Runnable guard(Runnable task) {
         return () -> {
             try {
@@ -70,6 +100,7 @@ public final class RealScheduler implements Scheduler, AutoCloseable {
 
     @Override
     public void close() {
+        computer.shutdownNow();
         executor.shutdownNow();
     }
 }

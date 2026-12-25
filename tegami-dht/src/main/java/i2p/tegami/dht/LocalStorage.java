@@ -110,6 +110,12 @@ public final class LocalStorage {
     }
 
     private Status storeEmail(EmailPacket e, long now) {
+        if (!e.pow().verifyEmail(e.key())) {
+            return Status.INVALID_POW;
+        }
+        if (e.pow().difficulty() < config.powFloor()) {
+            return Status.INSUFFICIENT_POW;
+        }
         try {
             e.verifyKey();
         } catch (InvalidPacketException ex) {
@@ -127,7 +133,7 @@ public final class LocalStorage {
             if (t - held.time() <= BETTER_TIME_MILLIS) {
                 return Status.DUPLICATE;
             }
-            store.putEmail(e.withTime(t)); // KEY covers all but the time
+            store.putEmail(e.withTime(t)); // KEY covers all but the time and the work
             return Status.SUCCESS;
         }
         if (store.emailKeys().size() >= config.maxEmails()) {

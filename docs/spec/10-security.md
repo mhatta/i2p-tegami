@@ -39,8 +39,10 @@ of I2P datagrams and destinations does.
 **Signatures cannot be denied.** The recipient of a signed mail can prove to
 others who wrote it. Whoever does not want that has to write anonymously.
 
-**Spam.** Twelve bits of proof of work take a few milliseconds. They slow down a
-flood, but do not stop it.
+**Spam and floods.** The proof of work a bundle asks for by default, 16 bits,
+takes a PC some 30 milliseconds, and `POW_FLOOR` two. They make a flood dearer,
+but do not stop someone with graphics cards. A storage node takes 100,000 Email
+packets; at the floor that is 400 million hashes, minutes on one PC.
 
 **Deletion.** Storage nodes may ignore it. What they keep stays encrypted, and
 cannot be opened by anyone once the recipient has erased the key.

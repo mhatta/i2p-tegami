@@ -101,7 +101,7 @@ public final class MailClient implements AutoCloseable {
     /**
      * The most proof of work a sender does for one fragment, in bits: about
      * a second. A bundle can ask for up to 255, which would keep the node
-     * busy for ever; mail to one that asks for more is refused.
+     * busy for hours; mail to one that asks for more is refused.
      */
     static final int MAX_POW = 20;
 
@@ -319,9 +319,10 @@ public final class MailClient implements AutoCloseable {
         synchronized (sent) {
             sent.add(new Bytes32[] {e.key(), e.dv()});
         }
-        ProofOfWork w = pow == 0 ? ProofOfWork.NONE : ProofOfWork.compute(mbx, e.key(), pow);
-        IndexPacket entry = IndexPacket.forStore(mbx, e.key(), e.dv(), w);
-        return storeWithRetry(e, 0).thenCompose(v -> storeWithRetry(entry, 0));
+        return scheduler.compute(() -> e.withWork(config.powFloor())).thenCompose(p -> storeWithRetry(p, 0))
+                .thenCompose(v -> scheduler.compute(() -> IndexPacket.forStore(mbx, e.key(), e.dv(),
+                        pow == 0 ? ProofOfWork.NONE : ProofOfWork.compute(mbx, e.key(), pow))))
+                .thenCompose(entry -> storeWithRetry(entry, 0));
     }
 
     /** Stores a packet, retrying after {@code retryDelay}, then twice that, and so on (spec 9.2). */

@@ -7,7 +7,7 @@ Fixed for version 1; a node that uses other values does not interoperate:
 | `VERSION` | 1 | protocol version |
 | `MAX_DGRAM` | 30720 | largest message, bytes |
 | `EMAIL_SIZE` | 8192 | Email packet, bytes |
-| `FRAGMENT_SIZE` | 6970 | fragment inside it, bytes |
+| `FRAGMENT_SIZE` | 6960 | fragment inside it, bytes |
 | `BUNDLE_SIZE` | 6600 | key bundle, bytes |
 | `RELAY_SIZE` | 16384 | relay request, bytes |
 | `RETURN_DATA_SIZE` | 9216 | fetched data in a relay return, bytes |
@@ -17,6 +17,7 @@ Fixed for version 1; a node that uses other values does not interoperate:
 | `PUB_MAX_FRAGMENTS` | 16 | fragments of a mail to a public mailbox |
 | `K` | 20 | nodes that store an item; bucket size |
 | `INDEX_RESPONSE_MAX` | 100 | entries in one Index response |
+| `POW_FLOOR` | 12 | least proof of work for an Email packet and an Index entry, bits |
 | `RETENTION` | 100 | days that items are kept |
 | `BUNDLE_MAX_VALIDITY` | 90 | days between `FROM` and `UNTIL` |
 | `BUNDLE_MAX_FUTURE` | 1 | days that `FROM` may be ahead |
@@ -28,8 +29,7 @@ Choices of the reference implementation:
 | `ALPHA` | 10 | parallel requests in a lookup |
 | `SIBLINGS` | 100 | sibling list |
 | `STORE_MIN_ACK` | 3 | nodes that must confirm a store |
-| `POW_FLOOR` | 0 | least proof of work a storage node takes, bits |
-| `POW_DEFAULT` | 12 | proof of work a bundle asks for, bits |
+| `POW_DEFAULT` | 16 | proof of work a bundle asks for, bits |
 | `POW_MAX_SEND` | 20 | most proof of work a sender does, bits |
 | `BETTER_TIME` | 1 | days that a second TIME must be later to count |
 | `REQUEST_TIMEOUT` | 30 | seconds |

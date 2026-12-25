@@ -133,7 +133,17 @@ public final class FilePacketStore implements PacketStore {
                 throw new MalformedPacketException("file name does not match the key");
             }
             return t;
-        } catch (IOException | MalformedPacketException e) {
+        } catch (MalformedPacketException e) {
+            // damaged, or of an older version of the protocol: of no use to anyone
+            skipped++;
+            LOG.log(Level.INFO, "removing unreadable DHT file " + f + ": " + e.getMessage());
+            try {
+                Files.deleteIfExists(f);
+            } catch (IOException x) {
+                LOG.log(Level.WARNING, "cannot remove " + f + ": " + x.getMessage());
+            }
+            return null;
+        } catch (IOException e) {
             skipped++;
             LOG.log(Level.WARNING, "skipping unreadable DHT file " + f + ": " + e.getMessage());
             return null;

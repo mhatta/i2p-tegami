@@ -36,6 +36,7 @@ import i2p.tegami.dht.DhtNode;
 import i2p.tegami.dht.MemoryPacketStore;
 import i2p.tegami.protocol.Bytes32;
 import i2p.tegami.protocol.I2PDestination;
+import i2p.tegami.protocol.Protocol;
 import i2p.tegami.protocol.ProtocolParams;
 import i2p.tegami.protocol.data.EmailPacket;
 import i2p.tegami.protocol.data.Fragment;
@@ -137,7 +138,7 @@ final class DhtMeasurement {
             for (int i = 0; i < items; i++) {
                 Fragment f = new Fragment(Bytes32.random(r), Bytes32.random(r), 1, 2, null, 0,
                         Sessions.random(r, 1000));
-                EmailPacket e = EmailPacket.seal(f, kem, P, r);
+                EmailPacket e = EmailPacket.seal(f, kem, P, r).withWork(Protocol.POW_FLOOR);
                 keys.add(e.key());
                 long t = System.currentTimeMillis();
                 DhtNode.StoreProgress progress = nodes.get(pick.nextInt(n)).dht().storeTracked(e);

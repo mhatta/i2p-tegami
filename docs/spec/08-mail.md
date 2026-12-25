@@ -28,7 +28,7 @@ and MUST have removed any such header that came with the mail.
 2. Take the private mailbox, if the mail is signed and the recipient gave one
    (8.4); else the public one. Its epoch is the current one.
 3. Filter the headers, compress, split and seal, each fragment on its own.
-4. For each fragment store the Email packet, and when that succeeded, its Index
+4. For each fragment store the Email packet, with proof of work, and when that succeeded, its Index
    entry, with proof of work. Repeat a store that failed, at growing intervals.
 
 A mail to several people is sent to each of them separately.

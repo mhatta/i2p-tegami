@@ -180,7 +180,7 @@ class GateATest {
     @Test
     void mailForAnOldKeyStillOpensAfterRotation() throws Exception {
         DhtConfig slow = DhtConfig.DEFAULT.withReplicateInterval(Duration.ofHours(12), Duration.ofHours(1));
-        MailNet net = new MailNet(NetworkConditions.PERFECT, 22, 12, MailConfig.DEFAULT.withPow(4, 0), slow);
+        MailNet net = new MailNet(NetworkConditions.PERFECT, 22, 12, MailConfig.DEFAULT, slow);
         MailClient alice = net.client(tmp.resolve("alice"), 0);
         MailClient bob = net.client(tmp.resolve("bob"), 1);
         Identity a = alice.createIdentity("Alice");
@@ -254,7 +254,8 @@ class GateATest {
         Bytes32 mbx = Mailboxes.pub(b.ah(), Protocol.epoch(net.scheduler.now()));
         List<Fragment> fs = MessageCodec.encode(text("spam", "buy now"), Bytes32.random(MailNet.R), b.ah(), null,
                 null, 0, MailNet.P, 16, MailNet.R);
-        EmailPacket e = EmailPacket.seal(fs.get(0), bundle.kemPublicKey(), MailNet.P, MailNet.R);
+        EmailPacket e = EmailPacket.seal(fs.get(0), bundle.kemPublicKey(), MailNet.P, MailNet.R)
+                .withWork(Protocol.POW_FLOOR);
         net.await(net.nodes.get(4).store(e));
         net.await(net.nodes.get(4).store(IndexPacket.forStore(mbx, e.key(), e.dv(), ProofOfWork.compute(mbx,
                 e.key(), 3))));
@@ -336,7 +337,7 @@ class GateATest {
         i2p.tegami.protocol.data.Fragment f = MessageCodec.encode(text("fake", "another text"), r.msid(), ah, null,
                 null, 0, MailNet.P, 16, MailNet.R).get(0);
         i2p.tegami.protocol.data.EmailPacket e = i2p.tegami.protocol.data.EmailPacket.seal(f, bundle.kemPublicKey(),
-                MailNet.P, MailNet.R);
+                MailNet.P, MailNet.R).withWork(Protocol.POW_FLOOR);
         i2p.tegami.protocol.Bytes32 mbx = i2p.tegami.protocol.Mailboxes.pub(ah,
                 i2p.tegami.protocol.Protocol.epoch(net.scheduler.now()));
         net.await(net.nodes.get(5).store(e));

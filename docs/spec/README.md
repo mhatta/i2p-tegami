@@ -29,4 +29,4 @@ Appendices, which do not concern interoperation:
 
 | Date | Change |
 |---|---|
-| 2026-12-25 | First version of this text. Email packets carry random bytes (`RAND`) where they named the recipient's key (`KEMID`) up to 0.1.90. An Index entry can be improved by a second store; deletion records count only for items whose `DV` they match. Unsigned mail always goes to the public mailbox. |
+| 2026-12-25 | First version of this text. Email packets carry random bytes (`RAND`) where they named the recipient's key (`KEMID`) up to 0.1.90. An Index entry can be improved by a second store; deletion records count only for items whose `DV` they match. Unsigned mail always goes to the public mailbox. Email packets carry proof of work of their own (`POW`), and storage nodes ask for 12 bits (`POW_FLOOR`). |

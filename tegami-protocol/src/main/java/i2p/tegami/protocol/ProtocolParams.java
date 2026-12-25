@@ -34,8 +34,8 @@ import i2p.tegami.crypto.Seal;
  */
 public record ProtocolParams(int emailSize, int maxFragments, int pubMaxFragments, int maxRetHops, int relaySize) {
 
-    /** Header of an Email packet before {@code SEALED}: TYPE, VER, KEY, TIME, DV, RAND, SLEN. */
-    public static final int EMAIL_HEADER_SIZE = 1 + 1 + 32 + 8 + 32 + 8 + 4; // 86
+    /** Header of an Email packet before {@code SEALED}: TYPE, VER, KEY, TIME, DV, RAND, POW, SLEN. */
+    public static final int EMAIL_HEADER_SIZE = 1 + 1 + 32 + 8 + 32 + 8 + ProofOfWork.SIZE + 4; // 96
 
     /** The current proposals of the specification. */
     public static final ProtocolParams DEFAULT = new ProtocolParams(8192, 3000, 16, 4, 16_384);
@@ -63,7 +63,7 @@ public record ProtocolParams(int emailSize, int maxFragments, int pubMaxFragment
         }
     }
 
-    /** Size of the fragment {@code U} inside an Email packet: {@code EMAIL_SIZE − 86 − 1,136}. */
+    /** Size of the fragment {@code U} inside an Email packet: {@code EMAIL_SIZE − 96 − 1,136}. */
     public int fragmentSize() {
         return emailSize - EMAIL_HEADER_SIZE - Seal.OVERHEAD;
     }

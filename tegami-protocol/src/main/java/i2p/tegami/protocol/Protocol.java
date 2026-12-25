@@ -44,6 +44,13 @@ public final class Protocol {
 
     /** Kademlia bucket size and replication factor {@code K} (spec 6.3). */
     public static final int K = 20;
+    /**
+     * {@code POW_FLOOR}: the least proof of work, in bits, that storage nodes
+     * take for an Email packet and for an Index entry. The bound is what the
+     * largest mail costs an honest sender: 3,000 fragments with two proofs
+     * each are 25 million hashes, seconds on a PC and minutes on a phone.
+     */
+    public static final int POW_FLOOR = 12;
 
     /** Longest validity period of a key bundle (spec 4.3). */
     public static final Duration BUNDLE_MAX_VALIDITY = Duration.ofDays(90);

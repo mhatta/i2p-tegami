@@ -50,13 +50,13 @@ class EmailPacketTest {
 
     @Test
     void sizesFollowTheSpec() {
-        assertEquals(6970, P.fragmentSize());
+        assertEquals(6960, P.fragmentSize());
         Fragment f0 = F.fragment0(Bytes32.random(F.random), 1, MSG);
         EmailPacket e = F.email(f0);
         assertEquals(8192, e.encode().length);
         assertEquals(0, e.time());
         assertEquals(5462, MailHeader.MAX_SIZE);
-        assertEquals(6970 - 77 - 5462, Fragment.capacity(P.fragmentSize(), f0.header()));
+        assertEquals(6960 - 77 - 5462, Fragment.capacity(P.fragmentSize(), f0.header()));
     }
 
     @Test
@@ -86,7 +86,7 @@ class EmailPacketTest {
         EmailPacket e = F.email(F.fragment(Bytes32.random(F.random), 1, 2, new byte[100]));
         byte[] enc = e.encode();
         // KEY, DV, RAND, SEALED (start, middle, end)
-        for (int off : new int[] {2, 42, 74, 86, 1000, 8191}) {
+        for (int off : new int[] {2, 42, 74, 96, 1000, 8191}) {
             byte[] bad = enc.clone();
             bad[off] ^= 1;
             assertThrows(InvalidPacketException.class, () -> EmailPacket.decode(bad, P).verifyKey(), "offset " + off);
@@ -128,10 +128,29 @@ class EmailPacketTest {
         byte[] aad = Bytes.concat(new byte[] {'E', 1}, wrongDv.bytes(), rand);
         byte[] sealed = Seal.seal(F.bobKem.publicKey(), Labels.MAIL, aad, f.encode(P.fragmentSize()), F.random);
         byte[] enc = new ByteWriter().u8('E').u8(1).bytes32(EmailPacket.keyOf(wrongDv, rand, sealed)).u64(0)
-                .bytes32(wrongDv).bytes(rand).var32(sealed).toByteArray();
+                .bytes32(wrongDv).bytes(rand).bytes(ProofOfWork.NONE.encode()).var32(sealed).toByteArray();
         EmailPacket e = EmailPacket.decode(enc, P);
         e.verifyKey();
         assertThrows(InvalidPacketException.class, () -> e.open(F.bobKem.seed(), P));
+    }
+
+    /** The work is for one KEY, is not covered by it, and is no proof for an Index entry. */
+    @Test
+    void carriesItsOwnWork() throws Exception {
+        EmailPacket e = F.email(F.fragment(Bytes32.random(F.random), 1, 2, new byte[10]));
+        assertEquals(ProofOfWork.NONE, e.pow());
+        EmailPacket w = EmailPacket.decode(e.withWork(10).encode(), P);
+        assertEquals(e.key(), w.key());
+        w.verifyKey();
+        assertEquals(10, w.pow().difficulty());
+        assertTrue(w.pow().verifyEmail(w.key()));
+        assertEquals(w.pow(), w.withTime(5).pow());
+        assertEquals(0, ProofOfWork.emailHash(w.key(), 10, w.pow().nonce())[0]);
+        Bytes32 other = Bytes32.random(F.random);
+        ProofOfWork hard = ProofOfWork.computeEmail(w.key(), 16);
+        assertFalse(hard.verifyEmail(other));
+        assertFalse(hard.verify(Bytes32.ZERO, w.key()));
+        w.open(F.bobKem.seed(), P);
     }
 
     @Test
@@ -141,7 +160,7 @@ class EmailPacketTest {
         ProtocolParams small = new ProtocolParams(4096, 3000, 16, 4, 0);
         assertThrows(MalformedPacketException.class, () -> EmailPacket.decode(enc, small));
         byte[] badSlen = enc.clone();
-        badSlen[85] ^= 1;
+        badSlen[95] ^= 1;
         assertThrows(MalformedPacketException.class, () -> EmailPacket.decode(badSlen, P));
     }
 

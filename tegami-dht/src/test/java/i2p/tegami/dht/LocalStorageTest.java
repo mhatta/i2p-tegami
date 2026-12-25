@@ -36,6 +36,7 @@ import org.junit.jupiter.api.Test;
 import i2p.tegami.crypto.CompositeSignature;
 import i2p.tegami.protocol.Bytes32;
 import i2p.tegami.protocol.ProofOfWork;
+import i2p.tegami.protocol.Protocol;
 import i2p.tegami.protocol.comm.IndexDeleteRequest;
 import i2p.tegami.protocol.comm.Status;
 import i2p.tegami.protocol.data.DataPacket;
@@ -49,7 +50,8 @@ import i2p.tegami.transport.Reply;
 
 /** Storage-node rules (spec 4.3, 7.1, 7.3, 7.7, 8.2), run against each {@link PacketStore}. */
 abstract class LocalStorageTest {
-    DhtConfig config = DhtConfig.DEFAULT;
+    /** Without a floor, so that a test does work only where it matters. */
+    DhtConfig config = DhtConfig.DEFAULT.withPowFloor(0);
     PacketStore store;
     LocalStorage s;
 
@@ -92,6 +94,18 @@ abstract class LocalStorageTest {
     }
 
     @Test
+    void anEmailNeedsWorkOfItsOwn() throws Exception {
+        LocalStorage floored = new LocalStorage(newStore(), DhtConfig.DEFAULT);
+        EmailPacket e = TestPackets.mail().packet();
+        assertEquals(Status.INSUFFICIENT_POW, floored.store(e.withPow(ProofOfWork.NONE), T0));
+        assertEquals(Status.INSUFFICIENT_POW, floored.store(e.withWork(4), T0));
+        ProofOfWork foreign = TestPackets.mail().packet().pow();
+        assertEquals(Status.INVALID_POW, floored.store(e.withPow(new ProofOfWork(1, 64, foreign.nonce())), T0));
+        assertEquals(Status.SUCCESS, floored.store(e, T0));
+        assertEquals(e.pow(), ((EmailPacket) data(floored.retrieve(DataPacket.TYPE_EMAIL, e.key()))).pow());
+    }
+
+    @Test
     void tamperedEmailGetsStatus3() throws Exception {
         TestPackets.Mail m = TestPackets.mail();
         byte[] raw = m.packet().encode();
@@ -121,7 +135,8 @@ abstract class LocalStorageTest {
         assertEquals(Status.SUCCESS, s.store(m.entry(mbx), T0));
         assertEquals(Status.DUPLICATE, s.store(m.entry(mbx), T0));
         IndexPacket back = (IndexPacket) data(s.retrieve(DataPacket.TYPE_INDEX, mbx));
-        assertEquals(List.of(new IndexPacket.Entry(m.key(), m.packet().dv(), T0, ProofOfWork.NONE)), back.entries());
+        assertEquals(List.of(new IndexPacket.Entry(m.key(), m.packet().dv(), T0,
+                ProofOfWork.compute(mbx, m.key(), Protocol.POW_FLOOR))), back.entries());
         assertEquals(Status.NO_DATA, s.retrieve(DataPacket.TYPE_INDEX, Bytes32.random(R)).status());
     }
 
@@ -138,7 +153,7 @@ abstract class LocalStorageTest {
         assertEquals(Status.SUCCESS, s.store(IndexPacket.forStore(mbx, m.key(), m.packet().dv(), w), now));
         assertEquals(List.of(new IndexPacket.Entry(m.key(), m.packet().dv(), now, w)), s.indexEntries(mbx));
         assertEquals(Status.DUPLICATE, s.store(old, now), "nor does it replace it");
-        assertEquals(Status.DUPLICATE, s.store(m.entry(mbx), now + DAY), "a replica's small difference in time");
+        assertEquals(Status.DUPLICATE, s.store(IndexPacket.forStore(mbx, m.key(), m.packet().dv(), w), now + DAY), "a replica's small difference in time");
         assertEquals(1, s.counts()[1]);
         // the same for the Email packet, whose KEY covers everything but the time
         assertEquals(Status.SUCCESS, s.store(m.packet().withTime(T0), now));
@@ -215,7 +230,7 @@ abstract class LocalStorageTest {
 
     @Test
     void aFullMailboxDropsItsWeakestEntryForOneWithMoreWork() throws Exception {
-        s = new LocalStorage(newStore(), DhtConfig.DEFAULT.withLimits(3, 100_000, 100_000, 1_000_000));
+        s = new LocalStorage(newStore(), DhtConfig.DEFAULT.withPowFloor(0).withLimits(3, 100_000, 100_000, 1_000_000));
         Bytes32 mbx = Bytes32.random(R);
         for (int i = 0; i < 3; i++) {
             s.store(IndexPacket.forStore(mbx, Bytes32.random(R), Bytes32.random(R), ProofOfWork.NONE), T0 + i);
@@ -234,7 +249,7 @@ abstract class LocalStorageTest {
     @Test
     void allMailboxesTogetherHaveALimit() throws Exception {
         // H2 of the M6 audit: made-up mailboxes cannot fill the disk
-        s = new LocalStorage(newStore(), DhtConfig.DEFAULT.withLimits(10, 2, 100_000, 1_000_000)); // 4 entries in all
+        s = new LocalStorage(newStore(), DhtConfig.DEFAULT.withPowFloor(0).withLimits(10, 2, 100_000, 1_000_000)); // 4 entries in all
         for (int i = 0; i < 4; i++) {
             assertEquals(Status.SUCCESS, s.store(IndexPacket.forStore(Bytes32.random(R), Bytes32.random(R),
                     Bytes32.random(R), ProofOfWork.NONE), T0));

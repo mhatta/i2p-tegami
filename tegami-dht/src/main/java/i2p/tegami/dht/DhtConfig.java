@@ -39,7 +39,7 @@ import i2p.tegami.protocol.Protocol;
  * @param maxFailures failures in a row before a peer is removed (pending: 3)
  * @param storeMinAck acknowledgements for a successful store, capped by the
  *        number of nodes found (pending: 3)
- * @param powFloor network-wide minimum proof of work (pending: 0 for now)
+ * @param powFloor least proof of work for an Email packet and for an Index entry (network-wide)
  * @param maxIndexEntries entries kept per mailbox (pending)
  * @param maxEmails Email packets kept by this node
  * @param maxBundles key bundles kept by this node
@@ -56,7 +56,7 @@ public record DhtConfig(int k, int alpha, int siblings, Duration lookupTimeout, 
         Duration retention, int maxLookupQueries, Duration findTimeout) {
 
     public static final DhtConfig DEFAULT = new DhtConfig(Protocol.K, 10, 100, Duration.ofMinutes(5),
-            Duration.ofHours(1), Duration.ofHours(1), Duration.ofMinutes(5), Duration.ofSeconds(1), 3, 3, 0,
+            Duration.ofHours(1), Duration.ofHours(1), Duration.ofMinutes(5), Duration.ofSeconds(1), 3, 3, Protocol.POW_FLOOR,
             10_000, 100_000, 100_000, 1_000_000, Protocol.RETENTION, 500,
             Duration.ofSeconds(10));
 

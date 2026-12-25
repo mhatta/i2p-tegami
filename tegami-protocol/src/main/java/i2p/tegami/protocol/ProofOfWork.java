@@ -59,10 +59,18 @@ public record ProofOfWork(int alg, int diff, long nonce) {
      * {@code diff} leading zero bits. Expected work: 2<sup>diff</sup> hashes.
      */
     public static ProofOfWork compute(Bytes32 mbx, Bytes32 key, int diff, long start) {
+        return find(Bytes.concat(Bytes.ascii(Labels.POW), mbx.bytes(), key.bytes(), Bytes.u8(diff)), diff, start);
+    }
+
+    /** As {@link #compute(Bytes32, Bytes32, int)}, for the Email packet {@code key} itself (spec 5.1). */
+    public static ProofOfWork computeEmail(Bytes32 key, int diff) {
+        return find(Bytes.concat(Bytes.ascii(Labels.EMAIL_POW), key.bytes(), Bytes.u8(diff)), diff, 0);
+    }
+
+    private static ProofOfWork find(byte[] prefix, int diff, long start) {
         if (diff < 1 || diff > 64) {
             throw new IllegalArgumentException("difficulty must be 1..64");
         }
-        byte[] prefix = Bytes.concat(Bytes.ascii(Labels.POW), mbx.bytes(), key.bytes(), Bytes.u8(diff));
         SHA256Digest d = new SHA256Digest();
         byte[] h = new byte[32];
         byte[] n = new byte[8];
@@ -91,13 +99,16 @@ public record ProofOfWork(int alg, int diff, long nonce) {
      * algorithms are never valid.
      */
     public boolean verify(Bytes32 mbx, Bytes32 key) {
-        if (alg == ALG_NONE) {
-            return diff == 0 && nonce == 0;
-        }
-        if (alg != ALG_HASHCASH) {
-            return false;
-        }
-        return leadingZeros(hash(mbx, key, diff, nonce), diff);
+        return alg == ALG_HASHCASH ? leadingZeros(hash(mbx, key, diff, nonce), diff) : isNone();
+    }
+
+    /** As {@link #verify}, for the Email packet {@code key} itself. */
+    public boolean verifyEmail(Bytes32 key) {
+        return alg == ALG_HASHCASH ? leadingZeros(emailHash(key, diff, nonce), diff) : isNone();
+    }
+
+    private boolean isNone() {
+        return alg == ALG_NONE && diff == 0 && nonce == 0;
     }
 
     /** The difficulty this proof demonstrates if valid: {@code DIFF} for ALG 1, otherwise 0. */
@@ -110,6 +121,13 @@ public record ProofOfWork(int alg, int diff, long nonce) {
         byte[] n = new byte[8];
         write64(n, nonce);
         return i2p.tegami.crypto.Hashes.h(Labels.POW, mbx.bytes(), key.bytes(), Bytes.u8(diff), n);
+    }
+
+    /** {@code H("tegami/email-pow/v1", KEY ‖ u8(DIFF) ‖ NONCE)}. */
+    public static byte[] emailHash(Bytes32 key, int diff, long nonce) {
+        byte[] n = new byte[8];
+        write64(n, nonce);
+        return i2p.tegami.crypto.Hashes.h(Labels.EMAIL_POW, key.bytes(), Bytes.u8(diff), n);
     }
 
     public byte[] encode() {

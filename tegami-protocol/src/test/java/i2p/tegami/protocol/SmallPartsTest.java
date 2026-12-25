@@ -152,7 +152,7 @@ class SmallPartsTest {
 
     @Test
     void paramsValidation() {
-        assertEquals(6970, ProtocolParams.DEFAULT.fragmentSize());
+        assertEquals(6960, ProtocolParams.DEFAULT.fragmentSize());
         assertThrows(IllegalArgumentException.class, () -> new ProtocolParams(1000, 3000, 16, 4, 0));
         assertThrows(IllegalArgumentException.class, () -> new ProtocolParams(8192, 3000, 3001, 4, 0));
         assertThrows(IllegalArgumentException.class, () -> new ProtocolParams(8192, 3000, 16, 0, 0));

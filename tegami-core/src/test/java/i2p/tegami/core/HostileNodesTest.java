@@ -141,12 +141,13 @@ class HostileNodesTest {
     }
 
     @Test
-    void anEntryWithoutWorkDoesNotKeepOutTheRealOne() throws Exception {
+    void anEntryWithTooLittleWorkDoesNotKeepOutTheRealOne() throws Exception {
         MailClient bob = net.client(tmp.resolve("bob"), 1);
         Identity b = bob.createIdentity("Bob");
         net.await(bob.publishBundle(b));
         Bytes32 mbx = Mailboxes.pub(b.ah(), Protocol.epoch(net.scheduler.now()));
-        MailClient alice = senderWatched(e -> onEveryNode(IndexPacket.forStore(mbx, e.key(), e.dv(), ProofOfWork.NONE)));
+        MailClient alice = senderWatched(e -> onEveryNode(IndexPacket.forStore(mbx, e.key(), e.dv(),
+                ProofOfWork.compute(mbx, e.key(), Protocol.POW_FLOOR))));
         net.await(alice.send(null, b.address(), mail("one"), false));
         assertEquals(1, net.await(bob.poll(b)).size());
     }
@@ -159,7 +160,7 @@ class HostileNodesTest {
         Bytes32 mbx = Mailboxes.pub(b.ah(), Protocol.epoch(net.scheduler.now()));
         long old = net.scheduler.now() - Protocol.RETENTION.toMillis() + 60_000;
         MailClient alice = senderWatched(e -> onEveryNode(new IndexPacket(mbx, List.of(new IndexPacket.Entry(e.key(),
-                e.dv(), old, ProofOfWork.compute(mbx, e.key(), 12))))));
+                e.dv(), old, ProofOfWork.compute(mbx, e.key(), MailConfig.DEFAULT.bundlePow()))))));
         net.await(alice.send(null, b.address(), mail("one"), false));
         for (DhtNode d : net.nodes) {
             d.storage().expire(net.scheduler.now() + 3_600_000);
@@ -176,7 +177,8 @@ class HostileNodesTest {
         MailClient alice = senderWatched(e -> {
             // an entry of the attacker's own with the same KEY, which he then deletes
             Bytes32 da = Bytes32.random(MailNet.R);
-            onEveryNode(IndexPacket.forStore(other, e.key(), EmailPacket.dvOf(da), ProofOfWork.NONE));
+            onEveryNode(IndexPacket.forStore(other, e.key(), EmailPacket.dvOf(da),
+                    ProofOfWork.compute(other, e.key(), Protocol.POW_FLOOR)));
             for (DhtNode d : net.nodes) {
                 d.storage().deleteIndexEntries(other, List.of(new IndexDeleteRequest.Item(e.key(), da)),
                         net.scheduler.now());
@@ -257,7 +259,7 @@ class HostileNodesTest {
         Bytes32 mbx = Mailboxes.pub(b.ah(), Protocol.epoch(net.scheduler.now()));
         for (int i = 0; i < 50; i++) {
             Bytes32 k = Bytes32.random(MailNet.R);
-            onEveryNode(IndexPacket.forStore(mbx, k, Bytes32.random(MailNet.R), ProofOfWork.compute(mbx, k, 12)));
+            onEveryNode(IndexPacket.forStore(mbx, k, Bytes32.random(MailNet.R), ProofOfWork.compute(mbx, k, MailConfig.DEFAULT.bundlePow())));
         }
         for (int i = 0; i < 6; i++) {
             net.await(bob.poll(b));
@@ -274,9 +276,10 @@ class HostileNodesTest {
         Bytes32 mbx = Mailboxes.pub(b.ah(), Protocol.epoch(net.scheduler.now()));
         i2p.tegami.protocol.data.Fragment f = new i2p.tegami.protocol.data.Fragment(Bytes32.random(MailNet.R),
                 Bytes32.random(MailNet.R), 5, MailNet.P.pubMaxFragments() + 1, null, 0, new byte[100]);
-        EmailPacket e = EmailPacket.seal(f, b.bundle(MailNet.R).kemPublicKey(), MailNet.P, MailNet.R);
+        EmailPacket e = EmailPacket.seal(f, b.bundle(MailNet.R).kemPublicKey(), MailNet.P, MailNet.R)
+                .withWork(Protocol.POW_FLOOR);
         onEveryNode(e);
-        onEveryNode(IndexPacket.forStore(mbx, e.key(), e.dv(), ProofOfWork.compute(mbx, e.key(), 12)));
+        onEveryNode(IndexPacket.forStore(mbx, e.key(), e.dv(), ProofOfWork.compute(mbx, e.key(), MailConfig.DEFAULT.bundlePow())));
         net.await(bob.poll(b));
         LocalStore s = LocalStore.open(tmp.resolve("bob"), MailNet.PASSWORD, MailNet.R);
         assertEquals(List.of(), s.list("pending"));

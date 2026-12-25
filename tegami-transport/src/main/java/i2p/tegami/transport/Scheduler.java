@@ -19,6 +19,9 @@
 
 package i2p.tegami.transport;
 
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Supplier;
+
 /**
  * Time and task execution. Everything above the transport takes the time from
  * here, so the same code runs in real time ({@link RealScheduler}) and in
@@ -35,6 +38,15 @@ public interface Scheduler {
 
     /** Runs {@code task} after {@code delayMillis}. */
     Cancellable schedule(long delayMillis, Runnable task);
+
+    /**
+     * Does long computations, such as proof of work, where they do not hold
+     * up the network; the result arrives on a thread of this scheduler. By
+     * default they are done at once, by the caller.
+     */
+    default <T> CompletableFuture<T> compute(Supplier<T> work) {
+        return CompletableFuture.completedFuture(work.get());
+    }
 
     /** A scheduled task. */
     interface Cancellable {

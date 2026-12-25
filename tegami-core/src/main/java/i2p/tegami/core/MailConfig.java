@@ -35,8 +35,8 @@ import i2p.tegami.protocol.Protocol;
  * @param bundleRepublish key bundle republication period (spec 9.7: 24 hours, pending)
  * @param bundleMaxAge a cached bundle older than this is fetched again (spec 9.2: 24 hours)
  * @param bundlePow proof of work this node asks for in its own bundle (pending)
- * @param powFloor network-wide minimum proof of work, used for private
- *        mailboxes (spec 8.4, pending)
+ * @param powFloor network-wide minimum proof of work, used for Email packets
+ *        and for private mailboxes (spec 5.1, 5.5)
  * @param storeAttempts attempts for each store before a send fails (spec 9.2)
  * @param retryDelay delay before the first retry; doubled each time
  * @param retention spec RETENTION, 100 days
@@ -48,7 +48,7 @@ public record MailConfig(Duration kemLifetime, Duration rotateBefore, Duration p
         Duration retryDelay, Duration retention, int maxIndexRounds) {
 
     public static final MailConfig DEFAULT = new MailConfig(Duration.ofDays(30), Duration.ofDays(7),
-            Duration.ofDays(90), Duration.ofHours(24), Duration.ofHours(24), 12, 0, 5, Duration.ofMinutes(1),
+            Duration.ofDays(90), Duration.ofHours(24), Duration.ofHours(24), 16, Protocol.POW_FLOOR, 5, Duration.ofMinutes(1),
             Protocol.RETENTION, 10);
 
     public MailConfig {

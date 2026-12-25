@@ -42,7 +42,7 @@ import crosscheck as cc
 V = json.loads((cc.ROOT / "docs/test-vectors/protocol-v1.json").read_text())
 EMAIL_SIZE = V["params"]["EMAIL_SIZE"]
 MAX_RET_HOPS = V["params"]["MAX_RET_HOPS"]
-U_SIZE = EMAIL_SIZE - 86 - 1136
+U_SIZE = EMAIL_SIZE - 96 - 1136
 
 checks = 0
 failures = 0
@@ -155,11 +155,15 @@ def main():
         check(len(e) == EMAIL_SIZE, "Email packet length")
         r = Reader(e)
         check(r.take(2) == b"E\x01", "Email TYPE/VER")
-        k, t, dv, rnd, slen = r.take(32), r.u64(), r.take(32), r.take(8), r.u32()
+        k, t, dv, rnd, epow, slen = r.take(32), r.u64(), r.take(32), r.take(8), r.take(10), r.u32()
         sealed = r.rest()
-        check(t == 0 and slen == len(sealed) == EMAIL_SIZE - 86, "TIME = 0, SLEN")
+        check(t == 0 and slen == len(sealed) == EMAIL_SIZE - 96, "TIME = 0, SLEN")
         check(rnd.hex() == fr["rand"], "Email RAND")
         check(k == cc.h("tegami/email-key/v1", dv, rnd, sealed) and k.hex() == fr["key"], "Email KEY")
+        check(epow.hex() == fr["pow"] and epow[0] == 1 and epow[1] == 12, "Email POW")
+        zeros = lambda n: int.from_bytes(cc.h("tegami/email-pow/v1", k, epow[1:2], struct.pack(">Q", n)), "big") >> 244 == 0
+        nonce = struct.unpack(">Q", epow[2:])[0]
+        check(zeros(nonce) and not any(zeros(n) for n in range(nonce)), "Email POW is the first that works")
         aad = b"E\x01" + dv + rnd
         u = open_seal(bob_kem_seed, "tegami/mail/v1", aad, sealed)
         check(u.hex() == fr["fragment"] and len(u) == U_SIZE, "fragment plaintext")

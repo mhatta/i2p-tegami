@@ -35,7 +35,8 @@ whether it comes from a sender or from another storage node:
 
 It MUST do the following when it gets an `S`.
 
-**Email packet.** Check the length and `KEY`, else status 3. If there is a
+**Email packet.** Check the length and `KEY`, else status 3, and the proof of
+work: status 4 if it is invalid, 5 if its difficulty is below `POW_FLOOR`. If there is a
 deletion record for `KEY` whose `DA` matches the packet's `DV`: status 7. If it
 holds the packet already: take over a TIME that is more than one day later than
 its own, with status 0; else status 7.

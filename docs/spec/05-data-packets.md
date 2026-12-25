@@ -24,20 +24,21 @@ One Email packet carries one fragment of a mail. It is always 8192 bytes long.
 | TIME | u64 | when it was stored; 0 from the sender (see [6.3](06-dht.md#63-time)) |
 | DV | [32] | `H("tegami/dv/v1", DA)`, for deletion |
 | RAND | [8] | random |
-| SLEN | u32 | length of SEALED, 8106 |
+| POW | [10] | proof of work for KEY ([5.5](#55-proof-of-work)) |
+| SLEN | u32 | length of SEALED, 8096 |
 | SEALED | [SLEN] | `Seal(KEMPK, "tegami/mail/v1", "E" \| 0x01 \| DV \| RAND, U)` |
 
 `RAND` MUST be random, and nobody may draw anything from it. It MUST NOT depend
 on the recipient. (Up to 0.1.90 it was `KEMID`, by which every storage node could
 look up the recipient among the public key bundles.)
 
-A storage node MUST check the length and `KEY`. As `KEY` covers `DV`, `RAND` and
-`SEALED`, only `TIME` can be changed on the way.
+A storage node MUST check the length, `POW` and `KEY`. As `KEY` covers `DV`,
+`RAND` and `SEALED`, only `TIME` and `POW` can be changed on the way.
 
 ## 5.2. Fragments (U)
 
 The sender compresses the message if that makes it shorter; the result is
-`MSG_ALL`. It is cut into `NFR` pieces, and each goes into one fragment of 6970
+`MSG_ALL`. It is cut into `NFR` pieces, and each goes into one fragment of 6960
 bytes.
 
 | Field | Size | Content |
@@ -116,15 +117,24 @@ In a store request NP is 1 and TIME is 0.
 | ALG | Meaning |
 |---|---|
 | 0 | none; all ten bytes MUST be 0 |
-| 1 | the first DIFF bits of `H("tegami/pow/v1", MBX \| KEY \| u8(DIFF) \| NONCE)` are 0 |
+| 1 | the first DIFF bits of the hash below are 0 |
 | 2 | reserved; invalid in version 1 |
+
+    for an Index entry:    H("tegami/pow/v1", MBX | KEY | u8(DIFF) | NONCE)
+    for an Email packet:   H("tegami/email-pow/v1", KEY | u8(DIFF) | NONCE)
 
 Other values are invalid. The difficulty of a proof is DIFF for ALG 1, and 0
 for ALG 0.
 
 Entries in the public mailbox MUST have at least the difficulty that the
 recipient's bundle asks for (`POW`). Storage nodes cannot tell public from
-private mailboxes; they ask for `POW_FLOOR`, which is 0 for now.
+private mailboxes. They MUST ask for `POW_FLOOR`, 12 bits, for every Index entry
+and every Email packet, and a sender MUST do at least that much.
+
+> The floor is set by what an honest sender can bear, not by what stops an
+> attacker, since a graphics card does the work a thousand times faster than a
+> phone. The largest mail has 3000 fragments, with two proofs each. At 12 bits
+> that is 25 million hashes: about 15 seconds on a PC.
 
 ## 5.6. Deletion records (T)
 

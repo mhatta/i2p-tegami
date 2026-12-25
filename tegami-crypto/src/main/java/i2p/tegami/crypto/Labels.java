@@ -59,6 +59,7 @@ public final class Labels {
 
     // 8.4 Proof of work
     public static final String POW = "tegami/pow/v1";
+    public static final String EMAIL_POW = "tegami/email-pow/v1";
 
     // 10 Local storage
     public static final String STORE = "tegami/store/v2";

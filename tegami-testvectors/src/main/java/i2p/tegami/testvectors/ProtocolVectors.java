@@ -151,7 +151,7 @@ final class ProtocolVectors {
 
         md.section("Email packets (7.1, 7.2)", "A signed mail from alice to bob with a pair proposal (PAIRFROM = "
                 + EPOCH + "), " + msgAll.length + " bytes uncompressed, in two fragments. Fragment 0 carries "
-                + cap0 + " message bytes.");
+                + cap0 + " message bytes. `POW` has " + Protocol.POW_FLOOR + " bits, with the smallest `NONCE` that works.");
         md.table("field", "fragment 0", "fragment 1");
 
         List<Object> list = Json.list();
@@ -162,7 +162,7 @@ final class ProtocolVectors {
             Fragment f = frags[i];
             byte[] u = f.encode(P.fragmentSize());
             EmailPacket e = EmailPacket.sealDerand(f, bobKemPk, P,
-                    input("mail/rand" + i, EmailPacket.RAND_SIZE), input("mail/eseed" + i, 64));
+                    input("mail/rand" + i, EmailPacket.RAND_SIZE), input("mail/eseed" + i, 64)).withWork(Protocol.POW_FLOOR);
             packets[i] = e;
             list.add(Json.obj()
                     .put("frid", i)
@@ -171,6 +171,7 @@ final class ProtocolVectors {
                     .put("fragment", toHex(u))
                     .put("dv", e.dv().toHex())
                     .put("rand", toHex(e.rand()))
+                    .put("pow", toHex(e.pow().encode()))
                     .put("key", e.key().toHex())
                     .put("email_packet", toHex(e.encode())));
             String[] col = {
