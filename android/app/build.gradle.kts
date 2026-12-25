@@ -38,6 +38,10 @@ android {
             applicationIdSuffix = ".debug"
         }
         release {
+            // R8 leaves out the code and resources nothing uses; F-Droid's reviewers ask for it
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // Left unsigned: apksigner signs it afterwards (README, "Releasing").
             // Otherwise the commit is written into the APK, which then differs between a clone and an archive.
             vcsInfo.include = false

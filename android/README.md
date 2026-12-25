@@ -110,8 +110,17 @@ key can never update the app again. Make it once, and keep two copies apart:
 5. Put the APK under exactly that name into the release on GitHub, where
    F-Droid looks for it, and publish the SHA-256 of the certificate with it.
 
+6. Keep `android/app/build/outputs/mapping/release/mapping.txt` with the
+   release: it turns the line numbers of a stack trace back into those of the
+   source (`retrace`, in the command-line tools of the SDK).
+
 F-Droid builds the tag itself and publishes this APK only if both are the same
 apart from the signature. CI builds the APK twice and compares.
+
+R8 leaves out what nothing uses, which F-Droid's reviewers ask for; the APK is
+a quarter of the size. The tests run without it, so try the release build
+itself on a device after changing a library or `proguard-rules.pro`. Code that
+is found by name needs a rule there, as I2P's library has.
 
 The app's ID, `org.mhatta.tegami`, can never change; the Kotlin packages are
 called `i2p.tegami.android` all the same.
