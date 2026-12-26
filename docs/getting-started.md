@@ -100,7 +100,10 @@ last is the one that works. **Quit** stops it. Mail is fetched only while it
 runs and is unlocked.
 
 While it runs, locked or not, it is also a node: it keeps packets for others as
-`tegami-node` does. You need no `tegami-node` beside it.
+`tegami-node` does. You need no `tegami-node` beside it. **To help the network,
+lock it instead of quitting when you are done.** If you have a computer that is
+always on, such as a small server, a [`tegami-node`](#running-a-node) there helps
+even more.
 
 It works without a configuration file. To change something, such as `send.rate`,
 make `~/.config/tegami-mail.conf`, or `%LOCALAPPDATA%\Tegami\tegami-mail.conf` on
@@ -173,9 +176,12 @@ nothing to change:
 | Data on Debian or Ubuntu | `~/.local/share/tegami` | `/var/lib/tegami-node` |
 | I2P destination | its own | its own |
 
-It is worth it only if the computer stays on and you want to support the network
-while `tegami-mail` is closed. With i2pd, raise the bandwidth as above: the two
-share it. If you limit them with `send.rate` instead, it is the sum of the two
+It is worth it only if the computer stays on, and you want to support the network
+also while `tegami-mail` is closed or after a restart. On a computer that is
+switched off every day, `tegami-mail` alone does as much: the network needs nodes
+that stay, on different computers, more than two on one.
+
+With i2pd, raise the bandwidth as above: the two share it. If you limit them with `send.rate` instead, it is the sum of the two
 that has to stay below i2pd's limit.
 
 **Do not keep an address that has to stay anonymous on the computer of a
