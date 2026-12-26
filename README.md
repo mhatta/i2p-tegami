@@ -1,5 +1,10 @@
 # I2P-Tegami
 
+[![CI](https://github.com/mhatta/i2p-tegami/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mhatta/i2p-tegami/actions/workflows/ci.yml)
+[![Fuzz](https://github.com/mhatta/i2p-tegami/actions/workflows/fuzz.yml/badge.svg?branch=main)](https://github.com/mhatta/i2p-tegami/actions/workflows/fuzz.yml)
+[![Release](https://img.shields.io/github/v/release/mhatta/i2p-tegami?include_prereleases)](https://github.com/mhatta/i2p-tegami/releases)
+[![License](https://img.shields.io/github/license/mhatta/i2p-tegami)](LICENSE)
+
 I2P-Tegami ("tegami" is Japanese for *letter*) is a serverless, anonymous,
 end-to-end encrypted mail system that runs on top of [I2P](https://i2p.net/).
 It is the successor to [I2P-Bote](https://github.com/mhatta/i2p.i2p-bote) and
