@@ -47,6 +47,12 @@ sealed interface Attachment {
         /** More is slow to lay out. */
         private const val MAX_TEXT = 256 * 1024
 
+        /**
+         * The pixels of a picture that is opened here. Some kinds need all of them in memory to
+         * be read, however small they are shown: a file of a few KB could take a gigabyte.
+         */
+        private const val MAX_PIXELS = 64_000_000L
+
         /** The longer side of a picture in memory. */
         private const val MAX_SIDE = 3_000
 
@@ -83,11 +89,23 @@ sealed interface Attachment {
                 return null
             }
             return try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) decode(data) else decodeOld(data)
+                val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(data, 0, data.size, o)
+                when {
+                    !fits(o.outWidth, o.outHeight) -> null
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.P -> decode(data)
+                    else -> decodeOld(data, o)
+                }
             } catch (_: IOException) { // broken
+                null
+            } catch (_: RuntimeException) { // broken, too
+                null
+            } catch (_: OutOfMemoryError) {
                 null
             }
         }
+
+        internal fun fits(width: Int, height: Int): Boolean = width > 0 && height > 0 && width.toLong() * height <= MAX_PIXELS
 
         @androidx.annotation.RequiresApi(Build.VERSION_CODES.P)
         private fun decode(data: ByteArray): Bitmap =
@@ -96,12 +114,7 @@ sealed interface Attachment {
                 d.setTargetSampleSize(sample(info.size.width, info.size.height))
             }
 
-        private fun decodeOld(data: ByteArray): Bitmap? {
-            val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(data, 0, data.size, o)
-            if (o.outWidth <= 0 || o.outHeight <= 0) {
-                return null
-            }
+        private fun decodeOld(data: ByteArray, o: BitmapFactory.Options): Bitmap? {
             o.inSampleSize = Integer.highestOneBit(2 * sample(o.outWidth, o.outHeight) - 1)
             o.inJustDecodeBounds = false
             val b = BitmapFactory.decodeByteArray(data, 0, data.size, o) ?: return null

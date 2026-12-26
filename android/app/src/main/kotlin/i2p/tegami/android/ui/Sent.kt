@@ -55,6 +55,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import i2p.tegami.android.LongText
 import i2p.tegami.android.MainViewModel
 import i2p.tegami.android.Outgoing
 import i2p.tegami.android.Place
@@ -174,7 +175,7 @@ fun SentMessageScreen(model: MainViewModel, id: String) {
                 if (content.text == null) {
                     Quiet(stringResource(R.string.sent_not_kept))
                 } else {
-                    SelectionContainer { Text(content.text, style = MaterialTheme.typography.bodyLarge) }
+                    SelectionContainer { Text(LongText.beginning(content.text), style = MaterialTheme.typography.bodyLarge) }
                     content.attachments.forEach { a ->
                         AttachmentRow(a.name, Formatter.formatShortFileSize(context, a.size.toLong())) {}
                     }

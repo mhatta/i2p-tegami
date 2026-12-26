@@ -58,6 +58,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import i2p.tegami.android.LongText
 import i2p.tegami.android.MainViewModel
 import i2p.tegami.android.OpenMail
 import i2p.tegami.android.Place
@@ -175,7 +176,11 @@ private fun Content(model: MainViewModel, open: OpenMail, snackbar: SnackbarHost
             }
         }
     }
-    SelectionContainer { Text(open.text, Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodyLarge) }
+    val text = remember(open) { LongText.beginning(open.text) }
+    SelectionContainer { Text(text, Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodyLarge) }
+    if (text.length < open.text.length) {
+        OutlinedButton({ model.go(Place.Attached(Place.WHOLE_TEXT)) }, Modifier.fillMaxWidth()) { Text(stringResource(R.string.whole_text)) }
+    }
     if (open.attachments.isNotEmpty()) {
         Attachments(model, open.attachments, snackbar)
     }

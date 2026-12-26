@@ -47,7 +47,7 @@
     <string name="unlock_key_failed">The key of this device does not open the mail: %1$s</string>
     <string name="working">One moment…</string>
     <string name="identity_title">Make your address</string>
-    <string name="identity_text">Others write to this address. You can have several, and nobody can tell that they belong together.</string>
+    <string name="identity_text">Others write to this address. You can have several; the addresses themselves do not show that they belong together.</string>
     <string name="identity_name">Name</string>
     <string name="identity_name_note">Sent along with signed mail. It can be anything.</string>
     <string name="identity_make">Make address</string>
@@ -76,6 +76,7 @@
     <string name="poses_text">The signature belongs to this address, which is not the one you have for %1$s. Make sure some other way that it is them.</string>
     <string name="claims_text">The sender goes by “%1$s”. Nothing vouches for that name.</string>
     <string name="anonymous_text">This mail is not signed. Nobody can tell who wrote it, and you cannot reply.</string>
+    <string name="whole_text">Show the whole text</string>
     <string name="attachment_open">Open</string>
     <string name="attachment_other_app">Another app</string>
     <string name="attachment_cannot_show">This app shows pictures and plain text. Open this file in another app, or save it.</string>

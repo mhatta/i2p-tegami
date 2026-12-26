@@ -32,6 +32,8 @@ import android.os.ParcelFileDescriptor
 import android.os.ProxyFileDescriptorCallback
 import android.os.storage.StorageManager
 import android.provider.OpenableColumns
+import android.system.ErrnoException
+import android.system.OsConstants
 import android.webkit.MimeTypeMap
 import java.io.FileNotFoundException
 import java.util.UUID
@@ -39,15 +41,21 @@ import java.util.UUID
 /**
  * Lets one other app, which the user chose, read one attachment. It is read
  * from the memory of this process and never written to a file; the address of
- * it is random, and dead once the store is locked or another attachment is
- * opened this way.
+ * it is random, and dead, for an app that has it open too, once the store is
+ * locked or another attachment is opened this way.
  */
 class AttachmentProvider : ContentProvider() {
     private class Lent(val id: String, val name: String, val type: String, val data: ByteArray)
 
     override fun onCreate(): Boolean = true
 
-    private fun find(uri: Uri): Lent? = lent?.takeIf { it.id == uri.lastPathSegment }
+    private fun find(uri: Uri): Lent? = lent?.takeIf { it.id == uri.lastPathSegment && isOpen() }
+
+    /** The screen may be gone, and nobody there to call [takeBack], when the store locks itself. */
+    private fun isOpen(): Boolean {
+        val app = context?.applicationContext as? TegamiApplication ?: return true // in tests
+        return app.host.client.status().unlocked.also { if (!it) takeBack() }
+    }
 
     override fun getType(uri: Uri): String? = find(uri)?.type
 
@@ -67,13 +75,18 @@ class AttachmentProvider : ContentProvider() {
         }
         val storage = checkNotNull(context).getSystemService(StorageManager::class.java)
         // not a pipe: some apps, those for PDF among them, read back and forth
-        return storage.openProxyFileDescriptor(ParcelFileDescriptor.MODE_READ_ONLY, Reader(l.data), handler)
+        return storage.openProxyFileDescriptor(ParcelFileDescriptor.MODE_READ_ONLY, Reader(l), handler)
     }
 
-    private class Reader(private val data: ByteArray) : ProxyFileDescriptorCallback() {
-        override fun onGetSize(): Long = data.size.toLong()
+    private inner class Reader(private val l: Lent) : ProxyFileDescriptorCallback() {
+        override fun onGetSize(): Long = l.data.size.toLong()
 
-        override fun onRead(offset: Long, size: Int, to: ByteArray): Int = piece(data, offset, size, to)
+        override fun onRead(offset: Long, size: Int, to: ByteArray): Int {
+            if (lent !== l || !isOpen()) {
+                throw ErrnoException("read", OsConstants.EIO)
+            }
+            return piece(l.data, offset, size, to)
+        }
 
         override fun onRelease() = Unit
     }

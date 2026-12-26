@@ -27,14 +27,14 @@ import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -64,7 +64,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import i2p.tegami.android.Attachment
+import i2p.tegami.android.LongText
 import i2p.tegami.android.MainViewModel
+import i2p.tegami.android.Place
 import i2p.tegami.android.R
 import i2p.tegami.client.Mime
 import kotlinx.coroutines.launch
@@ -96,10 +98,10 @@ fun AttachmentScreen(model: MainViewModel, index: Int) {
     var asking by rememberSaveable { mutableStateOf(false) }
     val info = model.open?.attachments?.find { it.index == index }
     Scaffold(
-        topBar = { BackBar(info?.name ?: "", { model.back() }) },
+        topBar = { BackBar(info?.name ?: stringResource(R.string.message), { model.back() }) },
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
-            Row(
+            if (index != Place.WHOLE_TEXT) Row(
                 Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp),
                 Arrangement.spacedBy(12.dp),
             ) {
@@ -117,11 +119,16 @@ fun AttachmentScreen(model: MainViewModel, index: Int) {
             when (val a = model.attachment) {
                 null -> if (model.problem == null) Waiting()
                 is Attachment.Picture -> Picture(a)
-                is Attachment.PlainText -> SelectionContainer(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                    Text(
-                        a.text, Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
-                        fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodyMedium,
-                    )
+                is Attachment.PlainText -> SelectionContainer(Modifier.fillMaxSize()) {
+                    val blocks = remember(a) { LongText.blocks(a.text) }
+                    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp)) {
+                        items(blocks.size) {
+                            Text(
+                                blocks[it], Modifier.fillMaxWidth(),
+                                fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                    }
                 }
                 is Attachment.Other -> Quiet(stringResource(R.string.attachment_cannot_show), Modifier.padding(20.dp))
             }

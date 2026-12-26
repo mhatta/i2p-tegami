@@ -21,6 +21,7 @@ package i2p.tegami.android
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -52,6 +53,28 @@ class AttachmentTest {
         assertEquals(1, Attachment.sample(3_000, 10))
         assertEquals(2, Attachment.sample(10, 3_001))
         assertEquals(4, Attachment.sample(12_000, 9_000))
+    }
+
+    @Test
+    fun hugePicturesAreNotRead() {
+        assertTrue(Attachment.fits(8_000, 8_000))
+        assertFalse(Attachment.fits(16_383, 16_383))
+        assertFalse(Attachment.fits(Int.MAX_VALUE, Int.MAX_VALUE))
+        assertFalse(Attachment.fits(-1, -1))
+    }
+
+    @Test
+    fun longTextComesInPieces() {
+        for (text in listOf("", "a", "\n", "a\nb", "\n".repeat(300_000), "x".repeat(300_000), "x\uD83D\uDE00".repeat(50_000), "line\n".repeat(9_999))) {
+            val blocks = LongText.blocks(text)
+            assertTrue(blocks.all { it.length <= 2_000 && it.count { c -> c == '\n' } <= 40 })
+            assertEquals(text.replace("\n", ""), blocks.joinToString("").replace("\n", ""))
+            assertTrue(blocks.none { it.isNotEmpty() && (it.last().isHighSurrogate() || it.first().isLowSurrogate()) })
+            val b = LongText.beginning(text)
+            assertTrue(text.startsWith(b) && b.length <= 60_000 && b.count { it == '\n' } <= 1_500)
+            assertTrue(b == text || b.length > 1_000)
+        }
+        assertEquals(listOf("a\nb"), LongText.blocks("a\nb"))
     }
 
     @Test

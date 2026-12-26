@@ -1,0 +1,6 @@
+- Sending and receiving are several times faster
+- Opens pictures and plain text in the app, and other files in an app of your choice
+- Looks for mail while the app is open, if relays are in use
+- Shows how many relays are known
+- Can put an icon on the home screen
+- Long mail and huge pictures no longer freeze the app

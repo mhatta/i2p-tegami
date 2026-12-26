@@ -82,9 +82,13 @@ sealed interface Place {
     data class Message(val id: String) : Place
     data class SentMessage(val id: String) : Place
 
-    /** An attachment of the open mail. */
+    /** An attachment of the open mail, or, with [WHOLE_TEXT], its text. */
     data class Attached(val index: Int) : Place
     data object Compose : Place
+
+    companion object {
+        const val WHOLE_TEXT = -1
+    }
 
     /** A new contact, or one to rename: then [address] is known. */
     data class Contact(val address: String?, val name: String, val warn: Boolean = false) : Place
@@ -273,10 +277,13 @@ class MainViewModel(
 
     private var checked = Long.MIN_VALUE
 
-    /** Looks for mail when the app is opened, and every two minutes while it is, unless the user wants to do that by hand. */
+    /**
+     * Looks for mail when the app is opened, and every two minutes while it is, unless the user wants to do that by
+     * hand. Only through relays: otherwise the nodes that keep the mail would see when this one's user is there.
+     */
     private fun checkNowAndThen(s: Status) {
         val now = System.nanoTime() / 1_000_000
-        if (checkWhileShown && s.ready && !s.checking && host.checkMinutes > 0 && (checked == Long.MIN_VALUE || now - checked >= SHOWN_CHECK_MS)) {
+        if (checkWhileShown && s.ready && s.relays.inUse && !s.checking && host.checkMinutes > 0 && (checked == Long.MIN_VALUE || now - checked >= SHOWN_CHECK_MS)) {
             checked = now
             try {
                 client.check(true)
@@ -609,7 +616,7 @@ class MainViewModel(
                 current ?: return,
                 to = "$to@tegami",
                 subject = if (subject.startsWith("re:", ignoreCase = true)) subject else "Re: $subject",
-                text = "\n\n" + quote + "\n" + o.text.trimEnd().lines().joinToString("\n") { "> $it" },
+                text = "\n\n" + quote + "\n" + LongText.beginning(o.text).trimEnd().lines().joinToString("\n") { "> $it" },
             ),
         )
     }
@@ -726,6 +733,10 @@ class MainViewModel(
     }
 
     private fun readAttachment(index: Int) {
+        if (index == Place.WHOLE_TEXT) {
+            attachment = open?.let { Attachment.PlainText("", it.text) }
+            return
+        }
         val name = open?.attachments?.find { it.index == index }?.name.orEmpty()
         var read: Attachment? = null
         act(after = { if (place == Place.Attached(index)) attachment = read }) { read = Attachment.of(name, attached(index)) }
