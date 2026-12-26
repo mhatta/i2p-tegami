@@ -26,6 +26,11 @@ So try it with mail that does not matter.
 | Screen | in the router console | in the browser | none |
 | Router | Java I2P 2.9.0 or later | i2pd or Java I2P | Java I2P or i2pd |
 
+With i2pd, take `tegami-mail` for mail, or `tegami-node` to support the network
+without a mailbox. Few people need both: see
+[tegami-mail and tegami-node together](#tegami-mail-and-tegami-node-together).
+The plugin runs inside Java I2P and does not work with i2pd.
+
 For Android there is an app (from 0.3.0), which needs I2P or i2pd on the same
 device. The files are on the
 [releases page](https://github.com/mhatta/i2p-tegami/releases).
@@ -52,16 +57,37 @@ You need Java 17 or later.
 5. Wait until the top of the page shows some peers, such as `I2P: 3 peers`.
    After a router start this can take some minutes.
 
-## tegami-mail, for i2pd
+## Setting up i2pd
 
-1. Turn on I2CP in the router. For i2pd, in `i2pd.conf`:
+`tegami-mail` and `tegami-node` both reach the router over I2CP, on
+`127.0.0.1:7654`. i2pd has it off by default, and allows itself only 32 KB/s,
+which is little for Tegami. Change both in `i2pd.conf` (`/etc/i2pd/i2pd.conf`
+with the Debian and Ubuntu package). `bandwidth` belongs at the top of the file,
+before the first section:
 
-   ```
-   [i2cp]
-   enabled = true
-   ```
+```ini
+bandwidth = P
 
-   Then restart it. i2pd is slow by default; `bandwidth = P` helps.
+[i2cp]
+enabled = true
+address = 127.0.0.1
+port = 7654
+```
+
+If the file already has these lines, change them there instead of adding them
+again. Then restart i2pd, with `sudo systemctl restart i2pd` on Debian or Ubuntu.
+One i2pd serves both programs, and whatever else uses it.
+
+If you would rather keep i2pd's default bandwidth, set `send.rate = 16` in the
+configuration of the Tegami program instead, so that i2pd does not have to drop
+packets. Sending is then slower.
+
+## tegami-mail
+
+For i2pd, or for Java I2P if you do not want the plugin.
+
+1. Set up the router: [i2pd as above](#setting-up-i2pd). In Java I2P, see
+   Configure → Clients → "I2P Client Interface".
 2. On Debian or Ubuntu, install the `.deb` with
    `sudo apt install ./tegami-mail_VERSION-1_all.deb` and start **Tegami** from
    the menu, or `tegami-mail` in a terminal. On Windows, unpack the zip and start
@@ -72,6 +98,14 @@ You need Java 17 or later.
 To open the page again later, start tegami-mail once more; the page opened
 last is the one that works. **Quit** stops it. Mail is fetched only while it
 runs and is unlocked.
+
+While it runs, locked or not, it is also a node: it keeps packets for others as
+`tegami-node` does. You need no `tegami-node` beside it.
+
+It works without a configuration file. To change something, such as `send.rate`,
+make `~/.config/tegami-mail.conf`, or `%LOCALAPPDATA%\Tegami\tegami-mail.conf` on
+Windows; [the example](../tegami-mail/src/dist/tegami-mail.conf.example) lists
+the settings.
 
 ## Your first mail
 
@@ -110,22 +144,9 @@ Good to know:
 `tegami-node` keeps packets and relays for others. It has no mailbox and no
 screen, and works with Java I2P and i2pd.
 
-**The router** has to offer I2CP on `127.0.0.1:7654`. In Java I2P, see
-Configure → Clients → "I2P Client Interface". i2pd has it off by default: turn
-it on in `i2pd.conf`, and give i2pd more than its default 32 KB/s. `bandwidth`
-belongs at the top of the file, before the first section:
-
-```ini
-bandwidth = P
-
-[i2cp]
-enabled = true
-address = 127.0.0.1
-port = 7654
-```
-
-If you would rather keep i2pd's default bandwidth, set `send.rate = 16` in the
-node's own configuration instead.
+**The router** has to offer I2CP on `127.0.0.1:7654`. For i2pd, see
+[Setting up i2pd](#setting-up-i2pd); in Java I2P, Configure → Clients → "I2P
+Client Interface".
 
 **Debian or Ubuntu:**
 
@@ -139,6 +160,34 @@ It starts by itself, now and after a reboot. The configuration is
 
 **Windows:** unpack `tegami-node-VERSION-windows-x64.zip` and follow
 `windows/README.txt`. No Java is needed.
+
+## tegami-mail and tegami-node together
+
+They can run on one computer, at the same time and on the same router, with
+nothing to change:
+
+| | `tegami-mail` | `tegami-node` |
+| --- | --- | --- |
+| Runs | when you start it, as you | always, as a service |
+| Port on 127.0.0.1 | 7674, and 2525 and 1143 for mail programs | 7673 |
+| Data on Debian or Ubuntu | `~/.local/share/tegami` | `/var/lib/tegami-node` |
+| I2P destination | its own | its own |
+
+It is worth it only if the computer stays on and you want to support the network
+while `tegami-mail` is closed. With i2pd, raise the bandwidth as above: the two
+share it. If you limit them with `send.rate` instead, it is the sum of the two
+that has to stay below i2pd's limit.
+
+**Do not keep an address that has to stay anonymous on the computer of a
+[built-in node](#becoming-a-built-in-node).** Who runs a built-in node is public.
+Two programs on one computer go away and come back together, whenever it or its
+router restarts, and somebody who watches for long can conclude that they belong
+together. Use another computer with its own router for such an address. For an
+address that is public under the same name anyway, it does not matter.
+
+**The plugin and `tegami-mail`** use the same ports for mail programs. To run
+both on one computer, give `tegami-mail` others with `smtp.port` and `imap.port`
+in its configuration, or `0` to turn them off.
 
 ## Becoming a built-in node
 
@@ -164,7 +213,8 @@ A later release can then carry your node. The list is public.
   `certificates/plugin/`, or has another name.
 - **`I2P: 0 peers`:** give the router ten minutes. If it stays, open an issue.
 - **`I2P: not connected`:** the node cannot reach the router. Hold the pointer
-  over the message to see the reason.
+  over the message to see the reason. With i2pd, I2CP is probably still off:
+  see [Setting up i2pd](#setting-up-i2pd), and restart i2pd after the change.
 - **Something else:** open an
   [issue](https://github.com/mhatta/i2p-tegami/issues). For a weakness, please
   see [SECURITY.md](../SECURITY.md) instead.
