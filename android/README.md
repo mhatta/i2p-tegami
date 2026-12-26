@@ -11,6 +11,8 @@ directly. Android 8.0 (API 26) or later.
 - reading the address of someone else from a QR code, with the camera or from
   a picture
 - the inbox: reading, answering and deleting mail
+- opening attachments: pictures (JPEG, PNG, GIF, WebP) and plain text in the
+  app, the rest in another app of the user's choice; or saving them
 - writing, signed or anonymously, with attachments; one draft, kept in the
   encrypted store
 - sent mail and how far it got; contacts; settings
@@ -29,7 +31,22 @@ The camera is asked for when a code is to be read, and only used while that
 screen is open. The frames stay in memory, are read on the device (CameraX and
 ZXing; nothing of Google Play), and are dropped.
 
+## Attachments
+
+What an attachment is, the app finds out from its content, not from the name or
+type the sender gave it. HTML is shown as text, so nothing in it is loaded or
+run. Pictures are decoded by Android, which is why nothing is opened, nor shown
+in small, before the user taps **Open**.
+
+For another app, `AttachmentProvider` lends one attachment, read-only, from
+the memory of the process; it is never written to a file. Its address is
+random, given to that one app, and dead once the store is locked. The app warns
+first: the other one can keep a copy, and may go to the Internet outside I2P.
+
 ## In the background
+
+While the app is on the screen it looks for mail on opening and every two
+minutes, unless the user wants to do it by hand.
 
 `CheckJob` looks for mail every hour, or as often as the user wants; Android
 decides when exactly, and lets it wait while the device lies unused. It works

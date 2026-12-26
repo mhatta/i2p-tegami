@@ -63,6 +63,7 @@ fun App(model: MainViewModel) {
                 when (val at = model.place) {
                     Place.Inbox -> InboxScreen(model, s)
                     is Place.Message -> MessageScreen(model)
+                    is Place.Attached -> AttachmentScreen(model, at.index)
                     Place.Compose -> ComposeScreen(model)
                     Place.Sent -> SentScreen(model)
                     is Place.SentMessage -> SentMessageScreen(model, at.id)

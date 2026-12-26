@@ -20,6 +20,8 @@
 package i2p.tegami.android
 
 import android.content.ContentResolver
+import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.compose.runtime.getValue
@@ -79,6 +81,9 @@ sealed interface Place {
     data object Settings : Tab
     data class Message(val id: String) : Place
     data class SentMessage(val id: String) : Place
+
+    /** An attachment of the open mail. */
+    data class Attached(val index: Int) : Place
     data object Compose : Place
 
     /** A new contact, or one to rename: then [address] is known. */
@@ -153,6 +158,7 @@ class MainViewModel(
     host: () -> ClientHost,
     private val notices: Notices,
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val checkWhileShown: Boolean = false,
 ) : ViewModel() {
     private val host by lazy(host)
     private val client: TegamiClient get() = this.host.client
@@ -182,6 +188,10 @@ class MainViewModel(
     var mails by mutableStateOf<List<Mail>?>(null)
         private set
     var open by mutableStateOf<OpenMail?>(null)
+        private set
+
+    /** The attachment that is open; null while it is read. */
+    var attachment by mutableStateOf<Attachment?>(null)
         private set
     var sent by mutableStateOf<List<Outgoing>?>(null)
         private set
@@ -255,9 +265,25 @@ class MainViewModel(
                     notices.mailSeen()
                 }
                 host.scheduleChecks()
+                checkNowAndThen(s)
             }
         }
         withContext(io) { host.stayIfNeeded() }
+    }
+
+    private var checked = Long.MIN_VALUE
+
+    /** Looks for mail when the app is opened, and every two minutes while it is, unless the user wants to do that by hand. */
+    private fun checkNowAndThen(s: Status) {
+        val now = System.nanoTime() / 1_000_000
+        if (checkWhileShown && s.ready && !s.checking && host.checkMinutes > 0 && (checked == Long.MIN_VALUE || now - checked >= SHOWN_CHECK_MS)) {
+            checked = now
+            try {
+                client.check(true)
+            } catch (_: ClientException) {
+                // locked or disconnected just now
+            }
+        }
     }
 
     /** What was read from the store leaves the memory with the lock. */
@@ -265,6 +291,8 @@ class MainViewModel(
         identities = null
         mails = null
         open = null
+        attachment = null
+        AttachmentProvider.takeBack()
         sent = null
         openSent = null
         contacts = emptyList()
@@ -492,12 +520,16 @@ class MainViewModel(
         if (way.none { it is Place.Message }) {
             open = null
         }
+        if (way.none { it is Place.Attached }) {
+            attachment = null
+        }
         if (way.none { it is Place.SentMessage }) {
             openSent = null
         }
         when (val to = place) {
             is Place.Message -> if (open == null) read(to.id)
             is Place.SentMessage -> if (openSent == null) readSent(to.id)
+            is Place.Attached -> readAttachment(to.index)
             Place.Sent, Place.Settings, Place.Privacy -> act { } // read what they show
             else -> {}
         }
@@ -687,18 +719,37 @@ class MainViewModel(
 
     fun askedForNotices() = act { host.askedForNotices = true }
 
+    /** Reads an attachment of the open mail from the store. */
+    private fun attached(index: Int): ByteArray {
+        val id = open?.mail?.summary?.id() ?: throw IOException("no mail is open")
+        return Mime.attachment(client.message(current ?: throw IOException("no address"), id).message(), index)
+    }
+
+    private fun readAttachment(index: Int) {
+        val name = open?.attachments?.find { it.index == index }?.name.orEmpty()
+        var read: Attachment? = null
+        act(after = { if (place == Place.Attached(index)) attachment = read }) { read = Attachment.of(name, attached(index)) }
+    }
+
+    /** Hands an attachment of the open mail to another app: [start] gets the intent that opens it. */
+    fun lendAttachment(index: Int, context: Context, start: (Intent) -> Unit) {
+        val name = open?.attachments?.find { it.index == index }?.name ?: return
+        val app = context.applicationContext
+        var intent: Intent? = null
+        act(after = { intent?.let(start) }) { intent = AttachmentProvider.lend(app, name, attached(index)) }
+    }
+
     /** Writes an attachment of the open mail to where the user said. */
     fun saveAttachment(index: Int, to: Uri, stream: (Uri) -> OutputStream?, saved: () -> Unit) {
-        val id = open?.mail?.summary?.id() ?: return
-        val address = current ?: return
         act(after = saved) {
-            val data = Mime.attachment(client.message(address, id).message(), index)
+            val data = attached(index)
             (stream(to) ?: throw IOException("cannot write to $to")).use { it.write(data) }
         }
     }
 
     companion object {
         private const val REFRESH_MS = 2_000L
+        private const val SHOWN_CHECK_MS = 120_000L
         private const val DRAFT = "draft"
 
         /** More than a mail holds; the client says exactly how much fits. */

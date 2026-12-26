@@ -51,6 +51,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- One attachment, for one app the user chose: see AttachmentProvider -->
+        <provider
+            android:name=".AttachmentProvider"
+            android:authorities="${applicationId}.attachment"
+            android:exported="false"
+            android:grantUriPermissions="true" />
         <service
             android:name=".CheckJob"
             android:exported="false"

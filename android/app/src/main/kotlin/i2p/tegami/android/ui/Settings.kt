@@ -20,6 +20,9 @@
 package i2p.tegami.android.ui
 
 import android.content.Intent
+import android.content.pm.ShortcutInfo
+import android.content.pm.ShortcutManager
+import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -129,6 +132,7 @@ fun SettingsScreen(model: MainViewModel, s: Status) {
                     )
                 }
             }
+            HomeIconRow()
             RouterRow(model, s)
             LinkRow(stringResource(R.string.licences), stringResource(R.string.licences_note)) { model.go(Place.Licences) }
             Quiet(
@@ -286,5 +290,24 @@ private fun LinkRow(title: String, note: String?, value: String? = null, enabled
         if (value != null) {
             Text(value, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
         }
+    }
+}
+
+/** For apps that do not come from Google Play, few launchers put an icon on the home screen by themselves. */
+@Composable
+private fun HomeIconRow() {
+    val context = LocalContext.current
+    val shortcuts = remember { context.getSystemService(ShortcutManager::class.java) }
+    val open = remember { context.packageManager.getLaunchIntentForPackage(context.packageName) }
+    if (shortcuts?.isRequestPinShortcutSupported != true || open == null) {
+        return
+    }
+    val name = stringResource(R.string.app_name)
+    LinkRow(stringResource(R.string.set_home_icon), stringResource(R.string.set_home_icon_note)) {
+        shortcuts.requestPinShortcut(
+            ShortcutInfo.Builder(context, "open").setShortLabel(name)
+                .setIcon(Icon.createWithResource(context, R.mipmap.ic_launcher)).setIntent(open).build(),
+            null,
+        )
     }
 }

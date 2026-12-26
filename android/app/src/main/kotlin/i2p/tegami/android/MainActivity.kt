@@ -35,7 +35,7 @@ class MainActivity : ComponentActivity() {
         viewModelFactory {
             initializer {
                 val app = application as TegamiApplication
-                MainViewModel({ app.host }, app.notices)
+                MainViewModel({ app.host }, app.notices, checkWhileShown = true)
             }
         }
     }

@@ -69,6 +69,11 @@
     <string name="poses_text">署名はこのアドレスのものですが、連絡先の%1$sさんのアドレスとは違います。本人かどうか、別の方法で確かめてください。</string>
     <string name="claims_text">「%1$s」と名乗っていますが、その名前を裏づけるものはありません。</string>
     <string name="anonymous_text">署名のないメールです。だれが書いたかはわからず、返信もできません。</string>
+    <string name="attachment_open">開く</string>
+    <string name="attachment_other_app">ほかのアプリ</string>
+    <string name="attachment_cannot_show">このアプリで見られるのは、画像と文字だけのファイルです。ほかのアプリで開くか、保存してください。</string>
+    <string name="attachment_other_app_title">ほかのアプリで開きますか</string>
+    <string name="attachment_other_app_text">そのアプリはファイルを読むことができ、写しを残すかもしれません。文書の中の画像を取り込むときなど、I2P を通さずにインターネットへ接続することもあります。</string>
     <string name="attachment_save">保存</string>
     <string name="attachment_saved">保存しました</string>
     <string name="add_contact">連絡先に追加</string>
@@ -216,6 +221,8 @@
     <string name="scan_picture">画像から読み取る</string>
     <string name="scan_none">画像の中にQRコードが見つかりませんでした</string>
     <string name="scan_no_camera">カメラを使えません</string>
+    <string name="set_home_icon">ホーム画面のアイコン</string>
+    <string name="set_home_icon_note">ホーム画面にない場合に追加します</string>
     <string name="licences">ライセンス</string>
     <string name="licences_note">自由ソフトウェアです。ソース：github.com/mhatta/i2p-tegami</string>
     <plurals name="notice_mail">

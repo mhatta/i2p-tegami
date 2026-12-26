@@ -940,6 +940,15 @@ public final class TegamiClient implements AutoCloseable {
      *     twice: then {@link Status#checkIncomplete} says so
      */
     public CompletableFuture<Void> check() {
+        return check(false);
+    }
+
+    /**
+     * As {@link #check()}; with {@code quick}, mailboxes of the days before and
+     * after today are left out unless it is an hour since they were read: for
+     * a check that is repeated every few minutes.
+     */
+    public CompletableFuture<Void> check(boolean quick) {
         MailClient m = connected(mailBehindTheScreen());
         CompletableFuture<Void> done;
         Folders f;
@@ -950,7 +959,7 @@ public final class TegamiClient implements AutoCloseable {
             List<CompletableFuture<?>> fs = new ArrayList<>();
             for (Identity id : m.identities()) {
                 // once more if a mailbox could not be read: datagrams get lost
-                fs.add(m.poll(id).handle((r, e) -> e == null ? CompletableFuture.completedFuture(r) : m.poll(id))
+                fs.add(m.poll(id, quick).handle((r, e) -> e == null ? CompletableFuture.completedFuture(r) : m.poll(id, quick))
                         .thenCompose(poll -> poll));
             }
             done = CompletableFuture.allOf(fs.toArray(new CompletableFuture<?>[0])).handle((v, e) -> {

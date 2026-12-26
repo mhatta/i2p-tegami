@@ -73,6 +73,11 @@
     <string name="poses_text">The signature belongs to this address, which is not the one you have for %1$s. Make sure some other way that it is them.</string>
     <string name="claims_text">The sender goes by “%1$s”. Nothing vouches for that name.</string>
     <string name="anonymous_text">This mail is not signed. Nobody can tell who wrote it, and you cannot reply.</string>
+    <string name="attachment_open">Open</string>
+    <string name="attachment_other_app">Another app</string>
+    <string name="attachment_cannot_show">This app shows pictures and plain text. Open this file in another app, or save it.</string>
+    <string name="attachment_other_app_title">Open in another app?</string>
+    <string name="attachment_other_app_text">The other app can read this file, and may keep a copy. It may also connect to the Internet outside I2P, for example to load pictures in a document.</string>
     <string name="attachment_save">Save</string>
     <string name="attachment_saved">Saved</string>
     <string name="add_contact">Add to contacts</string>
@@ -221,6 +226,8 @@
     <string name="scan_picture">Choose a picture instead</string>
     <string name="scan_none">No QR code was found in the picture</string>
     <string name="scan_no_camera">The camera cannot be used</string>
+    <string name="set_home_icon">Icon on the home screen</string>
+    <string name="set_home_icon_note">Adds one, if your phone has not done so</string>
     <string name="licences">Licences</string>
     <string name="licences_note">Free software; source: github.com/mhatta/i2p-tegami</string>
     <plurals name="notice_mail">

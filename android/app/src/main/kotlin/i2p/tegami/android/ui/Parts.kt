@@ -156,7 +156,7 @@ fun PasswordField(value: String, onChange: (String) -> Unit, label: String, last
 @Composable
 fun BackBar(title: String, back: () -> Unit, actions: @Composable () -> Unit = {}) {
     TopAppBar(
-        title = { Text(title, Modifier.semantics { heading() }) },
+        title = { Text(title, Modifier.semantics { heading() }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         navigationIcon = {
             IconButton(back) { Icon(painterResource(R.drawable.ic_back), stringResource(R.string.back)) }
         },

@@ -66,6 +66,8 @@ under, so make one just for that.
 
 Good to know:
 
+- **QR code**, next to an identity, shows its address for a phone to read; the
+  list under **To** takes the address from your contacts.
 - Untick **Sign** to write anonymously. The recipient then sees no sender, and
   cannot answer.
 - The first mail to someone carries about 100 KB of attachments. More fits once

@@ -21,8 +21,6 @@ package i2p.tegami.android.ui
 
 import android.text.format.DateUtils
 import android.text.format.Formatter
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,10 +45,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -69,7 +65,6 @@ import i2p.tegami.android.R
 import i2p.tegami.android.Sender
 import i2p.tegami.android.shortAddress
 import i2p.tegami.client.Mime
-import kotlinx.coroutines.launch
 
 @Composable
 fun MessageScreen(model: MainViewModel) {
@@ -195,21 +190,14 @@ private fun Content(model: MainViewModel, open: OpenMail, snackbar: SnackbarHost
 @Composable
 private fun Attachments(model: MainViewModel, all: List<Mime.AttachmentInfo>, snackbar: SnackbarHostState) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val saved = stringResource(R.string.attachment_saved)
-    var index by rememberSaveable { mutableIntStateOf(0) }
-    // the type the sender wrote is not passed on: the user opens the file, not this app
-    val pick = rememberLauncherForActivityResult(CreateDocument("application/octet-stream")) { uri ->
-        if (uri != null) {
-            model.saveAttachment(index, uri, context.contentResolver::openOutputStream) {
-                scope.launch { snackbar.showSnackbar(saved) }
-            }
-        }
-    }
+    val save = rememberSaver(model, snackbar)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         all.forEach { a ->
             AttachmentRow(a.name, Formatter.formatShortFileSize(context, a.size.toLong())) {
-                TextButton({ index = a.index; pick.launch(a.name) }, enabled = !model.working) {
+                TextButton({ model.go(Place.Attached(a.index)) }, enabled = !model.working) {
+                    Text(stringResource(R.string.attachment_open))
+                }
+                TextButton({ save(a) }, enabled = !model.working) {
                     Text(stringResource(R.string.attachment_save))
                 }
             }
