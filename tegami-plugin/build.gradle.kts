@@ -10,8 +10,8 @@
 // - boot (source set "boot"): a servlet and a listener in the webapp
 //   (console/webapps/tegami.war). They use only the servlet API, the JDK and
 //   I2PAppContext.
-// - engine (source set "main"): everything else, in the plugin's lib/
-//   directory, loaded by boot through a class loader that takes
+// - engine (tegami-engine and what it needs): everything else, in the
+//   plugin's lib/ directory, loaded by boot through a class loader that takes
 //   i2p.tegami.* and org.bouncycastle.* from lib/ first. The two parts meet
 //   only through JDK types (java.util.function.Function, AutoCloseable).
 
@@ -21,10 +21,8 @@ val boot by sourceSets.creating
 val servletApi = "javax.servlet:javax.servlet-api:4.0.1"
 
 dependencies {
-    implementation(project(":tegami-client"))
-    implementation(project(":tegami-mailserver"))
     // the router provides I2P; never put it in lib/
-    compileOnly(libs.i2p)
+    implementation(project(":tegami-engine"))
 
     "bootCompileOnly"(servletApi)
     "bootCompileOnly"(libs.i2p)
@@ -32,6 +30,7 @@ dependencies {
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
+    testImplementation(project(":tegami-client"))
     testImplementation(libs.i2p)
     testImplementation(boot.output)
     testImplementation(servletApi)
@@ -41,11 +40,14 @@ dependencies {
 // -SNAPSHOT suffix is dropped. Raise tegami.version for every release.
 val pluginVersion = project.version.toString().removeSuffix("-SNAPSHOT")
 
+val webInterface = rootProject.layout.projectDirectory.dir("tegami-engine/src/web")
+
 val war by tasks.registering(Zip::class) {
     description = "The console webapp: boot classes and the web interface."
     archiveFileName.set("tegami.war")
     destinationDirectory.set(layout.buildDirectory.dir("distributions"))
     from("src/boot/webapp")
+    from(webInterface)
     from(boot.output) {
         into("WEB-INF/classes")
     }
@@ -95,6 +97,8 @@ val pluginZip by tasks.registering(Zip::class) {
     // Without versions: an update unpacks over the old directory, and two
     // versions of a jar would both be loaded.
     into("lib") {
+        // Has no classes since 0.3.0. It stays to replace the jar of 0.2.x, which held
+        // the engine: nothing else would remove that.
         from(tasks.jar)
         from(pluginLib) {
             exclude("i2p-*.jar")
@@ -169,12 +173,6 @@ val su3 by tasks.registering(JavaExec::class) {
 
 tasks.withType<Test>().configureEach {
     systemProperty("i2p.dir.base", layout.buildDirectory.dir("i2p").get().asFile.absolutePath)
-    // EngineI2cpTest runs only against a router; see its comment for the variables
-    for (v in listOf("TEGAMI_I2CP", "TEGAMI_I2CP_B", "TEGAMI_MAIL_KB", "TEGAMI_SEND_RATE", "TEGAMI_REPORT",
-            "TEGAMI_BUDGET_S")) {
-        environment(v, System.getenv(v) ?: "")
-    }
-    testLogging.showStandardStreams = !System.getenv("TEGAMI_I2CP").isNullOrEmpty()
     // the class loader test loads the engine from these jars
     val zip = pluginZip.flatMap { it.archiveFile }
     inputs.file(zip)

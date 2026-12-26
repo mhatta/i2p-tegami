@@ -17,7 +17,7 @@
  * along with I2P-Tegami.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-package i2p.tegami.plugin;
+package i2p.tegami.engine;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;

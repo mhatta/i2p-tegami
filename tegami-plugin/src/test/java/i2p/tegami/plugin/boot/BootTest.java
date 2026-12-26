@@ -116,7 +116,7 @@ class BootTest {
         for (File f : plugin.resolve("lib").toFile().listFiles()) {
             jars.add(f.getName());
         }
-        assertTrue(jars.contains("tegami-plugin.jar"), jars.toString());
+        assertTrue(jars.contains("tegami-engine.jar"), jars.toString());
         assertTrue(jars.contains("tegami-core.jar"), jars.toString());
         assertTrue(jars.contains("bcprov-jdk18on.jar"), jars.toString());
         for (String j : jars) {
@@ -124,9 +124,13 @@ class BootTest {
             assertFalse(j.startsWith("i2p"), "the router provides I2P: " + j);
             assertFalse(j.contains("servlet"), j);
         }
-        try (ZipFile engine = new ZipFile(plugin.resolve("lib/tegami-plugin.jar").toFile())) {
-            assertNotNull(engine.getEntry("i2p/tegami/plugin/Engine.class"));
+        try (ZipFile engine = new ZipFile(plugin.resolve("lib/tegami-engine.jar").toFile())) {
+            assertNotNull(engine.getEntry("i2p/tegami/engine/Engine.class"));
             assertNull(engine.getEntry("i2p/tegami/plugin/boot/BootServlet.class"), "boot classes only in the war");
+        }
+        // it takes the place of the one of 0.2.x, whose engine must not stay
+        try (ZipFile old = new ZipFile(plugin.resolve("lib/tegami-plugin.jar").toFile())) {
+            assertTrue(old.stream().noneMatch(e -> e.getName().endsWith(".class")));
         }
         try (ZipFile war = new ZipFile(plugin.resolve("console/webapps/tegami.war").toFile())) {
             for (String n : new String[] {"WEB-INF/web.xml", "index.html", "app.js", "style.css", "icon.svg",
@@ -135,7 +139,7 @@ class BootTest {
                 "WEB-INF/classes/i2p/tegami/plugin/boot/EngineLoader.class"}) {
                 assertNotNull(war.getEntry(n), n);
             }
-            assertNull(war.getEntry("WEB-INF/classes/i2p/tegami/plugin/Engine.class"));
+            assertNull(war.getEntry("WEB-INF/classes/i2p/tegami/engine/Engine.class"));
             assertNull(war.getEntry("WEB-INF/lib/"), "no jars in the war");
         }
     }
@@ -156,7 +160,7 @@ class BootTest {
     void engineClassesComeFromLib() throws Exception {
         ClassLoader parent = BootTest.class.getClassLoader();
         try (EngineLoader l = new EngineLoader(libJars(), parent)) {
-            assertSame(l, l.loadClass("i2p.tegami.plugin.Engine").getClassLoader());
+            assertSame(l, l.loadClass("i2p.tegami.engine.Engine").getClassLoader());
             assertSame(l, l.loadClass("i2p.tegami.core.MailClient").getClassLoader());
             assertSame(l, l.loadClass("org.bouncycastle.util.Arrays").getClassLoader());
             assertNotSame(l, l.loadClass("net.i2p.I2PAppContext").getClassLoader(), "I2P from the router");
@@ -220,7 +224,7 @@ class BootTest {
     final ByteArrayOutputStream out = new ByteArrayOutputStream();
 
     BootServlet servlet() throws Exception {
-        Path webapp = Path.of("src/boot/webapp");
+        Path webapp = Path.of("../tegami-engine/src/web");
         ServletContext sc = proxy(ServletContext.class, (name, args) -> switch (name) {
             case "getAttribute" -> attributes.get((String) args[0]);
             case "getResourceAsStream" -> {

@@ -65,7 +65,7 @@ import net.i2p.I2PAppContext;
  */
 public final class BootListener implements ServletContextListener {
     static final String ENGINE = "i2p.tegami.engine";
-    static final String ENGINE_CLASS = "i2p.tegami.plugin.Engine";
+    static final String ENGINE_CLASS = "i2p.tegami.engine.Engine";
 
     /** The engine as the webapp sees it: JDK types only. */
     static final class Handle {

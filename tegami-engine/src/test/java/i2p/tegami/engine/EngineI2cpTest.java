@@ -18,7 +18,7 @@
  */
 
 
-package i2p.tegami.plugin;
+package i2p.tegami.engine;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -57,7 +57,7 @@ import org.junit.jupiter.api.io.TempDir;
  * offered, which holds up to {@code MAX_FRAGMENTS} fragments; the public one
  * holds 16.
  *
- * <pre>TEGAMI_I2CP=127.0.0.1:7654 ./gradlew :tegami-plugin:test --tests '*I2cp*'</pre>
+ * <pre>TEGAMI_I2CP=127.0.0.1:7654 ./gradlew :tegami-engine:test --tests '*I2cp*'</pre>
  */
 class EngineI2cpTest {
     @TempDir

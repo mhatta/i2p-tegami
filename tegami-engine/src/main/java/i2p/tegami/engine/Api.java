@@ -18,7 +18,7 @@
  */
 
 
-package i2p.tegami.plugin;
+package i2p.tegami.engine;
 
 import java.io.IOException;
 import java.net.URLDecoder;

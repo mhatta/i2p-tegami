@@ -92,7 +92,7 @@ jobs:
           budget=$(( ${{ inputs.what == 'mail' && 300 || 180 }} * 60 ))
           TEGAMI_I2CP="$FROM" TEGAMI_I2CP_B="$TO" TEGAMI_MAIL_KB=${{ inputs.mail_kb }} \
           TEGAMI_BUDGET_S=$budget TEGAMI_REPORT="$PWD/report.md" \
-            ./gradlew --no-daemon :tegami-plugin:test --tests '*EngineI2cpTest*'
+            ./gradlew --no-daemon :tegami-engine:test --tests '*EngineI2cpTest*'
       - name: Report
         if: always()
         run: |
@@ -105,6 +105,6 @@ jobs:
           # the test results carry the plugins' log (standard error)
           path: |
             report.md
-            tegami-plugin/build/test-results/
-            tegami-plugin/build/reports/tests/
+            tegami-engine/build/test-results/
+            tegami-engine/build/reports/tests/
           if-no-files-found: ignore

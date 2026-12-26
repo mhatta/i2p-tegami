@@ -18,7 +18,7 @@
  */
 
 
-package i2p.tegami.plugin;
+package i2p.tegami.engine;
 
 /** An API error with its HTTP status; the message goes to the client. */
 final class ApiException extends RuntimeException {

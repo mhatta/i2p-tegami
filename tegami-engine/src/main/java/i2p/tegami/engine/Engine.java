@@ -18,7 +18,7 @@
  */
 
 
-package i2p.tegami.plugin;
+package i2p.tegami.engine;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -46,14 +46,13 @@ import i2p.tegami.transport.Transport;
 import i2p.tegami.transport.i2cp.I2cpConfig;
 
 /**
- * The plugin's engine: a {@link TegamiClient} in the router, with the JSON
- * API of the web interface and the servers for mail programs around it. The
- * web interface reaches it through {@link #apply}, the only entry point
- * besides the constructor and {@link #close}, so that the webapp needs no
- * Tegami class (see the boot package).
+ * What the programs with the web interface share: a {@link TegamiClient}, with
+ * the JSON API of the web interface and the servers for mail programs around
+ * it. The web server reaches it through {@link #apply}. The router plugin uses
+ * nothing else but the constructor and {@link #close}, so that its webapp
+ * needs no Tegami class (see its boot package).
  *
- * <p>The data directory (see {@link ClientConfig}) is outside the plugin
- * directory, which the router deletes when the plugin is removed. The plugin
+ * <p>To the data directory (see {@link ClientConfig}) the engine
  * adds {@code tls/}, the mail servers' certificate, and
  * {@code mail/apppasswords}.
  */
@@ -266,7 +265,7 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
         return "imap_" + address;
     }
 
-    /** A document of the plugin, empty if there is none; a copy that can be changed. */
+    /** A document of the engine, empty if there is none; a copy that can be changed. */
     @SuppressWarnings("unchecked")
     Map<String, Object> document(String name) throws IOException {
         return client.document(name) instanceof Map<?, ?> m
