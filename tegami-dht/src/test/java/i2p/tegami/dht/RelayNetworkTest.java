@@ -226,17 +226,46 @@ class RelayNetworkTest {
             }
         }
         assertEquals(3, a.relays().known());
+        sim.await(a.relays().refresh());
+        assertEquals(3, a.relays().known(), "not asked again at once");
         // a fetch answered through others leaves its first try to run out, which counts against the relay once more
         sim.run(120_000);
         gone.messenger().setRequestHandler(gone.dht()::handle);
-        sim.await(a.relays().refresh());
-        assertEquals(3, a.relays().known(), "not asked again at once");
-        // the routing table may leave it alone for longer, after what it did not answer
-        for (int i = 0; i < 6 && a.relays().known() == 3; i++) {
+        for (int i = 0; i < 2 && a.relays().known() == 3; i++) {
             sim.run(Relays.ASK_AGAIN_MILLIS);
             sim.await(a.relays().refresh());
         }
         assertEquals(4, a.relays().known());
+    }
+
+    /** On a small network each relay counts: one lost answer must not hide a relay for long. */
+    @Test
+    void aRelayWhoseRecordWasLostIsAskedAgainSoon() throws Exception {
+        List<SimDht.Node> ns = relayingNetwork(5);
+        RelayedNetwork a = client(ns.get(0), false);
+        SimDht.Node unlucky = ns.get(2);
+        unlucky.messenger().setRequestHandler((from, p) -> null);
+        sim.await(a.relays().refresh());
+        assertEquals(3, a.relays().known());
+        unlucky.messenger().setRequestHandler(unlucky.dht()::handle);
+        sim.run(90_000);
+        sim.await(a.relays().refresh());
+        assertEquals(4, a.relays().known(), "within two minutes, though the routing table leaves it alone for now");
+
+        // one that stays away is asked less and less often
+        SimDht.Node away = ns.get(3);
+        int[] asked = {0};
+        away.messenger().setRequestHandler((from, p) -> {
+            asked[0] += p instanceof i2p.tegami.protocol.comm.NodeRecordRequest ? 1 : 0;
+            return null;
+        });
+        RelayedNetwork b = client(ns.get(1), false);
+        for (int i = 0; i < 60; i++) {
+            b.relays().refresh();
+            sim.run(Relays.ASK_AGAIN_MILLIS);
+        }
+        assertEquals(3, b.relays().known());
+        assertTrue(asked[0] >= 8 && asked[0] <= 12, "asked " + asked[0] + " times in two hours");
     }
 
     /** A request that is lost on its way must not cost the whole minute and a half. */

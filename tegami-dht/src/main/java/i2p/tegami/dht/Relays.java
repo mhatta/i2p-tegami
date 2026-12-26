@@ -23,8 +23,10 @@ import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -94,10 +96,13 @@ public final class Relays {
     /** How many peers are asked for their record at a time. */
     static final int REFRESH_BATCH = 16;
     /**
-     * How long a peer that gave no record is left alone. It may not relay, or
-     * the datagram was lost; with few nodes, each relay counts.
+     * How long a peer that gave no record is left alone: this long at first,
+     * then twice as long, up to {@link #ASK_AGAIN_MAX_MILLIS}. It may not
+     * relay, or not be there, or the datagram was lost; with few nodes, each
+     * relay counts.
      */
-    static final long ASK_AGAIN_MILLIS = 600_000L;
+    static final long ASK_AGAIN_MILLIS = 120_000L;
+    static final long ASK_AGAIN_MAX_MILLIS = 960_000L;
     /**
      * How many requests in a row a relay may leave unanswered. I2P loses
      * datagrams, so one says little.
@@ -108,9 +113,13 @@ public final class Relays {
     private final Settings settings;
     private final SecureRandom random;
     private final Map<I2PDestination, NodeRecord> records = new ConcurrentHashMap<>();
-    private final Map<I2PDestination, Long> asked = new ConcurrentHashMap<>();
+    /** The peers that gave no record so far, and when to ask them again. */
+    private final Map<I2PDestination, Asked> asked = new ConcurrentHashMap<>();
     /** Requests in a row that a relay did not take. */
     private final Map<I2PDestination, Integer> misses = new ConcurrentHashMap<>();
+
+    private record Asked(int times, long again) {
+    }
 
     public Relays(DhtNode dht, Settings settings, SecureRandom random) {
         this.dht = dht;
@@ -122,27 +131,40 @@ public final class Relays {
         return settings;
     }
 
-    /** Asks peers of the routing table that are not known yet for their node records. */
+    /**
+     * Asks peers of the routing table whose node records are not known for
+     * them; to be called every {@link #ASK_AGAIN_MILLIS}. The peers that the
+     * table leaves alone after a lost answer are asked, too, though last: on
+     * a small network they may be half of the relays there are.
+     */
     public CompletableFuture<Void> refresh() {
         long now = dht.scheduler().now();
         records.values().removeIf(r -> r.until() - RECORD_MARGIN_MILLIS <= now);
         misses.keySet().retainAll(records.keySet());
-        asked.values().removeIf(t -> now - t >= ASK_AGAIN_MILLIS);
+        List<Peer> peers = dht.routingTable().peers();
+        Set<I2PDestination> there = new HashSet<>();
+        peers.forEach(p -> there.add(p.destination()));
+        asked.keySet().retainAll(there);
+        peers.sort(Comparator.comparing((Peer p) -> p.isLocked(now))
+                .thenComparing(Comparator.comparingLong(Peer::lastSeen).reversed()));
         List<CompletableFuture<?>> fs = new ArrayList<>();
-        // also peers that missed a request: asking is how they are found to be back
-        for (I2PDestination d : dht.routingTable().closest(dht.localDestination().nodeId(), 64, now)) {
-            if (records.containsKey(d) || d.equals(dht.localDestination())) {
-                continue;
-            }
-            Long t = asked.get(d);
-            if (t != null && now - t < ASK_AGAIN_MILLIS) {
+        for (Peer p : peers) {
+            I2PDestination d = p.destination();
+            Asked before = asked.get(d);
+            if (records.containsKey(d) || before != null && now < before.again()) {
                 continue;
             }
             if (fs.size() >= REFRESH_BATCH) {
                 break;
             }
-            asked.put(d, now);
-            fs.add(dht.nodeRecordOf(d).thenAccept(o -> o.ifPresent(r -> records.put(d, r))));
+            int times = before == null ? 1 : before.times() + 1;
+            // a little less, or the next call would come just too early
+            asked.put(d, new Asked(times, now + Math.min(ASK_AGAIN_MAX_MILLIS, ASK_AGAIN_MILLIS << Math.min(times - 1, 8))
+                    - ASK_AGAIN_MILLIS / 4));
+            fs.add(dht.nodeRecordOf(d).thenAccept(o -> o.ifPresent(r -> {
+                records.put(d, r);
+                asked.remove(d);
+            })));
         }
         return CompletableFuture.allOf(fs.toArray(new CompletableFuture<?>[0]));
     }
@@ -250,7 +272,7 @@ public final class Relays {
     private void drop(I2PDestination d) {
         records.remove(d);
         misses.remove(d);
-        asked.put(d, dht.scheduler().now());
+        asked.put(d, new Asked(1, dht.scheduler().now() + ASK_AGAIN_MILLIS / 4));
     }
 
     /** Sends a store or a deletion through relays. */

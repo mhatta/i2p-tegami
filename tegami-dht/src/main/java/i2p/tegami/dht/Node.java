@@ -65,7 +65,7 @@ public final class Node implements AutoCloseable {
     static final long REJOIN_MS = 2 * 60_000L;
     /** How often the node logs its routing table and request counts. */
     static final long STATS_MS = 5 * 60_000L;
-    static final long RELAY_REFRESH_MS = 600_000;
+    static final long RELAY_REFRESH_MS = Relays.ASK_AGAIN_MILLIS;
 
     private final Path dataDir;
     private final Path builtinNodes;
@@ -229,7 +229,7 @@ public final class Node implements AutoCloseable {
         return dht;
     }
 
-    /** The relays this node knows, for its own mail (M7); their records are refreshed every ten minutes. */
+    /** The relays this node knows, for its own mail (M7); peers without a known record are asked every two minutes. */
     public Relays relays() {
         return relays;
     }
