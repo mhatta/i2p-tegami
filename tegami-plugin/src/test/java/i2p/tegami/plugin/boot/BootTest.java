@@ -190,6 +190,7 @@ class BootTest {
             String json = new String((byte[]) r[2], StandardCharsets.UTF_8);
             assertTrue(json.contains("\"sendRate\":16384"), json);
             assertTrue(json.contains("\"initialized\":false"), json);
+            assertTrue(json.matches("(?s).*\"version\":\"\\d+(\\.\\d+)*\".*"), "the plugin's version, shown in the settings: " + json);
             Object[] denied = h.api.apply(new Object[] {"POST", "/setup", null, "{}".getBytes(), null});
             assertEquals(403, denied[0]);
         } finally {

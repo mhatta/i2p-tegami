@@ -452,7 +452,9 @@ async function showSettings() {
   $('s-relays').value = s.relays;
   $('s-delay-deletions').checked = s.delayDeletions;
   $('s-confirm').checked = s.confirmDelivery;
-  const r = (await refreshStatus()).relays;
+  const status = await refreshStatus();
+  $('s-version').textContent = 'I2P-Tegami ' + status.version;
+  const r = status.relays;
   $('s-relays-status').textContent = r.mode === 'off' ? 'Relays are off.'
     : (r.inUse ? 'In use: ' : 'Not in use yet: ') + r.known + ' relays known, ' + r.needed + ' needed.'
       + (r.relaying ? ' This router relays for others too.' : '');

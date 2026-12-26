@@ -222,5 +222,6 @@ A later release can then carry your node. The list is public.
   over the message to see the reason. With i2pd, I2CP is probably still off:
   see [Setting up i2pd](#setting-up-i2pd), and restart i2pd after the change.
 - **Something else:** open an
-  [issue](https://github.com/mhatta/i2p-tegami/issues). For a weakness, please
-  see [SECURITY.md](../SECURITY.md) instead.
+  [issue](https://github.com/mhatta/i2p-tegami/issues), and say which version you
+  have: it is at the end of **Settings**. For a weakness, please see
+  [SECURITY.md](../SECURITY.md) instead.
