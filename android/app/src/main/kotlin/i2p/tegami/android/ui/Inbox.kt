@@ -76,6 +76,7 @@ import i2p.tegami.android.Place
 import i2p.tegami.android.R
 import i2p.tegami.android.Sender
 import i2p.tegami.android.shortAddress
+import i2p.tegami.client.RelayMode
 import i2p.tegami.client.Status
 
 @Composable
@@ -158,16 +159,21 @@ private fun IdentityMenu(model: MainViewModel) {
 @Composable
 private fun StatusLine(model: MainViewModel, s: Status) {
     Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        val r = s.relays
         val text = when {
-            s.checking -> R.string.checking
-            s.node == Status.NodeState.FAILED -> R.string.status_failed
-            s.node == Status.NodeState.STARTING -> R.string.status_starting
-            s.peers == 0 -> R.string.status_no_peers
-            s.checkIncomplete -> R.string.check_incomplete
-            s.relays.inUse -> R.string.status_relayed
-            else -> R.string.status_direct
+            s.checking -> stringResource(R.string.checking)
+            s.node == Status.NodeState.FAILED -> stringResource(R.string.status_failed)
+            s.node == Status.NodeState.STARTING -> stringResource(R.string.status_starting)
+            s.peers == 0 -> stringResource(R.string.status_no_peers)
+            s.checkIncomplete -> stringResource(R.string.check_incomplete)
+            r.inUse -> stringResource(R.string.status_relayed, r.known)
+            r.mode == RelayMode.OFF -> stringResource(R.string.status_direct)
+            r.mode == RelayMode.ALWAYS -> stringResource(R.string.status_waiting, r.known, r.needed)
+            else -> stringResource(R.string.status_few, r.known, r.needed)
         }
-        Quiet(stringResource(text), Modifier.weight(1f))
+        // what the relays are for, and the setting, are there
+        val open = Modifier.weight(1f).clickable(onClickLabel = stringResource(R.string.status_open)) { model.go(Place.Privacy) }
+        Quiet(text, open.padding(vertical = 14.dp))
         when {
             s.checking -> CircularProgressIndicator(Modifier.padding(14.dp).size(20.dp), strokeWidth = 2.dp)
             s.node == Status.NodeState.FAILED ->
