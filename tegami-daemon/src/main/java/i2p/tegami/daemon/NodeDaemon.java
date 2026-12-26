@@ -20,7 +20,6 @@
 package i2p.tegami.daemon;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -29,6 +28,7 @@ import java.util.function.Supplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
+import i2p.tegami.crypto.DataLock;
 import i2p.tegami.dht.DhtNode;
 import i2p.tegami.dht.Node;
 import i2p.tegami.dht.Peer;
@@ -60,6 +60,7 @@ public final class NodeDaemon implements AutoCloseable {
     private final Node node;
     private final AdminServer admin;
     private final long started;
+    private DataLock lock;
 
     /**
      * A node on an open transport; {@link #run} starts it. {@link #close}
@@ -76,18 +77,23 @@ public final class NodeDaemon implements AutoCloseable {
 
     /** Opens the I2CP session and starts the node. */
     public static NodeDaemon start(NodeConfig config) throws IOException, TransportException {
-        Files.createDirectories(config.dataDir());
-        if (config.adminPort() != 0) {
-            AdminServer.checkFree(config.adminPort());
-        }
-        Transport t = I2cpTransport.open(config.i2cp(), config.dataDir().resolve("node.key"));
+        DataLock lock = DataLock.take(config.dataDir());
+        Transport t = null;
         NodeDaemon d;
         try {
+            if (config.adminPort() != 0) {
+                AdminServer.checkFree(config.adminPort());
+            }
+            t = I2cpTransport.open(config.i2cp(), config.dataDir().resolve("node.key"));
             d = new NodeDaemon(config, new RealScheduler(4), t, ProtocolParams.DEFAULT);
         } catch (IOException | RuntimeException e) {
-            t.close();
+            if (t != null) {
+                t.close();
+            }
+            lock.close();
             throw e;
         }
+        d.lock = lock;
         d.run();
         return d;
     }
@@ -168,5 +174,12 @@ public final class NodeDaemon implements AutoCloseable {
             }
         }
         node.close();
+        if (lock != null) {
+            try {
+                lock.close();
+            } catch (IOException e) {
+                LOG.log(Level.FINE, "giving the data directory free", e);
+            }
+        }
     }
 }

@@ -24,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
@@ -43,6 +44,7 @@ import org.junit.jupiter.api.io.TempDir;
 import i2p.tegami.client.ClientConfig;
 import i2p.tegami.client.Json;
 import i2p.tegami.core.MailConfig;
+import i2p.tegami.crypto.DataLock;
 import i2p.tegami.crypto.store.KdfParameters;
 import i2p.tegami.protocol.ProtocolParams;
 import i2p.tegami.transport.VirtualScheduler;
@@ -131,6 +133,14 @@ class EngineTest {
             m.put((String) kv[i], kv[i + 1]);
         }
         return m;
+    }
+
+    @Test
+    void oneEngineOnADirectory() throws Exception {
+        a = engine("a", "");
+        assertThrows(DataLock.InUseException.class, () -> engine("a", ""));
+        a.close();
+        a = engine("a", "");
     }
 
     @SuppressWarnings("unchecked")

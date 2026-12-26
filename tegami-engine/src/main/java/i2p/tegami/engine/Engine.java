@@ -39,6 +39,7 @@ import i2p.tegami.client.ClientConfig;
 import i2p.tegami.client.ClientException;
 import i2p.tegami.client.TegamiClient;
 import i2p.tegami.core.Identity;
+import i2p.tegami.crypto.DataLock;
 import i2p.tegami.crypto.PrivateFile;
 import i2p.tegami.transport.RealScheduler;
 import i2p.tegami.transport.Scheduler;
@@ -74,6 +75,7 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
      */
     static final Duration POLL = Duration.ofMinutes(2);
 
+    private final DataLock lock;
     private final TegamiClient client;
     private final Path dataDir;
     private final Scheduler scheduler;
@@ -90,8 +92,10 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
      * limit), {@value #VERSION}, and optionally {@value #I2CP} (host:port;
      * inside the router the I2P library connects internally) and I2CP
      * session options under {@value #I2CP_OPTION}.
+     *
+     * @throws DataLock.InUseException if another program uses the data directory
      */
-    public Engine(Map<String, String> config) {
+    public Engine(Map<String, String> config) throws IOException {
         this(new ClientConfig(Path.of(config.get(DATA_DIR)), Path.of(config.get(BUILTIN_NODES)),
                 Long.parseLong(config.getOrDefault(SEND_RATE, "0")), POLL, ClientConfig.AutoLock.STORE), new RealScheduler(4),
                 config.getOrDefault(VERSION, "dev"));
@@ -116,7 +120,8 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
         client.startNode(transport);
     }
 
-    private Engine(ClientConfig config, Scheduler scheduler, String version) {
+    private Engine(ClientConfig config, Scheduler scheduler, String version) throws IOException {
+        this.lock = DataLock.take(config.dataDir());
         this.client = new TegamiClient(config, scheduler);
         this.dataDir = config.dataDir();
         this.scheduler = scheduler;
@@ -346,5 +351,10 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
             }
         }
         client.close();
+        try {
+            lock.close();
+        } catch (IOException e) {
+            LOG.log(Level.FINE, "giving the data directory free", e);
+        }
     }
 }

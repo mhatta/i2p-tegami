@@ -24,6 +24,7 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.reflect.InvocationTargetException;
 import java.net.MalformedURLException;
 import java.net.URL;
 import java.nio.file.Files;
@@ -91,6 +92,7 @@ public final class BootListener implements ServletContextListener {
         File pluginDir = dir(sc, "tegami.pluginDir", new File(new File(ctx.getConfigDir(), "plugins"), "tegami"));
         File dataDir = dir(sc, "tegami.dataDir", new File(ctx.getConfigDir(), "tegami"));
         try {
+            PluginApp.stopLeft(ctx); // it would hold the data directory
             Handle h = start(pluginDir, dataDir, sendRate(ctx), mailPorts(ctx));
             sc.setAttribute(ENGINE, h);
             h.app = PluginApp.register(ctx, h, sc);
@@ -169,6 +171,9 @@ public final class BootListener implements ServletContextListener {
         } catch (Exception | LinkageError e) {
             loader.close();
             deleteTree(runDir);
+            if (e instanceof InvocationTargetException && e.getCause() instanceof Exception cause) {
+                throw cause; // the engine's own reason, for the web interface to show
+            }
             throw e;
         } finally {
             t.setContextClassLoader(before);

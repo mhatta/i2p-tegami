@@ -50,24 +50,29 @@ final class PluginApp implements ClientApp {
     }
 
     /**
-     * Registers the engine; first stops an engine still registered from an
-     * earlier start of the plugin, which would hold the same I2P destination.
-     * Returns null if the context has no client app manager (not a router).
+     * Stops an engine still registered from an earlier start of the plugin:
+     * it holds the data directory and the same I2P destination.
      */
+    static void stopLeft(I2PAppContext ctx) {
+        ClientAppManager m = ctx.clientAppManager();
+        ClientApp old = m == null ? null : m.getRegisteredApp(NAME);
+        if (old == null) {
+            return;
+        }
+        System.err.println("I2P-Tegami: stopping an engine left from an earlier start");
+        try {
+            old.shutdown(null);
+        } catch (Throwable t) {
+            System.err.println("I2P-Tegami: " + t);
+        }
+        m.unregister(old);
+    }
+
+    /** Registers the engine. Returns null if the context has no client app manager (not a router). */
     static PluginApp register(I2PAppContext ctx, BootListener.Handle handle, ServletContext sc) {
         ClientAppManager m = ctx.clientAppManager();
         if (m == null) {
             return null;
-        }
-        ClientApp old = m.getRegisteredApp(NAME);
-        if (old != null) {
-            System.err.println("I2P-Tegami: stopping an engine left from an earlier start");
-            try {
-                old.shutdown(null);
-            } catch (Throwable t) {
-                System.err.println("I2P-Tegami: " + t);
-            }
-            m.unregister(old);
         }
         PluginApp app = new PluginApp(m, handle, sc);
         if (!m.register(app)) {
