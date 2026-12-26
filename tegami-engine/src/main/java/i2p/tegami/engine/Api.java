@@ -114,7 +114,9 @@ final class Api {
             switch (method + " " + path) {
                 case "GET /status" -> {
                     Map<String, Object> s = status();
-                    s.put("token", engine.token());
+                    if (engine.tokenInStatus()) {
+                        s.put("token", engine.token());
+                    }
                     result = s;
                 }
                 case "POST /setup" -> {

@@ -36,6 +36,53 @@ async function api(method, path, body) {
   return j;
 }
 
+// ---- tegami-mail: a page needs a token, which it gets for the code in its address (Door.java). The
+// router plugin has the console around it, and gets its token with the status.
+
+const TOKEN = 'tegami-token';
+
+/** What this tab keeps when it is loaded again; nothing where the browser forbids it. */
+function kept(value) {
+  try {
+    if (value === null) sessionStorage.removeItem(TOKEN);
+    else if (value !== undefined) sessionStorage.setItem(TOKEN, value);
+    return sessionStorage.getItem(TOKEN);
+  } catch (e) {
+    return null;
+  }
+}
+
+/** Whether the address had a code. */
+async function enter() {
+  const m = /^#open=([0-9a-f]+)$/.exec(location.hash);
+  if (!m) {
+    state.token = kept(); // the page was loaded again
+    state.standalone = state.token !== null;
+    return false;
+  }
+  history.replaceState(null, '', location.pathname); // the code stays neither on the screen nor in the history
+  kept(null);
+  state.token = null;
+  const r = await api('POST', '/enter', { code: m[1] });
+  state.token = r.token;
+  state.standalone = true;
+  kept(r.token);
+  return true;
+}
+
+function closed(title, text) {
+  kept(null);
+  state.token = null;
+  $('closed-title').textContent = title;
+  $('closed-text').textContent = text;
+  screen('closed');
+}
+
+function pageClosed() {
+  closed('This page is closed', 'Only the page opened last works. Start tegami-mail again to open a new one; '
+    + 'your mail is not affected.');
+}
+
 const q = (o) => '?' + new URLSearchParams(o).toString();
 
 function el(tag, props, ...children) {
@@ -83,8 +130,9 @@ function notice(text) {
 // ---- screens
 
 function screen(id) {
-  for (const s of ['loading', 'setup', 'unlock', 'app']) $(s).hidden = s !== id;
+  for (const s of ['loading', 'closed', 'setup', 'unlock', 'app']) $(s).hidden = s !== id;
   $('lock').hidden = id !== 'app';
+  $('quit').hidden = !state.token || !state.standalone;
 }
 
 function view(name) {
@@ -94,7 +142,7 @@ function view(name) {
 
 async function refreshStatus() {
   const s = await api('GET', '/status');
-  state.token = s.token;
+  if (s.token) state.token = s.token;
   state.status = s;
   const n = $('node');
   n.className = 'pill';
@@ -116,8 +164,20 @@ async function refreshStatus() {
 async function start() {
   let s;
   try {
+    await enter();
+  } catch (e) {
+    closed('This address no longer works', 'It opens one page, within ten minutes. Start tegami-mail again to open '
+      + 'a new one. If this was the first time you opened it, another user or program on this computer may have '
+      + 'used it before you; it has been shut out.');
+    return;
+  }
+  try {
     s = await refreshStatus();
   } catch (e) {
+    if (e.status === 403) {
+      pageClosed();
+      return;
+    }
     $('loading').textContent = 'Tegami is not running: ' + e.message;
     return;
   }
@@ -129,7 +189,10 @@ async function start() {
 async function openApp() {
   screen('app');
   if (!state.status.mail.ready) {
-    notice('Connecting to I2P… mail works once the node is running.');
+    notice(state.standalone && state.status.node.state === 'failed'
+      ? 'No I2P router can be reached on this computer. Start i2pd or I2P, and turn on I2CP in it (in i2pd.conf: '
+        + 'enabled = true under [i2cp]). Tegami tries again every minute.'
+      : 'Connecting to I2P… mail works once the node is running.');
     setTimeout(async () => {
       await refreshStatus();
       if (state.status.mail.unlocked) openApp(); else screen('unlock');
@@ -556,6 +619,16 @@ function wire() {
       await openApp();
     } catch (err) { showError(f, err); }
   });
+  $('quit').addEventListener('click', async () => {
+    if (!confirm('Stop Tegami? It gets no mail until you start it again.')) return;
+    try {
+      await api('POST', '/quit');
+    } catch (e) {
+      notice(e.message);
+      return;
+    }
+    closed('Tegami has stopped', 'You can close this page.');
+  });
   $('lock').addEventListener('click', async () => {
     await api('POST', '/lock');
     state.current = null;
@@ -643,7 +716,7 @@ function wire() {
     try {
       const s = await api('POST', '/settings', { autoLockMinutes: Number(e.target.value) });
       notice(s.autoLockMinutes ? 'Tegami locks itself after ' + s.autoLockMinutes + ' minutes without use.'
-        : 'Tegami stays unlocked until you lock it or the router stops.');
+        : 'Tegami stays unlocked until you lock it or it stops.');
     } catch (err) {
       notice(err.message);
     }
@@ -720,9 +793,13 @@ function wire() {
       const s = await refreshStatus();
       if (!$('app').hidden && !s.mail.unlocked) screen('unlock');
       if (!$('v-inbox').hidden && s.mail.ready && state.identity) showInbox(true);
-    } catch (e) { /* router restarting */ }
+    } catch (e) {
+      if (e.status === 403 && $('closed').hidden) pageClosed();
+      // otherwise the router is restarting
+    }
   }, 30000);
 }
 
 wire();
+window.addEventListener('hashchange', () => { if (location.hash.startsWith('#open=')) start(); });
 start();

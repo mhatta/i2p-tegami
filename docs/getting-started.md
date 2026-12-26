@@ -19,12 +19,12 @@ So try it with mail that does not matter.
 
 ## Which one do I want?
 
-| | Plugin | `tegami-node` |
-| --- | --- | --- |
-| Read and write mail | yes | no |
-| Supports the network | yes | yes |
-| Screen | in the router console | none |
-| Router | Java I2P 2.9.0 or later | Java I2P or i2pd |
+| | Plugin | `tegami-mail` (from 0.3.0) | `tegami-node` |
+| --- | --- | --- | --- |
+| Read and write mail | yes | yes | no |
+| Supports the network | yes | while it runs | yes |
+| Screen | in the router console | in the browser | none |
+| Router | Java I2P 2.9.0 or later | i2pd or Java I2P | Java I2P or i2pd |
 
 An Android app is coming. The files are on the
 [releases page](https://github.com/mhatta/i2p-tegami/releases).
@@ -50,6 +50,27 @@ You need Java 17 or later.
    reset it**: forgetting it loses your keys and your mail.
 5. Wait until the top of the page shows some peers, such as `I2P: 3 peers`.
    After a router start this can take some minutes.
+
+## tegami-mail, for i2pd
+
+1. Turn on I2CP in the router. For i2pd, in `i2pd.conf`:
+
+   ```
+   [i2cp]
+   enabled = true
+   ```
+
+   Then restart it. i2pd is slow by default; `bandwidth = P` helps.
+2. On Debian or Ubuntu, install the `.deb` with
+   `sudo apt install ./tegami-mail_VERSION-1_all.deb` and start **Tegami** from
+   the menu, or `tegami-mail` in a terminal. On Windows, unpack the zip and start
+   `tegami-mail.exe`; Java is inside.
+3. The page opens in your browser. Choose a password. **Nobody can reset it.**
+4. Wait for some peers, as above.
+
+To open the page again later, start tegami-mail once more; the page opened
+last is the one that works. **Quit** stops it. Mail is fetched only while it
+runs and is unlocked.
 
 ## Your first mail
 
@@ -79,7 +100,8 @@ Good to know:
 - **Settings → Privacy** shows whether relays are in use.
 - To use Thunderbird or another mail program, see **Settings → Mail programs**
   and [these notes](milestones/m8.md#setting-up-a-mail-program).
-- Your keys and mail are in `tegami/` in the router's configuration directory.
+- Your keys and mail are in `tegami/` in the router's configuration directory, or
+  for tegami-mail in `~/.local/share/tegami` or `%LOCALAPPDATA%\Tegami`.
   To back them up, stop the plugin and copy that directory.
 
 ## Running a node

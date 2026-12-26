@@ -40,6 +40,12 @@ The router looks for a later version whenever it has itself been updated, and
 when you ask it to on the page where you installed the plugin. In between,
 watch the releases here.
 
+**tegami-mail** (from 0.3.0), to read and write mail without the Java I2P
+router, for example with i2pd: install `tegami-mail_VERSION-1_all.deb` on Debian
+or Ubuntu, or unpack `tegami-mail-VERSION-windows-x64.zip` on Windows. Turn on
+I2CP in the router, start `tegami-mail`, and its page opens in the browser. See
+[its notes](docs/milestones/tegami-mail.md).
+
 **A node**, to support the network without a mailbox: install
 `tegami-node_VERSION-1_all.deb` on Debian or Ubuntu, or unpack
 `tegami-node-VERSION-windows-x64.zip` on Windows and follow
@@ -90,6 +96,7 @@ and can require relays. The setup screen says so too.
 | `tegami-mailserver` | Local SMTP and IMAP servers for mail programs, with STARTTLS | M8 |
 | `tegami-engine` | What the programs with the web interface share: JSON API, SMTP and IMAP, the pages | M6, M8 |
 | `tegami-plugin` | I2P router plugin: `tegami-engine` in the router console | M6 |
+| `tegami-mail` | `tegami-engine` as a program of its own, with a web server on 127.0.0.1 | 0.3.0 |
 | `android` | The Android app, a Gradle build of its own; calls `tegami-client` directly | M9 |
 | `tegami-testvectors` | Generator for the specification's test vectors | M0, M1 |
 

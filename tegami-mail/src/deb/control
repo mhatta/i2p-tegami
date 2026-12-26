@@ -1,0 +1,22 @@
+Package: tegami-mail
+Version: @VERSION@
+Architecture: all
+Maintainer: Masayuki Hatta <mhatta@mhatta.org>
+Installed-Size: @SIZE@
+Depends: default-jre-headless (>= 2:1.17) | java17-runtime-headless
+Recommends: i2pd | i2p, xdg-utils
+Suggests: tegami-node
+Section: mail
+Priority: optional
+Homepage: https://github.com/mhatta/i2p-tegami
+Description: I2P-Tegami mail: anonymous, encrypted mail over I2P in the browser
+ I2P-Tegami is an anonymous, end-to-end encrypted mail system over the I2P
+ network, the successor of I2P-Bote. This package is the mail client for
+ people who do not run the Java I2P router, whose console has a plugin for
+ it. It opens in the web browser, and serves mail programs such as
+ Thunderbird through local IMAP and SMTP servers.
+ .
+ It needs an I2P router with I2CP enabled (i2pd or Java I2P).
+ .
+ This package carries the Java libraries it uses (I2P's core library and
+ Bouncy Castle) instead of depending on Debian's.

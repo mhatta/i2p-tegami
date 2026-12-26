@@ -5,7 +5,7 @@ carry these, unmodified, from Maven Central and Google's Maven repository:
 
 ## Bouncy Castle
 
-`bcprov-jdk18on`, in the plugin, the node and the Android app.
+`bcprov-jdk18on`, in the plugin, tegami-mail, the node and the Android app.
 https://www.bouncycastle.org
 
 MIT License
@@ -33,7 +33,7 @@ SOFTWARE.
 
 ## I2P core library
 
-`i2p`, in the node and the Android app; the plugin uses the router's own.
+`i2p`, in tegami-mail, the node and the Android app; the plugin uses the router's own.
 https://i2p.net/
 
 Its parts are under several free licences, among them public domain

@@ -1,0 +1,72 @@
+.TH TEGAMI-MAIL 1 "" "I2P-Tegami" "User Commands"
+.SH NAME
+tegami-mail \- anonymous, encrypted mail over I2P in the web browser
+.SH SYNOPSIS
+.B tegami-mail
+.RB [ \-\-config
+.IR FILE ]
+.RB [ \-\-no\-browser ]
+.RB [ \-\-version ]
+.SH DESCRIPTION
+.B tegami-mail
+is the I2P-Tegami mail client for people who do not run the Java I2P
+router. It connects to an I2P router with I2CP enabled, i2pd or Java I2P,
+joins the network as a node, and opens its page in the web browser.
+.PP
+Started again while it runs, it opens a new page of the program that runs
+already. Only the page opened last works. Stop it with
+.B Quit
+on the page, or with Ctrl+C.
+.PP
+Mail is fetched only while it runs and is unlocked; the network keeps mail
+for 100 days. It locks itself after 30 minutes without use, unless the
+settings say otherwise.
+.SH OPTIONS
+.TP
+.BI \-\-config " FILE"
+The configuration file, instead of
+.IR ~/.config/tegami\-mail.conf .
+.TP
+.B \-\-no\-browser
+Print the address of the page instead of opening a browser. The address
+works once, within ten minutes.
+.TP
+.B \-\-version
+Print the version and exit.
+.SH FILES
+.TP
+.I ~/.local/share/tegami/
+Your mail and keys, encrypted with your password, and the files of the node.
+Keep a copy.
+.TP
+.I ~/.config/tegami\-mail.conf
+The configuration, if there is one. Every setting is explained in
+.IR /usr/share/doc/tegami\-mail/examples/tegami\-mail.conf .
+.SH ENVIRONMENT
+.TP
+.B JAVA_OPTS
+Options for the Java virtual machine.
+.TP
+.B JAVA_HOME
+The Java installation to use instead of
+.BR java (1)
+on the path.
+.SH NOTES
+.B tegami-mail
+listens on 127.0.0.1 only. To read mail on another computer, forward the
+port, and open there the address that
+.B "tegami-mail \-\-no\-browser"
+prints here:
+.PP
+.RS
+ssh \-L 7674:127.0.0.1:7674 HOST
+.RE
+.PP
+Do not offer the I2P destination of
+.B tegami-mail
+as a built-in node. A built-in node and its operator are public, and so
+would be the link to your mailboxes. Run
+.BR tegami-node (1)
+for that.
+.SH SEE ALSO
+.BR tegami-node (1)

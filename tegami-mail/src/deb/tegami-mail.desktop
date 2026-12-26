@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Tegami
+GenericName=Anonymous mail
+GenericName[ja]=匿名メール
+Comment=Read and write mail over I2P
+Comment[ja]=I2P でメールを読み書きします
+Exec=tegami-mail
+Icon=tegami-mail
+Terminal=false
+Categories=Network;Email;
+Keywords=mail;I2P;anonymous;

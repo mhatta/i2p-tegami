@@ -66,6 +66,11 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
     public static final String SEND_RATE = "sendRate";
     public static final String VERSION = "version";
     public static final String I2CP = "i2cp";
+    /**
+     * {@code false} if the web server checks who asks by itself; then the status does not give the token away
+     * (tegami-mail, which has no console's protection around it).
+     */
+    public static final String TOKEN_IN_STATUS = "tokenInStatus";
     /** Prefix of I2CP session options passed through, e.g. {@code i2cp.option.inbound.length}. */
     public static final String I2CP_OPTION = "i2cp.option.";
 
@@ -83,6 +88,7 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
     private final String version;
     private final SecureRandom random = new SecureRandom();
     private final String token;
+    private final boolean tokenInStatus;
     private final Api api;
     private boolean closed;
 
@@ -98,7 +104,7 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
     public Engine(Map<String, String> config) throws IOException {
         this(new ClientConfig(Path.of(config.get(DATA_DIR)), Path.of(config.get(BUILTIN_NODES)),
                 Long.parseLong(config.getOrDefault(SEND_RATE, "0")), POLL, ClientConfig.AutoLock.STORE), new RealScheduler(4),
-                config.getOrDefault(VERSION, "dev"));
+                config.getOrDefault(VERSION, "dev"), Boolean.parseBoolean(config.getOrDefault(TOKEN_IN_STATUS, "true")));
         I2cpConfig hostPort = I2cpConfig.parse(config.getOrDefault(I2CP, "127.0.0.1:7654"));
         Map<String, String> options = new HashMap<>();
         options.put("inbound.nickname", "Tegami");
@@ -116,17 +122,19 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
 
     /** For tests: the node runs on {@code transport} at once. */
     Engine(ClientConfig config, Scheduler scheduler, Transport transport) throws IOException {
-        this(config, scheduler, "test");
+        this(config, scheduler, "test", true);
         client.startNode(transport);
     }
 
-    private Engine(ClientConfig config, Scheduler scheduler, String version) throws IOException {
+    private Engine(ClientConfig config, Scheduler scheduler, String version, boolean tokenInStatus)
+            throws IOException {
         this.lock = DataLock.take(config.dataDir());
         this.client = new TegamiClient(config, scheduler);
         this.dataDir = config.dataDir();
         this.scheduler = scheduler;
         this.sendRate = config.sendRate();
         this.version = version;
+        this.tokenInStatus = tokenInStatus;
         byte[] t = new byte[16];
         random.nextBytes(t);
         this.token = HexFormat.of().formatHex(t);
@@ -161,15 +169,20 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
                 (String) request[4]);
     }
 
-    String token() {
+    /** The token that {@link #apply} wants with every request but the status. */
+    public String token() {
         return token;
+    }
+
+    boolean tokenInStatus() {
+        return tokenInStatus;
     }
 
     // ---- mail programs (spec 11)
 
-    /** Plugin configuration keys of the local SMTP and IMAP ports; 0 turns a server off. */
-    static final String SMTP_PORT = "smtp.port";
-    static final String IMAP_PORT = "imap.port";
+    /** Configuration keys of the local SMTP and IMAP ports; 0 turns a server off. */
+    public static final String SMTP_PORT = "smtp.port";
+    public static final String IMAP_PORT = "imap.port";
 
     private i2p.tegami.mailserver.SmtpServer smtp;
     private i2p.tegami.mailserver.ImapServer imap;

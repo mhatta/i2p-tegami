@@ -1,0 +1,4 @@
+# Built outside the Debian archive, so there is no ITP bug to close.
+tegami-mail: initial-upload-closes-no-bugs
+# Bouncy Castle is a multi-release jar: Java 17 does not load the classes it has for later versions.
+tegami-mail: unknown-java-class-version META-INF/versions/* [usr/share/tegami-mail/lib/bcprov-jdk18on-*.jar]

@@ -1,0 +1,37 @@
+# Configuration of tegami-mail. It works without this file; copy it only to
+# change something, to
+#
+#   Linux      ~/.config/tegami-mail.conf
+#   Windows    %LOCALAPPDATA%\Tegami\tegami-mail.conf
+#
+# or give another place with --config FILE. Relative paths are taken from the
+# directory of the file. On Windows write paths with "/" or a doubled "\\".
+
+# The I2P router's I2CP port (Java I2P and i2pd both have 7654).
+#i2cp = 127.0.0.1:7654
+
+# Extra I2CP session options, passed to the router as they are.
+#i2cp.option.inbound.length = 3
+
+# Where your mail and keys are kept (default: ~/.local/share/tegami, or
+# %LOCALAPPDATA%\Tegami). Never the directory of the plugin or of tegami-node.
+#data.dir = data
+
+# Built-in nodes, one I2P destination per line, instead of the program's own
+# list. For test networks.
+#builtin.nodes = builtin-nodes.txt
+
+# The page is on http://127.0.0.1:7674/, or on another port if that one is
+# taken. With a port here, tegami-mail stops if it is taken. It only ever
+# listens on 127.0.0.1.
+#web.port = 7674
+
+# The servers for mail programs, also on 127.0.0.1 only; 0 turns one off. The
+# plugin has the same ports: change them to run both on one computer.
+#smtp.port = 2525
+#imap.port = 1143
+
+# Outgoing datagrams, in KiB/s; 0 means no limit. Set it below the router's
+# own limit: i2pd allows 32 KB/s by default (bandwidth = L), and then about 16
+# is right here.
+#send.rate = 0
