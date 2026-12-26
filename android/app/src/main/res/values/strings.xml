@@ -60,9 +60,9 @@
     <string name="status_starting">Connecting to I2P…</string>
     <string name="status_failed">Not connected to the router</string>
     <string name="status_no_peers">Looking for other nodes…</string>
-    <string name="status_relayed">Connected, through relays (%1$d known)</string>
-    <string name="status_few">Connected, without relays (%1$d known, %2$d needed)</string>
-    <string name="status_waiting">Waiting for relays (%1$d known, %2$d needed)</string>
+    <string name="status_relayed">Connected, through relays (known: %1$d)</string>
+    <string name="status_few">Connected, without relays (known: %1$d; needed: %2$d)</string>
+    <string name="status_waiting">Waiting for relays (known: %1$d; needed: %2$d)</string>
     <string name="status_direct">Connected, without relays</string>
     <string name="status_open">Show privacy settings</string>
     <string name="anonymous">Anonymous</string>

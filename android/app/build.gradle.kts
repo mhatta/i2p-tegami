@@ -100,6 +100,7 @@ dependencies {
     implementation(libs.camera.camera2)
     implementation(libs.camera.lifecycle)
     implementation(libs.camera.compose)
+    implementation(libs.exifinterface)
     implementation(libs.zxing.core)
 
     testImplementation(platform(libs.compose.bom))

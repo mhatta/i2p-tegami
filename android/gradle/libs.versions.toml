@@ -6,6 +6,7 @@ composeBom = "2026.01.01"
 activity = "1.12.4"
 lifecycle = "2.10.0"
 camera = "1.5.3"
+exifinterface = "1.4.2"
 zxing = "3.6.0"
 junit4 = "4.13.2"
 robolectric = "4.18.1"
@@ -23,6 +24,8 @@ lifecycle-viewmodel-compose = { module = "androidx.lifecycle:lifecycle-viewmodel
 camera-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "camera" }
 camera-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref = "camera" }
 camera-compose = { module = "androidx.camera:camera-compose", version.ref = "camera" }
+# which way up a picture is, before Android 9; CameraX brings it anyway
+exifinterface = { module = "androidx.exifinterface:exifinterface", version.ref = "exifinterface" }
 # QR codes; no other dependencies
 zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
 junit4 = { module = "junit:junit", version.ref = "junit4" }
