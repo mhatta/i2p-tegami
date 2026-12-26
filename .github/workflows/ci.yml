@@ -94,6 +94,13 @@ jobs:
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-provider: basic
+      - name: Take Robolectric from Google's mirror of Maven Central
+        # Maven Central often refuses GitHub's runners its large files (429). Only
+        # here, not in the build itself: F-Droid allows only sources it knows. The
+        # hashes in verification-metadata.xml hold for the mirror just as well.
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cp .github/robolectric-mirror.gradle.kts ~/.gradle/init.d/
       - name: Build, test and lint
         run: ./gradlew --no-daemon -p android :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease
       - name: Upload reports and screens
