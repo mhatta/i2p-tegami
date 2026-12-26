@@ -18,7 +18,9 @@ without the missing ones, and still uses an answer that comes late. When it asks
 them if there are any.
 
 A peer that failed three times in a row is dropped, and one that failed is left
-alone for 2, 4, 8, ... minutes. Buckets are refreshed every hour.
+alone for 2, 4, 8, ... minutes. A datagram that was lost looks the same, and after
+many requests at once nearly all peers can be left alone: a lookup that has fewer
+than `ALPHA` others, or in which nobody else answers, MUST ask them all the same. Buckets are refreshed every hour.
 
 A new node sends `A` to the built-in nodes, whose destinations come with the
 program, and then looks up its own ID.

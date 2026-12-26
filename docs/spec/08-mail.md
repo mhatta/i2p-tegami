@@ -44,8 +44,20 @@ out, for every epoch from the last one it read (and at least yesterday) to
 tomorrow. New mail is nearly always in today's, so the other days MAY be read less
 often, but at least once an hour, and each time from an hour before to an hour after
 midnight UTC. The interval SHOULD NOT depend on whether somebody is using the
-program: it would tell the storage nodes. In the public mailbox it asks with MINPOW set to its own bundle's `POW`,
-and MUST ignore entries with less. For each entry not seen before it
+program: it would tell the storage nodes. A phone, which cannot look often all day,
+MAY look more often while the program is on the screen, but only through relays.
+In the public mailbox it asks with MINPOW set to its own bundle's `POW`,
+and MUST ignore entries with less.
+
+A program with several addresses MUST treat each as if it were alone: what it has
+fetched, or looked for in vain, for one address must not change what it asks for
+another. Otherwise someone who puts one entry into the mailboxes of both can tell
+from the requests that they belong together.
+
+A mailbox for which no storage node answered has not been read, and MUST NOT be
+taken for empty.
+
+For each entry not seen before it
 
 1. fetches the Email packet and checks `KEY`;
 2. tries to open it with each of its encryption keys. The packet does not say

@@ -26,7 +26,8 @@ So try it with mail that does not matter.
 | Screen | in the router console | in the browser | none |
 | Router | Java I2P 2.9.0 or later | i2pd or Java I2P | Java I2P or i2pd |
 
-An Android app is coming. The files are on the
+For Android there is an app (from 0.3.0), which needs I2P or i2pd on the same
+device. The files are on the
 [releases page](https://github.com/mhatta/i2p-tegami/releases).
 
 ## The plugin

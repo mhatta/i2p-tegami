@@ -1,7 +1,7 @@
 # I2P-Tegami protocol specification
 
-Version 1, provisional. This describes the protocol as I2P-Tegami 0.2.0 speaks
-it. It may still change before 1.0, in ways that do not interoperate; nobody
+Version 1, provisional. This describes the protocol as I2P-Tegami 0.2.0 and
+0.3.0 speak it. It may still change before 1.0, in ways that do not interoperate; nobody
 outside the project has reviewed it. Where this text and the code disagree,
 one of them has a bug: please report it.
 
@@ -29,4 +29,5 @@ Appendices, which do not concern interoperation:
 
 | Date | Change |
 |---|---|
+| 2026-12-26 | Nothing on the wire changed. When to stop waiting for nodes that do not answer, and when to ask those left alone (6.1); an Index entry may follow its Email packet at once through relays (8.2); how often to read which day, and each address on its own (8.3); several addresses in one program (10). |
 | 2026-12-25 | First version of this text. Email packets carry random bytes (`RAND`) where they named the recipient's key (`KEMID`) up to 0.1.90. An Index entry can be improved by a second store; deletion records count only for items whose `DV` they match. Unsigned mail always goes to the public mailbox. Email packets carry proof of work of their own (`POW`), and storage nodes ask for 12 bits (`POW_FLOOR`). |

@@ -20,6 +20,13 @@ many packets of what age are in it, and link the days. Key bundles are public an
 contain the signing keys, so storage nodes know the addresses of the bundles
 they hold. This is what private mailboxes are for.
 
+**Several addresses in one program.** The addresses themselves have nothing in
+common, but one program reads the mailboxes of all of them at the same times, and
+stops for all of them when it is closed. Someone who can watch several mailboxes,
+as the operator of storage nodes near them can, may conclude after a while that they
+belong together, with relays too. Without relays the same destination asks for
+all of them, which says so at once.
+
 **Sizes and times.** All Email packets have one size, but the number of entries
 that arrive together shows how long a mail is. `SLEN` in `R` and `DLEN` in `K`
 differ from hop to hop, and can tell a relay its place in the path.

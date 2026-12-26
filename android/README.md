@@ -37,17 +37,21 @@ ZXing; nothing of Google Play), and are dropped.
 What an attachment is, the app finds out from its content, not from the name or
 type the sender gave it. HTML is shown as text, so nothing in it is loaded or
 run. Pictures are decoded by Android, which is why nothing is opened, nor shown
-in small, before the user taps **Open**.
+in small, before the user taps **Open**. Pictures of more than 64 megapixels are
+left to other apps: some kinds need all of it in memory. Long text is laid out in
+pieces, and a mail shows the beginning of a long one, with a button for the rest.
 
 For another app, `AttachmentProvider` lends one attachment, read-only, from
 the memory of the process; it is never written to a file. Its address is
-random, given to that one app, and dead once the store is locked. The app warns
+random, given to that one app, and dead once the store is locked, for an app that
+has it open too. The app warns
 first: the other one can keep a copy, and may go to the Internet outside I2P.
 
 ## In the background
 
 While the app is on the screen it looks for mail on opening and every two
-minutes, unless the user wants to do it by hand.
+minutes, unless the user wants to do it by hand. It does so only while relays are
+in use: otherwise the storage nodes would see when the user is there.
 
 `CheckJob` looks for mail every hour, or as often as the user wants; Android
 decides when exactly, and lets it wait while the device lies unused. It works

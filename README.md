@@ -52,7 +52,9 @@ I2CP in the router, start `tegami-mail`, and its page opens in the browser. See
 `windows/README.txt`. It needs a router with I2CP enabled, Java I2P or i2pd.
 Every node run by someone else makes the network better.
 
-**The Android app** is not released yet.
+**The Android app** (from 0.3.0), for Android 8.0 or later: install
+`tegami-android-VERSION.apk`. It needs I2P or i2pd on the same device, with I2CP
+enabled; the app says how.
 
 Found a weakness? See [SECURITY.md](SECURITY.md).
 

@@ -41,6 +41,8 @@ computer can reach 127.0.0.1 as well as its owner.
   cookies for one to use.
 - **It listens on 127.0.0.1 only**, and there is no setting for more. From another
   computer, use `ssh -L 7674:127.0.0.1:7674 HOST`.
+- **Locking and closing empty the page**: what was read is taken out of it, not only
+  hidden. A mail being written stays.
 - **The store locks itself** after 30 minutes without use, as in the plugin, and
   no mail is fetched while it is locked.
 
