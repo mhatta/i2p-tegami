@@ -68,7 +68,7 @@ public abstract class WindowsPackages extends DefaultTask {
         File dest = getDestination().get().getAsFile();
         getFs().delete(d -> d.delete(dest));
         String commit = output("git", "rev-parse", "HEAD");
-        String id = output("gh", "run", "list", "--workflow", "ci.yml", "--commit", commit, "--status", "success",
+        String id = output("gh", "run", "list", "--workflow", "ci.yml", "--commit", commit, "--event", "push", "--status", "success",
                 "--limit", "1", "--json", "databaseId", "--jq", ".[0].databaseId // empty");
         if (!id.matches("\\d+")) {
             throw new GradleException("CI has no successful run of " + commit

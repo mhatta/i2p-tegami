@@ -34,7 +34,9 @@ final class Browser {
     static List<String> command(String os, Map<String, String> env, String page) {
         String o = os.toLowerCase(Locale.ROOT);
         if (o.startsWith("windows")) {
-            return List.of("rundll32", "url.dll,FileProtocolHandler", page);
+            // by its full name: Windows looks in the current directory before its own
+            String root = env.getOrDefault("SystemRoot", "C:\\Windows");
+            return List.of(root + "\\System32\\rundll32.exe", "url.dll,FileProtocolHandler", page);
         }
         if (o.startsWith("mac")) {
             return List.of("open", page);

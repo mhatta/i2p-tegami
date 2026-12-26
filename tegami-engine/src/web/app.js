@@ -133,6 +133,23 @@ function screen(id) {
   for (const s of ['loading', 'closed', 'setup', 'unlock', 'app']) $(s).hidden = s !== id;
   $('lock').hidden = id !== 'app';
   $('quit').hidden = !state.token || !state.standalone;
+  if (id !== 'app') wipe();
+}
+
+/**
+ * Takes what was read from the store off the page, not only out of sight, when it is locked or closed. A mail
+ * being written stays: the lock can come while someone is writing.
+ */
+function wipe() {
+  state.current = null;
+  state.contacts = [];
+  state.identities = [];
+  for (const i of ['m-subject', 'm-from', 'm-signer', 'm-to', 'm-date', 'm-atts', 'm-text', 'inbox-rows', 'sent-rows',
+    'contact-rows', 'contact-list', 'identity-list', 'mp-rows', 'mp-user', 'mp-new-for', 'mp-new-user', 'mp-new-pw',
+    'qr-name', 'qr', 'qr-address', 'unread', 'notice', 'identity', 'c-from', 'c-contact']) $(i).replaceChildren();
+  $('mp-new').hidden = true;
+  $('notice').hidden = true;
+  for (const d of document.querySelectorAll('dialog[open]')) d.close();
 }
 
 function view(name) {

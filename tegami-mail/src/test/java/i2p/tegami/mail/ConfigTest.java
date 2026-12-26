@@ -22,7 +22,6 @@ package i2p.tegami.mail;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -88,6 +87,7 @@ class ConfigTest {
     void theBrowser() {
         assertNull(Browser.command("Linux", Map.of(), "http://x"), "no screen");
         assertEquals(List.of("xdg-open", "http://x"), Browser.command("Linux", Map.of("DISPLAY", ":0"), "http://x"));
-        assertTrue(Browser.command("Windows 11", Map.of(), "http://x").contains("http://x"));
+        assertEquals(List.of("D:\\Win\\System32\\rundll32.exe", "url.dll,FileProtocolHandler", "http://x"),
+                Browser.command("Windows 11", Map.of("SystemRoot", "D:\\Win"), "http://x"));
     }
 }
