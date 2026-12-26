@@ -59,6 +59,7 @@ import i2p.tegami.crypto.Address;
  * POST /unlock {password}   POST /lock
  * GET  /identities                     POST /identities {name}
  * POST /identities/publish {identity}
+ * GET  /identities/qr?identity=A       the QR code of its address: a string of 0 and 1 for each row
  * POST /identities/rename {identity, name}   POST /identities/delete {identity, password}
  * GET  /contacts   POST /contacts {name, address}   POST /contacts/delete {address}
  * GET  /messages?identity=A            summaries, newest first
@@ -154,6 +155,8 @@ final class Api {
                     client.republish(str(json(body), "identity", true));
                     result = Map.of("ok", true);
                 }
+                case "GET /identities/qr" -> result = Map.of("rows", List.of(QrCode.of(
+                        client.identity(need(q, "identity")).address() + "@" + Address.MAIL_DOMAIN)));
                 case "GET /contacts" -> result = contacts();
                 case "POST /contacts" -> {
                     Map<String, Object> j = json(body);

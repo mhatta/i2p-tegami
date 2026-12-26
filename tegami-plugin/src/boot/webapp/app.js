@@ -187,6 +187,7 @@ function renderIdentities() {
     el('div', { class: 'bar' },
       el('button', { class: 'quiet', onclick: (e) =>
         copy(e.target, i.mailAddress, e.target.closest('.ident-card').querySelector('.addr')) }, 'Copy address'),
+      el('button', { class: 'quiet', onclick: () => showQr(i) }, 'QR code'),
       el('span', { class: 'muted' }, i.published ? 'Key bundle published ' + when(i.published) : 'Key bundle not published yet'),
       el('span', { class: 'spacer' }),
       el('button', { class: 'quiet', onclick: async () => {
@@ -195,6 +196,32 @@ function renderIdentities() {
       } }, 'Publish again'),
       el('button', { class: 'quiet', onclick: () => renameIdentity(i) }, 'Rename'),
       el('button', { class: 'danger', onclick: () => deleteIdentity(i) }, 'Delete')))));
+}
+
+// the address as a QR code, for the camera of a phone
+async function showQr(i) {
+  let rows;
+  try {
+    rows = (await api('GET', '/identities/qr' + q({ identity: i.address }))).rows;
+  } catch (e) {
+    notice(e.message);
+    return;
+  }
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 ' + rows.length + ' ' + rows.length);
+  svg.setAttribute('shape-rendering', 'crispEdges');
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', 'QR code of ' + i.mailAddress);
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute('fill', '#2b2622');
+  path.setAttribute('d', rows.map((r, y) => [...r].map((c, x) => (c === '1' ? 'M' + x + ' ' + y + 'h1v1h-1z' : ''))
+    .join('')).join(''));
+  svg.append(path);
+  $('qr').replaceChildren(svg);
+  $('qr-name').textContent = i.name;
+  $('qr-address').textContent = i.mailAddress;
+  $('qr-dialog').showModal();
 }
 
 async function renameIdentity(i) {
@@ -241,6 +268,18 @@ async function loadContacts() {
   state.contacts = await api('GET', '/contacts');
   $('contact-list').replaceChildren(...state.contacts.map((c) =>
     el('option', { value: c.address + '@tegami' }, c.name)));
+  $('c-contact-row').hidden = state.contacts.length === 0;
+  $('c-contact').replaceChildren(el('option', { value: '' }, 'Choose…'),
+    ...[...state.contacts].sort((a, b) => a.name.localeCompare(b.name)).map((c) =>
+      // two contacts may have the same name
+      el('option', { value: c.address + '@tegami', title: c.address }, c.name + ' (' + short(c.address) + ')')));
+  showRecipient();
+}
+
+// the contact whose address is under To, if it is one
+function showRecipient() {
+  const to = $('compose-form').elements.to.value.trim().replace(/@tegami$/, '');
+  $('c-contact').value = nameOf(to) !== null ? to + '@tegami' : '';
 }
 
 function renderContacts() {
@@ -447,6 +486,7 @@ function compose(prefill) {
   if (prefill) {
     for (const [k, v] of Object.entries(prefill)) f.elements[k].value = v;
   }
+  showRecipient();
   view('compose');
 }
 
@@ -526,6 +566,8 @@ function wire() {
   $('c-cancel').addEventListener('click', () => showInbox());
   $('c-from').addEventListener('change', (e) => { $('c-signed').checked = !!e.target.value; $('c-signed').disabled = !e.target.value; });
   $('compose-form').addEventListener('submit', send);
+  $('compose-form').elements.to.addEventListener('input', showRecipient);
+  $('c-contact').addEventListener('change', (e) => { $('compose-form').elements.to.value = e.target.value; });
   $('check-btn').addEventListener('click', async () => {
     const b = $('check-btn');
     b.classList.remove('flash');

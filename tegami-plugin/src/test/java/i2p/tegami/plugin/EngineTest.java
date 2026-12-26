@@ -153,6 +153,9 @@ class EngineTest {
         Map<String, Object> alice = map(ok(a, "POST", "/identities", null, body("name", "Alice")));
         Map<String, Object> bob = map(ok(b, "POST", "/identities", null, body("name", "Bob")));
         String aliceAddr = (String) alice.get("address");
+        assertEquals(List.of(QrCode.of(aliceAddr + "@tegami")),
+                map(ok(a, "GET", "/identities/qr", "identity=" + aliceAddr, null)).get("rows"));
+        assertEquals(404, call(a, "GET", "/identities/qr", "identity=" + bob.get("address"), null, true)[0]);
         String bobAddr = (String) bob.get("address");
         assertEquals(aliceAddr + "@tegami", alice.get("mailAddress"));
         assertTrue(s.runUntil(() -> published(a) && published(b), 3_600_000), "bundles published");

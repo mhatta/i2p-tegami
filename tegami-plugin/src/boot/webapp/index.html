@@ -109,6 +109,7 @@
             Sign (the recipient sees it is from you, and can reply privately)</label>
           <label>To <input name="to" list="contact-list" required placeholder="tg1…@tegami" autocomplete="off"></label>
           <datalist id="contact-list"></datalist>
+          <label id="c-contact-row">or a contact <select id="c-contact"></select></label>
           <label>Subject <input name="subject" maxlength="500"></label>
           <label>Message <textarea name="text" rows="14"></textarea></label>
           <label>Attachments <input type="file" name="files" multiple></label>
@@ -218,6 +219,16 @@
     </div>
   </section>
 </main>
+  <dialog id="qr-dialog">
+    <form method="dialog">
+      <p><strong id="qr-name"></strong></p>
+      <div id="qr"></div>
+      <p id="qr-address" class="addr"></p>
+      <p class="muted">Scan this with the Tegami app to write to this address, or to keep it as a contact.
+        It holds the address and nothing else.</p>
+      <p><button>Close</button></p>
+    </form>
+  </dialog>
   <dialog id="pw-dialog">
     <form method="dialog">
       <p id="pw-text"></p>
