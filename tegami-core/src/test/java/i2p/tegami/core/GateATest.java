@@ -87,20 +87,6 @@ class GateATest {
         return HeaderFilter.parse(m.message()).get(name);
     }
 
-    /**
-     * What a client that looks every two minutes receives. On a network that
-     * loses datagrams a check now and then does not see an Index entry that
-     * is there; the next one does.
-     */
-    private static List<ReceivedMessage> receive(MailNet net, MailClient client, Identity id) {
-        List<ReceivedMessage> got = net.await(client.poll(id));
-        for (int i = 0; i < 3 && got.isEmpty(); i++) {
-            net.run(120_000);
-            got = net.await(client.poll(id));
-        }
-        return got;
-    }
-
     @Test
     void gateA() throws Exception {
         MailNet net = new MailNet(NetworkConditions.I2P_LIKE, 21, 20, MailConfig.DEFAULT);
@@ -116,7 +102,7 @@ class GateATest {
         // 1. anonymous mail to the public mailbox, with Bob's proof of work
         MailClient.SendResult r1 = net.await(carol.send(null, b.address(), text("hello", "anon body"), false));
         assertFalse(r1.privateMailbox());
-        List<ReceivedMessage> got = receive(net, bob, b);
+        List<ReceivedMessage> got = net.await(bob.poll(b));
         assertEquals(1, got.size());
         ReceivedMessage m1 = got.get(0);
         assertNull(m1.signer());
@@ -132,7 +118,7 @@ class GateATest {
                 withAttachment("Alice <alice@example>", small), true));
         assertFalse(r2.privateMailbox());
         assertTrue(r2.fragments() > 1 && r2.fragments() <= 16, "fragments: " + r2.fragments());
-        got = receive(net, bob, b);
+        got = net.await(bob.poll(b));
         assertEquals(1, got.size());
         ReceivedMessage m2 = got.get(0);
         assertEquals(a.address(), m2.signer());
@@ -143,7 +129,7 @@ class GateATest {
         // 3. Bob's signed reply goes to Alice's private mailbox
         MailClient.SendResult r3 = net.await(bob.send(b, a.address(), text("Re: files", "thanks"), true));
         assertTrue(r3.privateMailbox());
-        got = receive(net, alice, a);
+        got = net.await(alice.poll(a));
         assertEquals(1, got.size());
         assertEquals(b.address(), got.get(0).signer());
         assertTrue(alice.contact(a, b.address()).usesPrivateMailbox(net.config, net.scheduler.now()));
@@ -162,7 +148,7 @@ class GateATest {
         assertTrue(r4.fragments() > 16, "fragments: " + r4.fragments());
         System.out.println("gate A: " + r4.fragments() + " fragments stored in " + net.lastWait / 1000
                 + " s of virtual time");
-        got = receive(net, bob, b);
+        got = net.await(bob.poll(b));
         System.out.println("gate A: " + r4.fragments() + " fragments received in " + net.lastWait / 1000
                 + " s of virtual time");
         assertEquals(1, got.size());
@@ -448,6 +434,35 @@ class GateATest {
         reads[0] = 0;
         net.await(bob.poll(b, true));
         assertEquals(3, reads[0], "clocks differ: near midnight every time");
+    }
+
+    /** One key in the mailboxes of two addresses: the requests must not show that one client reads both. */
+    @Test
+    void whatOneIdentityLookedForDoesNotShowForAnother() throws Exception {
+        MailNet net = new MailNet(NetworkConditions.PERFECT, 8, 8, MailConfig.DEFAULT);
+        MailNetwork real = net.nodes.get(0);
+        Bytes32 key = Bytes32.random(MailNet.R);
+        int[] asked = {0};
+        MailNetwork watched = (MailNetwork) java.lang.reflect.Proxy.newProxyInstance(MailNetwork.class.getClassLoader(),
+                new Class<?>[] {MailNetwork.class}, (p, m, args) -> {
+                    if (m.getName().equals("retrieveEmailAt") && key.equals(args[0])) {
+                        asked[0]++;
+                    }
+                    return m.invoke(real, args);
+                });
+        MailClient bob = net.client(tmp.resolve("bob"), watched);
+        Identity[] ids = {bob.createIdentity("Bob"), bob.createIdentity("Robert")};
+        for (Identity id : ids) {
+            net.await(bob.publishBundle(id));
+            Bytes32 mbx = Mailboxes.pub(id.ah(), Protocol.epoch(net.scheduler.now()));
+            net.await(net.nodes.get(4).store(IndexPacket.forStore(mbx, key, Bytes32.random(MailNet.R),
+                    ProofOfWork.compute(mbx, key, id.pow()))));
+        }
+        for (int round = 1; round <= 3; round++) {
+            net.await(java.util.concurrent.CompletableFuture.allOf(bob.poll(ids[0]), bob.poll(ids[1])));
+            // as often as two clients would: at the first two checks, and then not for a while
+            assertEquals(2 * Math.min(round, 2), asked[0], "after round " + round);
+        }
     }
 
     /** Whether the packet arrived takes long to find out; the recipient need not wait for that. */

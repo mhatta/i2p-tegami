@@ -115,8 +115,17 @@ public final class MailClient implements AutoCloseable {
     private final Map<String, Scheduler.Cancellable> timers = new HashMap<>();
     private boolean closed;
     /** Index entries whose Email packet was not found, by KEY; not kept over a restart. */
-    private final Map<Bytes32, Missing> missing = new java.util.LinkedHashMap<>();
+    private final Map<Wanted, Missing> missing = new java.util.LinkedHashMap<>();
     static final int MAX_MISSING = 20_000;
+
+    /**
+     * An Email packet that one identity looks for. What another identity has
+     * looked for must not change that: whoever puts one key into the
+     * mailboxes of two addresses could see from the requests that both are
+     * read by one client.
+     */
+    private record Wanted(Address by, Bytes32 key) {
+    }
 
     /** When an Email packet was first looked for in vain, how often, and when to look again. */
     private record Missing(long since, int tries, long next) {
@@ -436,8 +445,8 @@ public final class MailClient implements AutoCloseable {
     static final int PARALLEL_MAILBOXES = 6;
     private int reading;
     private final java.util.ArrayDeque<Runnable> waitingToRead = new java.util.ArrayDeque<>();
-    /** Email packets being fetched: two mailboxes, or two polls, may name the same one. */
-    private final java.util.Set<Bytes32> fetching = new java.util.HashSet<>();
+    /** Email packets being fetched: two mailboxes of an identity, or two polls, may name the same one. */
+    private final java.util.Set<Wanted> fetching = new java.util.HashSet<>();
     /** When all the days of a mailbox were last read, by its base; not kept over a restart. */
     private final Map<Bytes32, Long> readInFull = new HashMap<>();
     /** How often a quick poll reads the days before and after today, too. */
@@ -615,11 +624,11 @@ public final class MailClient implements AutoCloseable {
                     if (pub && e.pow().difficulty() < id.pow()) {
                         continue; // spec 8.4: not enough work for the public mailbox
                     }
-                    Missing m = missing.get(e.key());
+                    Missing m = missing.get(new Wanted(id.address(), e.key()));
                     if (m != null && scheduler.now() < m.next()) {
                         continue; // looked for not long ago
                     }
-                    if (fetching.add(e.key())) {
+                    if (fetching.add(new Wanted(id.address(), e.key()))) {
                         todo.add(e);
                     }
                 }
@@ -642,7 +651,7 @@ public final class MailClient implements AutoCloseable {
             return CompletableFuture.allOf(lanes.toArray(new CompletableFuture<?>[0]))
                     .whenComplete((v, x) -> {
                         synchronized (this) {
-                            todo.forEach(e -> fetching.remove(e.key()));
+                            todo.forEach(e -> fetching.remove(new Wanted(id.address(), e.key())));
                         }
                     })
                     .thenCompose(v -> del.send(mbx))
@@ -837,7 +846,7 @@ public final class MailClient implements AutoCloseable {
             List<ReceivedMessage> got, Deletions del) {
         return dht.retrieveEmailAt(entry.key()).thenCompose(located -> {
             if (!located.value().isPresent()) {
-                if (perhapsLater(entry.key())) {
+                if (perhapsLater(new Wanted(id.address(), entry.key()))) {
                     return CompletableFuture.completedFuture(false);
                 }
                 // its packet never came: not ours to wait for, and an entry
@@ -860,7 +869,7 @@ public final class MailClient implements AutoCloseable {
                     save();
                     return CompletableFuture.completedFuture(true);
                 }
-                missing.remove(entry.key());
+                missing.remove(new Wanted(id.address(), entry.key()));
                 if (pub && f.nfr() > params.pubMaxFragments()) {
                     // spec 7.2: more than a public mailbox takes; anyone can write there, so nothing is kept
                     acc.handled.put(entry.key(), scheduler.now());
@@ -888,7 +897,7 @@ public final class MailClient implements AutoCloseable {
      * {@link #MISSING_GRACE_MILLIS}, so that entries without a packet, which
      * anyone can make, do not cost a lookup each at every poll.
      */
-    private synchronized boolean perhapsLater(Bytes32 key) {
+    private synchronized boolean perhapsLater(Wanted key) {
         long now = scheduler.now();
         Missing m = missing.remove(key);
         int tries = m == null ? 1 : m.tries() + 1;
