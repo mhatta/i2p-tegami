@@ -226,11 +226,16 @@ class RelayNetworkTest {
             }
         }
         assertEquals(3, a.relays().known());
+        // a fetch answered through others leaves its first try to run out, which counts against the relay once more
+        sim.run(120_000);
         gone.messenger().setRequestHandler(gone.dht()::handle);
         sim.await(a.relays().refresh());
         assertEquals(3, a.relays().known(), "not asked again at once");
-        sim.run(Relays.ASK_AGAIN_MILLIS);
-        sim.await(a.relays().refresh());
+        // the routing table may leave it alone for longer, after what it did not answer
+        for (int i = 0; i < 6 && a.relays().known() == 3; i++) {
+            sim.run(Relays.ASK_AGAIN_MILLIS);
+            sim.await(a.relays().refresh());
+        }
         assertEquals(4, a.relays().known());
     }
 

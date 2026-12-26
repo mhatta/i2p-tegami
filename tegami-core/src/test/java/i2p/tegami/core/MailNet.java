@@ -103,8 +103,12 @@ final class MailNet {
     }
 
     MailClient client(Path dir, int node) throws Exception {
+        return client(dir, nodes.get(node));
+    }
+
+    MailClient client(Path dir, i2p.tegami.dht.MailNetwork network) throws Exception {
         LocalStore s = LocalStore.create(dir, PASSWORD, LocalStoreTest.cheap(), R);
-        return new MailClient(nodes.get(node), scheduler, s, config, P, R);
+        return new MailClient(network, scheduler, s, config, P, R);
     }
 
     MailClient reopen(Path dir, int node) throws Exception {

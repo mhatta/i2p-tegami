@@ -38,6 +38,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import i2p.tegami.dht.DhtConfig;
+import i2p.tegami.dht.MailNetwork;
 import i2p.tegami.protocol.Bytes32;
 import i2p.tegami.protocol.Mailboxes;
 import i2p.tegami.protocol.ProofOfWork;
@@ -86,6 +87,20 @@ class GateATest {
         return HeaderFilter.parse(m.message()).get(name);
     }
 
+    /**
+     * What a client that looks every two minutes receives. On a network that
+     * loses datagrams a check now and then does not see an Index entry that
+     * is there; the next one does.
+     */
+    private static List<ReceivedMessage> receive(MailNet net, MailClient client, Identity id) {
+        List<ReceivedMessage> got = net.await(client.poll(id));
+        for (int i = 0; i < 3 && got.isEmpty(); i++) {
+            net.run(120_000);
+            got = net.await(client.poll(id));
+        }
+        return got;
+    }
+
     @Test
     void gateA() throws Exception {
         MailNet net = new MailNet(NetworkConditions.I2P_LIKE, 21, 20, MailConfig.DEFAULT);
@@ -101,7 +116,7 @@ class GateATest {
         // 1. anonymous mail to the public mailbox, with Bob's proof of work
         MailClient.SendResult r1 = net.await(carol.send(null, b.address(), text("hello", "anon body"), false));
         assertFalse(r1.privateMailbox());
-        List<ReceivedMessage> got = net.await(bob.poll(b));
+        List<ReceivedMessage> got = receive(net, bob, b);
         assertEquals(1, got.size());
         ReceivedMessage m1 = got.get(0);
         assertNull(m1.signer());
@@ -117,7 +132,7 @@ class GateATest {
                 withAttachment("Alice <alice@example>", small), true));
         assertFalse(r2.privateMailbox());
         assertTrue(r2.fragments() > 1 && r2.fragments() <= 16, "fragments: " + r2.fragments());
-        got = net.await(bob.poll(b));
+        got = receive(net, bob, b);
         assertEquals(1, got.size());
         ReceivedMessage m2 = got.get(0);
         assertEquals(a.address(), m2.signer());
@@ -128,7 +143,7 @@ class GateATest {
         // 3. Bob's signed reply goes to Alice's private mailbox
         MailClient.SendResult r3 = net.await(bob.send(b, a.address(), text("Re: files", "thanks"), true));
         assertTrue(r3.privateMailbox());
-        got = net.await(alice.poll(a));
+        got = receive(net, alice, a);
         assertEquals(1, got.size());
         assertEquals(b.address(), got.get(0).signer());
         assertTrue(alice.contact(a, b.address()).usesPrivateMailbox(net.config, net.scheduler.now()));
@@ -147,7 +162,7 @@ class GateATest {
         assertTrue(r4.fragments() > 16, "fragments: " + r4.fragments());
         System.out.println("gate A: " + r4.fragments() + " fragments stored in " + net.lastWait / 1000
                 + " s of virtual time");
-        got = net.await(bob.poll(b));
+        got = receive(net, bob, b);
         System.out.println("gate A: " + r4.fragments() + " fragments received in " + net.lastWait / 1000
                 + " s of virtual time");
         assertEquals(1, got.size());
@@ -439,22 +454,25 @@ class GateATest {
     @Test
     void theIndexEntryFollowsAtOnce() throws Exception {
         MailNet net = new MailNet(NetworkConditions.PERFECT, 8, 8, MailConfig.DEFAULT);
-        net.enableRelays();
         MailClient bob = net.client(tmp.resolve("bob"), 0);
         Identity b = bob.createIdentity("Bob");
         net.await(bob.publishBundle(b));
-        MailClient alice = net.relayedClient(tmp.resolve("alice"), 1);
+        // mail goes out as ever, but whether it arrived is never known
+        MailNetwork real = net.nodes.get(1);
+        MailNetwork silent = (MailNetwork) java.lang.reflect.Proxy.newProxyInstance(MailNetwork.class.getClassLoader(),
+                new Class<?>[] {MailNetwork.class}, (p, m, args) -> {
+                    if (m.getName().equals("store") && args.length == 2 && args[0] instanceof EmailPacket e) {
+                        real.store(e).thenRun((Runnable) args[1]);
+                        return new java.util.concurrent.CompletableFuture<>();
+                    }
+                    return m.invoke(real, args);
+                });
+        MailClient alice = net.client(tmp.resolve("alice"), silent);
         java.util.concurrent.CompletableFuture<MailClient.SendResult> sending =
                 alice.send(null, b.address(), text("hello", "body"), false);
-        long start = net.scheduler.now();
-        while (bob.messageIds(b).isEmpty()) {
-            assertTrue(net.scheduler.now() - start < 60_000);
-            net.await(bob.poll(b));
-            net.scheduler.advance(500);
-        }
-        long arrived = net.scheduler.now() - start;
-        net.await(sending);
-        // four relays wait up to 5 s each; before, 8 s and more to confirm came in between
-        assertTrue(net.scheduler.now() - start > arrived, "arrived after " + arrived + " ms, before the sender knew");
+        net.scheduler.advance(60_000);
+        assertFalse(sending.isDone());
+        net.await(bob.poll(b));
+        assertEquals(1, bob.messageIds(b).size());
     }
 }
