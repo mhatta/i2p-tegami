@@ -10,7 +10,8 @@ directly. Android 8.0 (API 26) or later.
 - addresses, each with a QR code (the address only); renaming and deleting them
 - reading the address of someone else from a QR code, with the camera or from
   a picture
-- the inbox: reading, answering and deleting mail
+- the inbox: reading, answering and deleting mail; whether relays are in use and
+  how many are known
 - opening attachments: pictures (JPEG, PNG, GIF, WebP) and plain text in the
   app, the rest in another app of the user's choice; or saving them
 - writing, signed or anonymously, with attachments; one draft, kept in the
@@ -108,7 +109,9 @@ key can never update the app again. Make it once, and keep two copies apart:
    together (0.2.1 and 201). The build refuses two that do not fit.
 2. In `fastlane/metadata/android/*/changelogs/`, add what is new in a file
    named after the version code, of 500 characters at most.
-3. Commit, tag (`v0.2.1`), and build from a clean clone of the tag, with
+3. Commit and tag (`v0.2.1`). `./gradlew release` does the next two steps along
+   with the rest of the release ([docs/releases](../docs/releases/README.md)).
+   By hand, build from a clean clone of the tag, with
    JDK 21:
 
        ./gradlew -p android :app:assembleRelease
@@ -128,7 +131,7 @@ key can never update the app again. Make it once, and keep two copies apart:
    F-Droid looks for it, and publish the SHA-256 of the certificate with it.
 
 6. Keep `android/app/build/outputs/mapping/release/mapping.txt` with the
-   release: it turns the line numbers of a stack trace back into those of the
+   release (`./gradlew release` puts it there): it turns the line numbers of a stack trace back into those of the
    source (`retrace`, in the command-line tools of the SDK).
 
 F-Droid builds the tag itself and publishes this APK only if both are the same

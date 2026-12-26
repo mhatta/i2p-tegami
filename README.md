@@ -102,7 +102,8 @@ and can require relays. The setup screen says so too.
 
 On the Android app (M9), see [android/README.md](android/README.md) and
 docs/milestones/m9.md. To run a node, see
-docs/milestones/m5.md; to build, sign and install the plugin,
+docs/milestones/m5.md; to make a release,
+[docs/releases](docs/releases/README.md); to build, sign and install the plugin,
 docs/milestones/m6.md; on relays, docs/milestones/m7.md; to read and send
 Tegami mail with a mail program, docs/milestones/m8.md.
 

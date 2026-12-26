@@ -15,6 +15,9 @@
 //   i2p.tegami.* and org.bouncycastle.* from lib/ first. The two parts meet
 //   only through JDK types (java.util.function.Function, AutoCloseable).
 
+import org.gradle.kotlin.dsl.support.serviceOf
+import org.gradle.process.ExecOperations
+
 description = "I2P-Tegami I2P router plugin"
 
 val boot by sourceSets.creating
@@ -169,6 +172,40 @@ val su3 by tasks.registering(JavaExec::class) {
     })
     // keeps the passwords out of the configuration cache
     notCompatibleWithConfigurationCache("takes the key store passwords")
+}
+
+// Checks the signature as a router does, against the certificate it will be
+// given: tegami_at_mail.i2p.crt next to the key store, or tegami.certificate.
+val su3Verify by tasks.registering {
+    description = "Checks the signed plugin against the signer's certificate."
+    dependsOn(su3)
+    val keystore = secret("tegami.keystore", "TEGAMI_KEYSTORE")
+    val given = providers.gradleProperty("tegami.certificate")
+    val signer = providers.gradleProperty("tegami.signer").orElse("tegami@mail.i2p")
+    val plugin = layout.buildDirectory.file("distributions/tegami-$pluginVersion.su3")
+    val out = layout.buildDirectory.dir("su3/certificate")
+    val home = System.getProperty("user.home")
+    val java = File(System.getProperty("java.home"), "bin/java").path
+    val tool: FileCollection = su3Tool
+    val exec = serviceOf<ExecOperations>()
+    outputs.dir(out)
+    outputs.upToDateWhen { false }
+    doLast {
+        fun file(s: String) = File(if (s.startsWith("~/")) home + s.substring(1) else s)
+        val name = signer.get().replace("@", "_at_") + ".crt"
+        val crt = if (given.isPresent) file(given.get()) else File(file(keystore.get()).absoluteFile.parentFile, name)
+        if (!crt.isFile) {
+            throw GradleException("no certificate $crt; say where it is with -Ptegami.certificate=FILE")
+        }
+        exec.exec {
+            commandLine(java, "-cp", tool.asPath, "net.i2p.crypto.SU3File", "verifysig", "-k", crt.path,
+                plugin.get().asFile.path)
+        }
+        val dir = out.get().asFile
+        dir.deleteRecursively()
+        crt.copyTo(File(dir, name)) // routers look for it under this name
+    }
+    notCompatibleWithConfigurationCache("follows su3, which takes the key store passwords")
 }
 
 tasks.withType<Test>().configureEach {
