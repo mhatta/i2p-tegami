@@ -23,6 +23,7 @@ import static i2p.tegami.dht.TestPackets.R;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
@@ -105,6 +106,46 @@ class DhtNodeTest {
         assertEquals(m.da(), del.orElseThrow().da());
         assertEquals(Optional.empty(), sim.await(ns.get(4).dht().queryDeletion(m.key(), Bytes32.random(R))),
                 "a record whose DA does not match the DV is ignored");
+    }
+
+    /**
+     * After a burst of requests in which each peer lost a datagram, all but
+     * one are left alone for a while. If that one does not answer either, the
+     * others must be asked, and not the mailbox taken for empty.
+     */
+    @Test
+    void peersLeftAloneAreAskedWhenTheOthersAreSilent() throws Exception {
+        List<SimDht.Node> ns = network(25);
+        SimDht.Node reader = ns.get(12);
+        Bytes32 mbx = Bytes32.random(R);
+        while (sim.trueClosest(mbx, 20).contains(reader.destination())) {
+            mbx = Bytes32.random(R); // not one that the reader stores itself
+        }
+        TestPackets.Mail m = TestPackets.mail();
+        assertTrue(sim.await(ns.get(3).dht().store(m.entry(mbx))).ok());
+        RoutingTable table = reader.dht().routingTable();
+        I2PDestination silent = ns.get(5).destination();
+        long now = sim.scheduler.now();
+        for (Peer p : table.peers()) {
+            if (!p.destination().equals(silent)) {
+                table.noResponse(p.destination(), now);
+            }
+        }
+        assertEquals(List.of(silent), table.closest(mbx, 20, now));
+        ns.get(5).messenger().setRequestHandler((from, p) -> null);
+        assertEquals(1, sim.await(reader.dht().retrieveIndex(mbx)).size());
+    }
+
+    @Test
+    void aMailboxIsNotEmptyWhenNobodyAnswers() throws Exception {
+        List<SimDht.Node> ns = network(6);
+        SimDht.Node reader = ns.get(2);
+        assertTrue(sim.await(reader.dht().retrieveIndex(Bytes32.random(R))).isEmpty());
+        for (SimDht.Node n : ns) {
+            n.messenger().setRequestHandler((from, p) -> null);
+        }
+        assertThrows(java.util.concurrent.CompletionException.class,
+                () -> sim.await(reader.dht().retrieveIndex(Bytes32.random(R))));
     }
 
     @Test

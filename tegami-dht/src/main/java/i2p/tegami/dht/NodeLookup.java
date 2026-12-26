@@ -92,6 +92,7 @@ final class NodeLookup {
     /** The longest any of them took. */
     private long slowest;
     private boolean done;
+    private boolean lockedTried;
 
     NodeLookup(Bytes32 key, I2PDestination self, RoutingTable table, Asker asker, Scheduler scheduler,
             DhtConfig config, ProtocolParams params) {
@@ -110,6 +111,9 @@ final class NodeLookup {
     synchronized CompletableFuture<List<I2PDestination>> run(Collection<I2PDestination> extraSeeds) {
         responded.add(self);
         candidates.addAll(table.closest(key, Integer.MAX_VALUE, scheduler.now()));
+        if (candidates.size() < config.alpha()) {
+            addLocked(); // too few to do without the others
+        }
         for (I2PDestination d : extraSeeds) {
             if (!d.equals(self)) {
                 candidates.add(d);
@@ -124,9 +128,27 @@ final class NodeLookup {
         finish();
     }
 
+    /**
+     * Peers that are left alone for some minutes because an answer of theirs
+     * did not come. I2P loses datagrams, so it says little: when many
+     * requests were sent at once, that can be nearly all of them.
+     */
+    private void addLocked() {
+        lockedTried = true;
+        for (Peer p : table.peers()) {
+            I2PDestination d = p.destination();
+            if (!responded.contains(d) && !pending.contains(d) && !failed.contains(d) && !slow.contains(d)) {
+                candidates.add(d);
+            }
+        }
+    }
+
     private void step() {
         if (done) {
             return;
+        }
+        if (!heard && !lockedTried && pending.isEmpty() && candidates.isEmpty()) {
+            addLocked(); // nobody has answered so far, but there are others
         }
         if (isDone()) {
             finish();

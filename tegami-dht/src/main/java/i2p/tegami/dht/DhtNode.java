@@ -609,11 +609,15 @@ public final class DhtNode implements AutoCloseable, MailNetwork {
      * The page's {@code next} is where to go on from, or empty when no node
      * had more: a node that filled its answer may hold older entries, so the
      * next page starts after the newest of the last entries of those answers,
-     * and no entry is skipped.
+     * and no entry is skipped. It fails if peers are known and none answered.
      */
     public CompletableFuture<IndexPage> retrieveIndex(Bytes32 mbx, int minPow, IndexCursor after) {
         return nodesFor(mbx).thenCompose(nodes -> askAll(nodes, cid -> RetrieveRequest.index(cid, mbx, minPow,
                 after)).thenApply(rs -> {
+                    if (rs.stream().allMatch(java.util.Objects::isNull) && table.size() > 0) {
+                        // an empty page would say that there is no mail
+                        throw new CompletionException(new java.io.IOException("no storage node answered"));
+                    }
                     List<List<IndexPacket.Entry>> answers = new ArrayList<>();
                     for (Response r : rs) {
                         IndexPacket p = r == null ? null : as(r, IndexPacket.class);
