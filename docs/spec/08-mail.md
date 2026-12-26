@@ -30,8 +30,10 @@ and MUST have removed any such header that came with the mail.
 2. Take the private mailbox, if the mail is signed and the recipient gave one
    (8.4); else the public one. Its epoch is the current one.
 3. Filter the headers, compress, split and seal, each fragment on its own.
-4. For each fragment store the Email packet, with proof of work, and when that succeeded, its Index
-   entry, with proof of work. Repeat a store that failed, at growing intervals.
+4. For each fragment store the Email packet, with proof of work, and then its Index
+   entry, with proof of work. Without relays, the entry MUST wait until the packet
+   is stored; through relays, until the first relay took the packet. Repeat a store
+   that failed, at growing intervals.
 
 A mail to several people is sent to each of them separately.
 
@@ -39,7 +41,10 @@ A mail to several people is sent to each of them separately.
 
 At intervals the recipient reads its public mailbox, and each private one it gave
 out, for every epoch from the last one it read (and at least yesterday) to
-tomorrow. In the public mailbox it asks with MINPOW set to its own bundle's `POW`,
+tomorrow. New mail is nearly always in today's, so the other days MAY be read less
+often, but at least once an hour, and each time from an hour before to an hour after
+midnight UTC. The interval SHOULD NOT depend on whether somebody is using the
+program: it would tell the storage nodes. In the public mailbox it asks with MINPOW set to its own bundle's `POW`,
 and MUST ignore entries with less. For each entry not seen before it
 
 1. fetches the Email packet and checks `KEY`;

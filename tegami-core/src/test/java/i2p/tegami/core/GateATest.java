@@ -375,11 +375,11 @@ class GateATest {
         net.await(bob.publishBundle(b));
         net.await(alice.send(null, b.address(), text("hello", "body"), false));
 
-        fail[0] = 1;
-        fail[1] = 1;
+        fail[0] = 2; // today's comes first, and the mail is there
+        fail[1] = 2;
         assertInstanceOf(IllegalStateException.class, net.failure(bob.poll(b)), "says that it was not complete");
-        assertTrue(asked[0] > 1, "went on");
-        assertEquals(1, bob.messageIds(b).size(), "the mail in the next mailbox was read");
+        assertTrue(asked[0] > 2, "went on");
+        assertEquals(1, bob.messageIds(b).size(), "the mail in the other mailbox was read");
         int all = asked[0];
         asked[0] = 0;
         fail[1] = 0;
@@ -388,8 +388,73 @@ class GateATest {
 
         // no network at all: it does not wait for every mailbox
         asked[0] = 0;
+        fail[0] = 1;
         fail[1] = 100;
         assertInstanceOf(IllegalStateException.class, net.failure(bob.poll(b)));
         assertEquals(Math.min(3, all), asked[0]);
+    }
+
+    /** A network that counts the reads of mailboxes, and can keep the end of a store to itself. */
+    private static i2p.tegami.dht.MailNetwork watched(i2p.tegami.dht.MailNetwork to, int[] reads, boolean[] silent) {
+        return (i2p.tegami.dht.MailNetwork) java.lang.reflect.Proxy.newProxyInstance(GateATest.class.getClassLoader(),
+                new Class<?>[] {i2p.tegami.dht.MailNetwork.class}, (p, method, args) -> {
+                    if (method.getName().equals("retrieveIndex")) {
+                        reads[0]++;
+                    }
+                    Object r = method.invoke(to, args);
+                    return silent[0] && method.getName().equals("store")
+                            ? new java.util.concurrent.CompletableFuture<Object>() : r;
+                });
+    }
+
+    @Test
+    void aQuickPollReadsTheOtherDaysOnlyOnceAnHour() throws Exception {
+        MailNet net = new MailNet(NetworkConditions.PERFECT, 7, 5, MailConfig.DEFAULT);
+        int[] reads = new int[1];
+        MailClient bob = new MailClient(watched(net.nodes.get(1), reads, new boolean[1]), net.scheduler,
+                LocalStore.create(tmp.resolve("bob"), MailNet.PASSWORD, LocalStoreTest.cheap(), MailNet.R), net.config,
+                MailNet.P, MailNet.R);
+        Identity b = bob.createIdentity("Bob");
+        long day = 86_400_000L;
+        net.scheduler.advance(day - net.scheduler.now() % day + day / 2); // noon
+        int[] expected = {4, 1, 1, 3}; // the first: the day the identity was made, too
+        long[] wait = {120_000, 120_000, 3_600_000, 0};
+        for (int i = 0; i < expected.length; i++) {
+            reads[0] = 0;
+            net.await(bob.poll(b, true));
+            assertEquals(expected[i], reads[0], "poll " + i);
+            net.scheduler.advance(wait[i]);
+        }
+        reads[0] = 0;
+        net.await(bob.poll(b));
+        assertEquals(3, reads[0], "asked for by the user");
+        net.scheduler.advance(day / 2 - 6_000_000); // about 20 minutes before midnight
+        net.await(bob.poll(b, true));
+        reads[0] = 0;
+        net.await(bob.poll(b, true));
+        assertEquals(3, reads[0], "clocks differ: near midnight every time");
+    }
+
+    /** Whether the packet arrived takes long to find out; the recipient need not wait for that. */
+    @Test
+    void theIndexEntryFollowsAtOnce() throws Exception {
+        MailNet net = new MailNet(NetworkConditions.PERFECT, 8, 8, MailConfig.DEFAULT);
+        net.enableRelays();
+        MailClient bob = net.client(tmp.resolve("bob"), 0);
+        Identity b = bob.createIdentity("Bob");
+        net.await(bob.publishBundle(b));
+        MailClient alice = net.relayedClient(tmp.resolve("alice"), 1);
+        java.util.concurrent.CompletableFuture<MailClient.SendResult> sending =
+                alice.send(null, b.address(), text("hello", "body"), false);
+        long start = net.scheduler.now();
+        while (bob.messageIds(b).isEmpty()) {
+            assertTrue(net.scheduler.now() - start < 60_000);
+            net.await(bob.poll(b));
+            net.scheduler.advance(500);
+        }
+        long arrived = net.scheduler.now() - start;
+        net.await(sending);
+        // four relays wait up to 5 s each; before, 8 s and more to confirm came in between
+        assertTrue(net.scheduler.now() - start > arrived, "arrived after " + arrived + " ms, before the sender knew");
     }
 }

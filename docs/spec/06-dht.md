@@ -11,6 +11,12 @@ A lookup sends `F` to up to `ALPHA` of the closest nodes known at a time, until
 the `K` closest that answered do not change any more, or for 5 minutes. A node
 that did not answer is not asked again in the same lookup.
 
+Datagrams get lost, so a node SHOULD NOT wait for every answer: after 10 seconds, or
+after about twice the time the others took once most have answered, it goes on
+without the missing ones, and still uses an answer that comes late. When it asks the
+`K` closest nodes for something, "most" is three quarters of them, one anchor among
+them if there are any.
+
 A peer that failed three times in a row is dropped, and one that failed is left
 alone for 2, 4, 8, ... minutes. Buckets are refreshed every hour.
 

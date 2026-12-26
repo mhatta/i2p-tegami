@@ -742,10 +742,16 @@ public final class DhtNode implements AutoCloseable, MailNetwork {
         return n;
     }
 
+    /** The least time given to the last few nodes once most have answered. */
+    static final long STRAGGLER_MIN_MS = 2_000;
+
     /**
      * Asks every node and collects the answers that arrive within
      * {@code findTimeout}, or all of them if they come sooner; a node that has
-     * not answered by then counts as {@code null}. If nobody has answered by
+     * not answered by then counts as {@code null}. Once three quarters have
+     * answered, an anchor among them if there are any, the others get as long
+     * again: one lost datagram would otherwise cost the whole
+     * {@code findTimeout}, and I2P loses some all the time. If nobody has answered by
      * then, it waits for the first answer (or for every request to end):
      * right after start every round trip can be slow, and giving up would
      * report a key bundle or Index entries as missing. The requests keep the
@@ -754,18 +760,49 @@ public final class DhtNode implements AutoCloseable, MailNetwork {
     private CompletableFuture<List<Response>> askAll(List<I2PDestination> nodes,
             Function<Bytes32, ? extends CommPacket> build) {
         List<CompletableFuture<Response>> fs = new ArrayList<>();
+        List<CompletableFuture<Response>> trusted = new ArrayList<>();
         for (I2PDestination n : nodes) {
             if (!n.equals(self)) {
-                fs.add(askQuietly(n, build));
+                CompletableFuture<Response> f = askQuietly(n, build);
+                fs.add(f);
+                if (anchors.contains(n)) {
+                    trusted.add(f);
+                }
             }
         }
-        return untilAnswered(fs).thenApply(v -> {
+        CompletableFuture<Void> most = most(fs, trusted, (fs.size() * 3 + 3) / 4);
+        return CompletableFuture.anyOf(untilAnswered(fs), most).thenApply(v -> {
             List<Response> out = new ArrayList<>();
             for (CompletableFuture<Response> f : fs) {
                 out.add(f.getNow(null));
             }
             return out;
         });
+    }
+
+    /**
+     * Completes some time after {@code enough} of {@code fs} have a non-null
+     * result, one of {@code trusted} among them unless that is empty: as long
+     * after as they took, and at least {@value #STRAGGLER_MIN_MS} ms.
+     */
+    private <T> CompletableFuture<Void> most(List<CompletableFuture<T>> fs, List<CompletableFuture<T>> trusted,
+            int enough) {
+        CompletableFuture<Void> due = new CompletableFuture<>();
+        long start = scheduler.now();
+        boolean[] started = {false};
+        for (CompletableFuture<T> f : fs) {
+            f.thenRun(() -> {
+                synchronized (started) {
+                    if (started[0] || fs.stream().filter(x -> x.getNow(null) != null).count() < enough
+                            || !trusted.isEmpty() && trusted.stream().allMatch(x -> x.getNow(null) == null)) {
+                        return;
+                    }
+                    started[0] = true;
+                }
+                scheduler.schedule(Math.max(STRAGGLER_MIN_MS, scheduler.now() - start), () -> due.complete(null));
+            });
+        }
+        return due;
     }
 
     /**
@@ -813,7 +850,8 @@ public final class DhtNode implements AutoCloseable, MailNetwork {
     /**
      * Asks the nodes in order of distance, {@value #RETRIEVE_PARALLEL} at a
      * time, and returns the first answer that {@code check} accepts as soon as
-     * it arrives. The next batch is asked when the current one has answered or
+     * it arrives. The next batch is asked when the current one has answered,
+     * when all but one have and that one takes twice as long, or when
      * {@code findTimeout} has passed. The local store is consulted first if
      * this node is among them.
      */
@@ -854,6 +892,9 @@ public final class DhtNode implements AutoCloseable, MailNetwork {
             t.cancel();
             next.complete(null);
         });
+        if (fs.size() > 1) {
+            most(fs, List.of(), fs.size() - 1).thenRun(() -> next.complete(null));
+        }
         next.thenRun(() -> {
             if (!found.isDone()) {
                 firstValid(nodes, from + batch.size(), type, key, check).whenComplete((v, e) -> {

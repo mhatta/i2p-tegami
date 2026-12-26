@@ -69,8 +69,11 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
     /** Prefix of I2CP session options passed through, e.g. {@code i2cp.option.inbound.length}. */
     public static final String I2CP_OPTION = "i2cp.option.";
 
-    /** Desktop polling interval ({@code POLL_INTERVAL}; one hour on Android). */
-    static final Duration POLL = Duration.ofMinutes(5);
+    /**
+     * Desktop polling interval ({@code POLL_INTERVAL}; one hour on Android). The same whether or not anybody
+     * is there: a shorter one while the user is active would tell the storage nodes when that is.
+     */
+    static final Duration POLL = Duration.ofMinutes(2);
 
     private final TegamiClient client;
     private final Path dataDir;

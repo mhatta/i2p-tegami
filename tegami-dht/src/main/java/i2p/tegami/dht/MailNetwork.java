@@ -41,6 +41,20 @@ import i2p.tegami.protocol.data.KeyBundle;
 public interface MailNetwork {
     CompletableFuture<DhtNode.StoreResult> store(DataPacket packet);
 
+    /**
+     * As {@link #store(DataPacket)}, and runs {@code taken} as soon as the
+     * packet is on its way: through relays, that is before it is known
+     * whether it arrived. It may run although the store then fails.
+     */
+    default CompletableFuture<DhtNode.StoreResult> store(DataPacket packet, Runnable taken) {
+        return store(packet).thenApply(r -> {
+            if (r.ok()) {
+                taken.run();
+            }
+            return r;
+        });
+    }
+
     CompletableFuture<Optional<KeyBundle>> retrieveBundle(Bytes32 bkey);
 
     /** An Email packet, with the nodes that had it (empty when they are not known, as through relays). */

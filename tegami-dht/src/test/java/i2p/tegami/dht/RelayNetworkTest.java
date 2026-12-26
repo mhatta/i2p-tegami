@@ -233,4 +233,43 @@ class RelayNetworkTest {
         sim.await(a.relays().refresh());
         assertEquals(4, a.relays().known());
     }
+
+    /** A request that is lost on its way must not cost the whole minute and a half. */
+    @Test
+    void aFetchThatTakesLongIsTriedThroughOthersToo() throws Exception {
+        List<SimDht.Node> ns = relayingNetwork(8);
+        RelayedNetwork a = client(ns.get(0), false);
+        sim.await(a.relays().refresh());
+        TestPackets.Mail m = TestPackets.mail();
+        assertTrue(sim.await(a.store(m.packet())).ok());
+        int[] lose = {1};
+        for (SimDht.Node x : ns.subList(1, 8)) {
+            x.messenger().setRequestHandler((from, p) -> {
+                if (p instanceof RelayRequest && lose[0] > 0) {
+                    lose[0]--;
+                    return i2p.tegami.transport.Reply.of(Status.SUCCESS); // taken, and dropped
+                }
+                return x.dht().handle(from, p);
+            });
+        }
+        long start = sim.scheduler.now();
+        assertTrue(sim.await(a.retrieveEmailAt(m.key())).value().isPresent());
+        long took = sim.scheduler.now() - start;
+        assertEquals(0, lose[0]);
+        assertTrue(took >= RelayedNetwork.HEDGE_MILLIS && took < 45_000, "took " + took);
+    }
+
+    /** One node that does not answer must not hold up what the others said. */
+    @Test
+    void oneSilentNodeDoesNotHoldUpAnAnswer() throws Exception {
+        List<SimDht.Node> ns = relayingNetwork(9);
+        Bytes32 mbx = Bytes32.random(R);
+        TestPackets.Mail m = TestPackets.mail();
+        assertTrue(sim.await(ns.get(0).dht().store(m.entry(mbx))).ok());
+        ns.get(5).messenger().setRequestHandler((from, p) -> null);
+        long start = sim.scheduler.now();
+        assertEquals(1, sim.await(ns.get(0).dht().retrieveIndex(mbx)).size());
+        long took = sim.scheduler.now() - start;
+        assertTrue(took < DhtConfig.DEFAULT.findTimeout().toMillis(), "took " + took);
+    }
 }

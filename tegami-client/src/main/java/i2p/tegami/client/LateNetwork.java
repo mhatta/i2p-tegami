@@ -62,6 +62,11 @@ final class LateNetwork implements MailNetwork {
     }
 
     @Override
+    public CompletableFuture<DhtNode.StoreResult> store(DataPacket packet, Runnable taken) {
+        return with(n -> n.store(packet, taken));
+    }
+
+    @Override
     public CompletableFuture<Optional<KeyBundle>> retrieveBundle(Bytes32 bkey) {
         return with(n -> n.retrieveBundle(bkey));
     }

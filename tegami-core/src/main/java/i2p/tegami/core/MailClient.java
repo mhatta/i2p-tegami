@@ -87,8 +87,8 @@ import i2p.tegami.transport.Scheduler;
  */
 public final class MailClient implements AutoCloseable {
     private static final Logger LOG = Logger.getLogger(MailClient.class.getName());
-    /** Fragments stored at the same time when sending. */
-    static final int PARALLEL_FRAGMENTS = 4;
+    /** Fragments of a mail stored, or fetched, at the same time; the messenger keeps each peer within its rate. */
+    static final int PARALLEL_FRAGMENTS = 8;
 
     /**
      * How long an Index entry's Email packet is looked for after it was first
@@ -222,7 +222,7 @@ public final class MailClient implements AutoCloseable {
         synchronized (this) {
             b = id.bundle(random);
         }
-        return storeWithRetry(b, 0).thenRun(() -> {
+        return storeWithRetry(b, 0, () -> { }).thenRun(() -> {
             synchronized (this) {
                 id.setPublished(scheduler.now());
                 save();
@@ -288,18 +288,16 @@ public final class MailClient implements AutoCloseable {
                         + pow + " bits, at most " + MAX_POW + ")"));
             }
             // a few fragments at a time: faster than one by one, without a burst
-            CompletableFuture<Void> chain = CompletableFuture.completedFuture(null);
-            for (int i = 0; i < fragments.size(); i += PARALLEL_FRAGMENTS) {
-                List<Fragment> batch = fragments.subList(i, Math.min(fragments.size(), i + PARALLEL_FRAGMENTS));
-                chain = chain.thenCompose(v -> {
-                    List<CompletableFuture<Void>> fs = new ArrayList<>();
-                    for (Fragment f : batch) {
-                        fs.add(storeFragment(f, bundle, mbx, pow, sent));
-                    }
-                    return CompletableFuture.allOf(fs.toArray(new CompletableFuture<?>[0]));
-                });
+            List<CompletableFuture<Void>> lanes = new ArrayList<>();
+            for (int lane = 0; lane < PARALLEL_FRAGMENTS; lane++) {
+                CompletableFuture<Void> chain = CompletableFuture.completedFuture(null);
+                for (int i = lane; i < fragments.size(); i += PARALLEL_FRAGMENTS) {
+                    Fragment f = fragments.get(i);
+                    chain = chain.thenCompose(v -> storeFragment(f, bundle, mbx, pow, sent));
+                }
+                lanes.add(chain);
             }
-            return chain.thenApply(v -> {
+            return CompletableFuture.allOf(lanes.toArray(new CompletableFuture<?>[0])).thenApply(v -> {
                 List<Bytes32> keys = new ArrayList<>();
                 List<Bytes32> dvs = new ArrayList<>();
                 synchronized (sent) {
@@ -319,15 +317,25 @@ public final class MailClient implements AutoCloseable {
         synchronized (sent) {
             sent.add(new Bytes32[] {e.key(), e.dv()});
         }
-        return scheduler.compute(() -> e.withWork(config.powFloor())).thenCompose(p -> storeWithRetry(p, 0))
-                .thenCompose(v -> scheduler.compute(() -> IndexPacket.forStore(mbx, e.key(), e.dv(),
-                        pow == 0 ? ProofOfWork.NONE : ProofOfWork.compute(mbx, e.key(), pow))))
-                .thenCompose(entry -> storeWithRetry(entry, 0));
+        // The Index entry follows as soon as the packet is on its way: finding out whether it arrived takes
+        // much longer. If the recipient sees the entry first, the next check finds the packet (spec 8.3).
+        CompletableFuture<Void> taken = new CompletableFuture<>();
+        CompletableFuture<Void> email = scheduler.compute(() -> e.withWork(config.powFloor()))
+                .thenCompose(p -> storeWithRetry(p, 0, () -> taken.complete(null)));
+        email.whenComplete((v, x) -> {
+            if (x != null) {
+                taken.completeExceptionally(x);
+            }
+        });
+        CompletableFuture<Void> index = taken.thenCompose(v -> scheduler.compute(() -> IndexPacket.forStore(mbx,
+                        e.key(), e.dv(), pow == 0 ? ProofOfWork.NONE : ProofOfWork.compute(mbx, e.key(), pow))))
+                .thenCompose(entry -> storeWithRetry(entry, 0, () -> { }));
+        return CompletableFuture.allOf(email, index);
     }
 
     /** Stores a packet, retrying after {@code retryDelay}, then twice that, and so on (spec 9.2). */
-    private CompletableFuture<Void> storeWithRetry(DataPacket p, int attempt) {
-        return dht.store(p).handle((r, err) -> {
+    private CompletableFuture<Void> storeWithRetry(DataPacket p, int attempt, Runnable taken) {
+        return dht.store(p, taken).handle((r, err) -> {
             if (err != null) {
                 Throwable c = err instanceof java.util.concurrent.CompletionException && err.getCause() != null
                         ? err.getCause() : err;
@@ -345,7 +353,7 @@ public final class MailClient implements AutoCloseable {
             LOG.log(Level.WARNING, "storing " + p.getClass().getSimpleName() + " "
                     + r.key().toHex().substring(0, 12) + " failed (" + r + "); trying again in "
                     + (config.retryDelay().toMillis() << attempt) / 1000 + " s");
-            return delay(config.retryDelay().toMillis() << attempt).thenCompose(v -> storeWithRetry(p, attempt + 1));
+            return delay(config.retryDelay().toMillis() << attempt).thenCompose(v -> storeWithRetry(p, attempt + 1, taken));
         });
     }
 
@@ -372,7 +380,10 @@ public final class MailClient implements AutoCloseable {
                 return CompletableFuture.completedFuture(known);
             }
         }
-        return dht.retrieveBundle(KeyBundle.bkey(to.hash())).handle((found, err) -> {
+        Bytes32 bkey = KeyBundle.bkey(to.hash());
+        // once more if there is none: the mail would fail for good because of one node that knew too little
+        return dht.retrieveBundle(bkey).handle((v, e) -> e == null && v.isPresent()
+                ? CompletableFuture.completedFuture(v) : dht.retrieveBundle(bkey)).thenCompose(f -> f).handle((found, err) -> {
             KeyBundle b;
             try {
                 if (err != null) {
@@ -421,19 +432,83 @@ public final class MailClient implements AutoCloseable {
         }
     }
 
+    /** Mailboxes read at a time, for all identities together. */
+    static final int PARALLEL_MAILBOXES = 6;
+    private int reading;
+    private final java.util.ArrayDeque<Runnable> waitingToRead = new java.util.ArrayDeque<>();
+    /** Email packets being fetched: two mailboxes, or two polls, may name the same one. */
+    private final java.util.Set<Bytes32> fetching = new java.util.HashSet<>();
+    /** When all the days of a mailbox were last read, by its base; not kept over a restart. */
+    private final Map<Bytes32, Long> readInFull = new HashMap<>();
+    /** How often a quick poll reads the days before and after today, too. */
+    static final long OTHER_DAYS_MILLIS = 3_600_000L;
+
+    /** Runs {@code read} when fewer than {@link #PARALLEL_MAILBOXES} are being read. */
+    private <T> CompletableFuture<T> inTurn(java.util.function.Supplier<CompletableFuture<T>> read) {
+        CompletableFuture<T> result = new CompletableFuture<>();
+        Runnable run = () -> {
+            CompletableFuture<T> f;
+            try {
+                f = read.get();
+            } catch (RuntimeException e) {
+                f = Futures.failed(e);
+            }
+            f.whenComplete((v, e) -> {
+                Runnable next;
+                synchronized (waitingToRead) {
+                    next = waitingToRead.poll();
+                    if (next == null) {
+                        reading--;
+                    }
+                }
+                if (e == null) {
+                    result.complete(v);
+                } else {
+                    result.completeExceptionally(e);
+                }
+                if (next != null) {
+                    scheduler.execute(next);
+                }
+            });
+        };
+        synchronized (waitingToRead) {
+            if (reading >= PARALLEL_MAILBOXES) {
+                waitingToRead.add(run);
+                return result;
+            }
+            reading++;
+        }
+        run.run();
+        return result;
+    }
+
+    /** Reads every day of every mailbox: {@link #poll(Identity, boolean)} with {@code false}. */
+    public CompletableFuture<List<ReceivedMessage>> poll(Identity id) {
+        return poll(id, false);
+    }
+
+    /** A mailbox of one day. */
+    private record Day(Box box, long epoch) {
+    }
+
     /**
-     * Reads every watched mailbox of {@code id} for new mail (spec 9.4). If
-     * one cannot be read, the others still are, unless
-     * {@value #MAX_POLL_FAILURES} fail in a row; it is read again by the next
-     * poll.
+     * Reads every watched mailbox of {@code id} for new mail (spec 9.4),
+     * several at a time, today's first. If one cannot be read, the others
+     * still are, unless {@value #MAX_POLL_FAILURES} fail in a row; it is read
+     * again by the next poll.
      *
+     * @param quick whether to read the days before and after today only when
+     *     that is an hour ago, or today has just begun or is about to end:
+     *     new mail is nearly always in today's
      * @return the messages completed in this poll; if a mailbox could not be
      *     read, it fails with the first reason, and what was completed is in
      *     {@link #messages}
      */
-    public CompletableFuture<List<ReceivedMessage>> poll(Identity id) {
+    public CompletableFuture<List<ReceivedMessage>> poll(Identity id, boolean quick) {
         sendDueDeletions(); // those left waiting when the client stopped
         List<Box> boxes = new ArrayList<>();
+        List<Day> days = new ArrayList<>();
+        java.util.Set<Box> inFull = new java.util.HashSet<>();
         long now = scheduler.now();
         long current = Protocol.epoch(now);
         long oldest = current - config.retention().toDays();
@@ -449,23 +524,42 @@ public final class MailClient implements AutoCloseable {
                     boxes.add(new Box(c.myPair, false, acc.lastEpoch.getOrDefault(c.myPair, c.myPairFrom - 1)));
                 }
             }
+            boolean nearMidnight = Protocol.epoch(now - OTHER_DAYS_MILLIS) != current
+                    || Protocol.epoch(now + OTHER_DAYS_MILLIS) != current;
+            for (Box b : boxes) {
+                days.add(new Day(b, current));
+                Long full = readInFull.get(b.base());
+                if (!quick || nearMidnight || b.fromEpoch() < current || full == null
+                        || now - full >= OTHER_DAYS_MILLIS) {
+                    inFull.add(b);
+                }
+            }
+            for (Box b : boxes) {
+                if (inFull.contains(b)) {
+                    for (long e = Math.max(oldest, Math.min(b.fromEpoch(), current - 1)); e <= current + 1; e++) {
+                        if (e != current) {
+                            days.add(new Day(b, e));
+                        }
+                    }
+                }
+            }
         }
-        List<ReceivedMessage> got = new ArrayList<>();
-        java.util.Set<Box> unread = new java.util.HashSet<>();
+        List<ReceivedMessage> got = java.util.Collections.synchronizedList(new ArrayList<>());
+        java.util.Set<Box> unread = java.util.concurrent.ConcurrentHashMap.newKeySet();
         Throwable[] reason = new Throwable[1];
         int[] failures = new int[1]; // in a row
-        CompletableFuture<Void> chain = CompletableFuture.completedFuture(null);
-        for (Box b : boxes) {
-            long from = Math.max(oldest, Math.min(b.fromEpoch(), current - 1));
-            for (long e = from; e <= current + 1; e++) {
-                Bytes32 mbx = b.at(e);
-                // one after another, so nothing here runs twice at once
-                chain = chain.thenCompose(v -> {
+        List<CompletableFuture<Void>> all = new ArrayList<>();
+        for (Day d : days) {
+            Box b = d.box();
+            all.add(inTurn(() -> {
+                synchronized (failures) {
                     if (failures[0] >= MAX_POLL_FAILURES) {
                         unread.add(b);
                         return CompletableFuture.completedFuture(null);
                     }
-                    return readMailbox(id, mbx, b.pub(), IndexCursor.START, 0, got).handle((ok, x) -> {
+                }
+                return readMailbox(id, b.at(d.epoch()), b.pub(), IndexCursor.START, 0, got).handle((ok, x) -> {
+                    synchronized (failures) {
                         if (x == null) {
                             failures[0] = 0;
                         } else {
@@ -475,22 +569,27 @@ public final class MailClient implements AutoCloseable {
                                 reason[0] = x instanceof CompletionException && x.getCause() != null ? x.getCause() : x;
                             }
                         }
-                        return null;
-                    });
-                });
-            }
-        }
-        return chain.thenCompose(v -> {
-            synchronized (this) {
-                MailState.Account acc = account(id);
-                for (Box b : boxes) {
-                    if (!unread.contains(b)) {
-                        acc.lastEpoch.put(b.base(), current);
                     }
+                    return null;
+                });
+            }));
+        }
+        return CompletableFuture.allOf(all.toArray(new CompletableFuture<?>[0])).thenCompose(v -> {
+            synchronized (this) {
+                MailState.Account acc = state.account(id.address());
+                if (acc != null) { // not deleted meanwhile
+                    for (Box b : boxes) {
+                        if (!unread.contains(b)) {
+                            acc.lastEpoch.put(b.base(), current);
+                            if (inFull.contains(b)) {
+                                readInFull.put(b.base(), now);
+                            }
+                        }
+                    }
+                    save();
                 }
-                save();
             }
-            return reason[0] == null ? CompletableFuture.completedFuture(got)
+            return reason[0] == null ? CompletableFuture.completedFuture(List.copyOf(got))
                     : Futures.failed(reason[0]);
         });
     }
@@ -520,7 +619,9 @@ public final class MailClient implements AutoCloseable {
                     if (m != null && scheduler.now() < m.next()) {
                         continue; // looked for not long ago
                     }
-                    todo.add(e);
+                    if (fetching.add(e.key())) {
+                        todo.add(e);
+                    }
                 }
             }
             CompletableFuture<Void> next = page.next().isPresent() && round + 1 < config.maxIndexRounds()
@@ -528,22 +629,22 @@ public final class MailClient implements AutoCloseable {
             if (todo.isEmpty()) {
                 return next != null ? next : readMailbox(id, mbx, pub, page.next().get(), round + 1, got);
             }
-            boolean[] progress = {false};
             Deletions del = new Deletions();
             List<CompletableFuture<Void>> lanes = new ArrayList<>();
             for (int lane = 0; lane < PARALLEL_FRAGMENTS; lane++) {
                 CompletableFuture<Void> chain = CompletableFuture.completedFuture(null);
                 for (int i = lane; i < todo.size(); i += PARALLEL_FRAGMENTS) {
                     IndexPacket.Entry e = todo.get(i);
-                    chain = chain.thenCompose(v -> fetch(id, e, pub, got, del)).thenAccept(ok -> {
-                        synchronized (progress) {
-                            progress[0] |= ok;
-                        }
-                    });
+                    chain = chain.thenCompose(v -> fetch(id, e, pub, got, del)).thenAccept(ok -> { });
                 }
                 lanes.add(chain);
             }
             return CompletableFuture.allOf(lanes.toArray(new CompletableFuture<?>[0]))
+                    .whenComplete((v, x) -> {
+                        synchronized (this) {
+                            todo.forEach(e -> fetching.remove(e.key()));
+                        }
+                    })
                     .thenCompose(v -> del.send(mbx))
                     .thenCompose(v -> next != null ? next
                             : readMailbox(id, mbx, pub, page.next().get(), round + 1, got));
@@ -977,7 +1078,7 @@ public final class MailClient implements AutoCloseable {
     /**
      * Starts maintenance every hour (the first one now) and, if
      * {@code pollInterval} is not {@code null}, polls every identity at that
-     * interval ({@code POLL_INTERVAL}, pending).
+     * interval ({@code POLL_INTERVAL}, pending), {@link #poll(Identity, boolean) quickly}.
      */
     public synchronized void start(Duration pollInterval) {
         every("maintain", 0, 3_600_000L, this::maintain);
@@ -987,11 +1088,11 @@ public final class MailClient implements AutoCloseable {
     }
 
     private CompletableFuture<Void> pollAll() {
-        CompletableFuture<Void> chain = CompletableFuture.completedFuture(null);
+        List<CompletableFuture<?>> all = new ArrayList<>();
         for (Identity id : identities()) {
-            chain = chain.thenCompose(v -> poll(id).handle((r, e) -> null));
+            all.add(poll(id, true).handle((r, e) -> null));
         }
-        return chain;
+        return CompletableFuture.allOf(all.toArray(new CompletableFuture<?>[0]));
     }
 
     private void every(String kind, long first, long period,

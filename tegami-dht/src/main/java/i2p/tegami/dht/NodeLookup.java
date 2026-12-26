@@ -54,7 +54,8 @@ import i2p.tegami.transport.Scheduler;
  * contacts are lost (docs/milestones/m2.md), and asking another node is the
  * right response to that.
  *
- * <p>A request unanswered after {@code findTimeout} stops holding one of the
+ * <p>A request unanswered after {@code findTimeout}, or after twice the time
+ * of the slowest answer once three have come, stops holding one of the
  * {@code alpha} slots, so a lookup does not wait the full request timeout
  * for each silent node; most of them have left. If its answer comes later
  * while the lookup still runs, it is used as usual. But while no node at all
@@ -85,6 +86,11 @@ final class NodeLookup {
     private final CompletableFuture<List<I2PDestination>> result = new CompletableFuture<>();
     private Scheduler.Cancellable timer;
     private int queries;
+    /** When each node was asked. */
+    private final java.util.Map<I2PDestination, Long> started = new java.util.HashMap<>();
+    private int answers;
+    /** The longest any of them took. */
+    private long slowest;
     private boolean done;
 
     NodeLookup(Bytes32 key, I2PDestination self, RoutingTable table, Asker asker, Scheduler scheduler,
@@ -131,11 +137,39 @@ final class NodeLookup {
             I2PDestination d = candidates.pollFirst();
             pending.add(d);
             queries++;
-            slowTimers.put(d, scheduler.schedule(config.findTimeout().toMillis(), () -> onSlow(d)));
+            started.put(d, scheduler.now());
+            slowTimers.put(d, scheduler.schedule(patience(), () -> onSlow(d)));
             asker.ask(d, cid -> new FindCloseNodes(cid, key)).whenComplete((r, e) -> onResult(d, r, e));
         }
         if (!done && pending.isEmpty() && !waitingForSlow()) {
             finish();
+        }
+    }
+
+    /** Answers after which a lookup knows how long one takes. */
+    private static final int ENOUGH_ANSWERS = 3;
+    /** The least time a node gets to answer, however fast the others were. */
+    static final long MIN_PATIENCE_MS = 3_000;
+
+    /**
+     * How long a node may take before the next is asked instead: twice as long
+     * as the slowest of those that answered, and never more than
+     * {@code findTimeout}. A late answer is still used.
+     */
+    private long patience() {
+        long most = config.findTimeout().toMillis();
+        return answers < ENOUGH_ANSWERS ? most : Math.min(most, Math.max(MIN_PATIENCE_MS, 2 * slowest));
+    }
+
+    /** Applies {@link #patience} to the requests under way. */
+    private void hurry() {
+        long now = scheduler.now();
+        for (I2PDestination d : pending) {
+            Scheduler.Cancellable t = slowTimers.remove(d);
+            if (t != null) {
+                t.cancel();
+            }
+            slowTimers.put(d, scheduler.schedule(Math.max(0, started.get(d) + patience() - now), () -> onSlow(d)));
         }
     }
 
@@ -168,6 +202,13 @@ final class NodeLookup {
             }
         } else if (!slow.remove(from)) {
             return;
+        }
+        if (e == null) {
+            answers++;
+            slowest = Math.max(slowest, scheduler.now() - started.get(from));
+            if (answers >= ENOUGH_ANSWERS) {
+                hurry();
+            }
         }
         PeerList list = e == null ? peerList(r) : null;
         if (list == null) {

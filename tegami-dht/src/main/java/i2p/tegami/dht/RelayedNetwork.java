@@ -96,8 +96,49 @@ public final class RelayedNetwork implements MailNetwork {
                 .thenCompose(f -> f);
     }
 
+    /** How long a fetch may take before it is also tried through other relays. */
+    static final long HEDGE_MILLIS = 25_000;
+
+    /**
+     * Fetches through relays; if that fails or takes long, through others as
+     * well, and the first answer counts. A path loses a request when I2P loses
+     * one of a dozen datagrams, and waiting for the end of its time first
+     * took a minute and a half.
+     */
     private CompletableFuture<Object[]> fetch(byte type, Bytes32 key, int minPow, IndexCursor after) {
-        return twice(() -> relays.fetch(type, key, minPow, after));
+        CompletableFuture<Object[]> result = new CompletableFuture<>();
+        Supplier<CompletableFuture<Object[]>> op = () -> relays.fetch(type, key, minPow, after);
+        boolean[] second = {false};
+        int[] failed = {0};
+        Runnable[] again = new Runnable[1];
+        java.util.function.BiConsumer<Object[], Throwable> done = (v, e) -> {
+            if (e == null) {
+                result.complete(v);
+                return;
+            }
+            boolean last;
+            synchronized (second) {
+                last = ++failed[0] == 2;
+            }
+            if (last) {
+                result.completeExceptionally(e);
+            } else {
+                again[0].run();
+            }
+        };
+        again[0] = () -> {
+            synchronized (second) {
+                if (second[0] || result.isDone()) {
+                    return;
+                }
+                second[0] = true;
+            }
+            op.get().whenComplete(done);
+        };
+        i2p.tegami.transport.Scheduler.Cancellable timer = dht.scheduler().schedule(HEDGE_MILLIS, again[0]);
+        result.whenComplete((v, e) -> timer.cancel());
+        op.get().whenComplete(done);
+        return result;
     }
 
     private CompletableFuture<Void> send(i2p.tegami.protocol.comm.CommPacket p) {
@@ -123,16 +164,29 @@ public final class RelayedNetwork implements MailNetwork {
 
     @Override
     public CompletableFuture<DhtNode.StoreResult> store(DataPacket packet) {
+        return store(packet, () -> { });
+    }
+
+    @Override
+    public CompletableFuture<DhtNode.StoreResult> store(DataPacket packet, Runnable taken) {
         try {
             if (direct()) {
-                return dht.store(packet);
+                return dht.store(packet).thenApply(r -> {
+                    if (r.ok()) {
+                        taken.run();
+                    }
+                    return r;
+                });
             }
         } catch (Relays.NoRelaysException e) {
             return Futures.failed(e);
         }
         Bytes32 key = DhtNode.keyOf(packet);
         // the last relay stores it in its own name; this node only sees the first one take it
-        return send(new StoreRequest(cid(), packet)).thenCompose(v -> confirm(packet, key, 0));
+        return send(new StoreRequest(cid(), packet)).thenCompose(v -> {
+            taken.run();
+            return confirm(packet, key, 0);
+        });
     }
 
     /** When to look whether a store has arrived, after the last look: the relays wait up to 10 s together. */
