@@ -38,10 +38,15 @@ val measureScripts by tasks.registering(CreateStartScripts::class) {
     classpath = tasks.startScripts.get().classpath
 }
 
+// The built-in nodes: one list for every package, the plugin's.
+val builtinNodes = rootProject.file("tegami-plugin/src/plugin/builtin-nodes.txt")
+
 distributions {
     main {
         contents {
             from(rootProject.files("LICENSE", "THIRD-PARTY.md"))
+            // next to tegami.conf, which names it without a directory
+            from(builtinNodes) { into("conf") }
             // the root build makes every archive entry 0644; scripts must run
             from(measureScripts) {
                 into("bin")
@@ -96,6 +101,7 @@ val nodePackage by tasks.registering(Zip::class) {
             include("conf/**")
             if (AppImage.WINDOWS) include("windows/**") else include("systemd/**")
         }
+        from(builtinNodes) { into("conf") }
         from(rootProject.files("LICENSE", "THIRD-PARTY.md"))
         // launchers and the runtime's programs must stay executable
         eachFile {
@@ -131,7 +137,7 @@ val deb by tasks.registering(DebPackage::class) {
     program(file("src/deb/tegami-measure"), "usr/bin/tegami-measure")
     put(file("src/deb/tegami.conf"), "etc/tegami/tegami.conf")
     put(file("src/deb/tegami-node.service"), "usr/lib/systemd/system/tegami-node.service")
-    put(rootProject.file("tegami-plugin/src/plugin/builtin-nodes.txt"), "usr/share/tegami-node/builtin-nodes.txt")
+    put(builtinNodes, "usr/share/tegami-node/builtin-nodes.txt")
     debVersion.set(debianVersion)
     // the time of the last commit, unless given
     sourceDateEpoch.set(providers.environmentVariable("SOURCE_DATE_EPOCH").orElse(

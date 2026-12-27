@@ -82,6 +82,11 @@ jobs:
             Write-Output $out
             if ($out -notmatch "^$p ") { Write-Error "unexpected output: $out"; exit 1 }
           }
+          # without the list a new node finds nobody
+          $list = "$env:RUNNER_TEMP/pkg/tegami-node/conf/builtin-nodes.txt"
+          if (-not (Select-String -Quiet -Pattern '^[A-Za-z0-9~-]{500,}' -Path $list)) {
+            Write-Error "no built-in nodes in tegami-node"; exit 1
+          }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tegami-node-windows-x64

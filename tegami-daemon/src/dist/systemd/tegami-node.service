@@ -2,7 +2,9 @@
 #
 # Install the distribution in /opt/tegami-node, create the user and the
 # directories, and put the configuration in /etc/tegami/tegami.conf with
-# data.dir = /var/lib/tegami-node:
+# data.dir = /var/lib/tegami-node and
+# builtin.nodes = /opt/tegami-node/conf/builtin-nodes.txt, so that an update
+# of /opt/tegami-node brings the current list:
 #
 #   useradd --system --home /var/lib/tegami-node --shell /usr/sbin/nologin tegami
 #   install -d -o tegami -g tegami -m 0700 /var/lib/tegami-node

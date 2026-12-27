@@ -49,11 +49,16 @@ this package was unpacked (for example C:\Program Files\tegami-node).
 
        $d = "$env:ProgramData\tegami-node"
        New-Item -ItemType Directory -Force $d | Out-Null
-       Copy-Item conf\tegami.conf $d
+       $list = "$PWD\conf\builtin-nodes.txt".Replace('\', '/')
+       $conf = (Get-Content conf\tegami.conf -Raw) `
+           -replace '(?m)^builtin\.nodes[^\r\n]*', "builtin.nodes = $list"
+       [IO.File]::WriteAllText("$d\tegami.conf", $conf)
        icacls $d /inheritance:r /grant:r "SYSTEM:(OI)(CI)F" "Administrators:(OI)(CI)F" "NT AUTHORITY\LocalService:(OI)(CI)M"
 
-   Edit tegami.conf there if needed (built-in nodes, send.rate). Put the
-   built-in nodes list in $d\builtin-nodes.txt.
+   The built-in nodes list stays in this package, and tegami.conf there
+   points to it, so an update brings the current list. If you move this
+   directory, change builtin.nodes. Edit the rest there if needed
+   (send.rate).
 
 2. Download WinSW 2.12 (WinSW-x64.exe) from
    https://github.com/winsw/winsw/releases, save it in the "windows"
@@ -73,6 +78,15 @@ this package was unpacked (for example C:\Program Files\tegami-node).
 To update: stop the service, replace this package's files (keep the
 "windows" directory's tegami-node-service.exe), start the service. The
 data in %ProgramData%\tegami-node stays.
+
+Versions up to 0.4.0 came without the built-in nodes list. If you set the
+service up with one of them, change this line once in
+%ProgramData%\tegami-node\tegami.conf, with the directory of this package
+and "/" instead of "\":
+
+    builtin.nodes = C:/Program Files/tegami-node/conf/builtin-nodes.txt
+
+and delete the old %ProgramData%\tegami-node\builtin-nodes.txt, if any.
 
 To remove: windows\tegami-node-service.exe stop, then uninstall. Delete
 %ProgramData%\tegami-node only if the node's key (data\node.key) is no
