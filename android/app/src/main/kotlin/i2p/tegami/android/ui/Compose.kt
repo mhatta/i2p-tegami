@@ -63,12 +63,14 @@ import i2p.tegami.android.MainViewModel
 import i2p.tegami.android.Place
 import i2p.tegami.android.R
 import i2p.tegami.client.Mime
+import i2p.tegami.client.SentMail
 
 @Composable
 fun ComposeScreen(model: MainViewModel) {
     val d = model.draft ?: return
     val context = LocalContext.current
     var discarding by rememberSaveable { mutableStateOf(false) }
+    var copies by rememberSaveable { mutableStateOf(false) }
     val pick = rememberLauncherForActivityResult(OpenMultipleDocuments()) { files ->
         if (files.isNotEmpty()) {
             model.attach(files, context.contentResolver)
@@ -83,7 +85,7 @@ fun ComposeScreen(model: MainViewModel) {
                 IconButton({ if (d.isBlank) model.discardDraft() else discarding = true }) {
                     Icon(painterResource(R.drawable.ic_delete), stringResource(R.string.discard))
                 }
-                TextButton({ model.send() }, enabled = !model.working && d.to.isNotBlank()) {
+                TextButton({ model.send() }, enabled = !model.working && d.hasRecipient) {
                     Text(stringResource(R.string.send), fontWeight = FontWeight.Bold)
                 }
             }
@@ -96,7 +98,14 @@ fun ComposeScreen(model: MainViewModel) {
         ) {
             ProblemText(model.problem)
             From(model, d)
-            To(model, d)
+            Recipients(model, d, SentMail.Kind.TO, R.string.to)
+            if (copies || d.cc.isNotBlank() || d.bcc.isNotBlank()) {
+                Recipients(model, d, SentMail.Kind.CC, R.string.cc)
+                Recipients(model, d, SentMail.Kind.BCC, R.string.bcc)
+                Quiet(stringResource(R.string.copies_note))
+            } else {
+                TextButton({ copies = true }) { Text(stringResource(R.string.copies)) }
+            }
             OutlinedTextField(
                 d.subject,
                 { model.edit(d.copy(subject = it)) },
@@ -153,23 +162,26 @@ private fun From(model: MainViewModel, d: Draft) {
     ) { model.edit(d.copy(signed = it)) }
 }
 
+/** Those named under one header; several with commas. */
 @Composable
-private fun To(model: MainViewModel, d: Draft) {
+private fun Recipients(model: MainViewModel, d: Draft, kind: SentMail.Kind, label: Int) {
     var open by remember { mutableStateOf(false) }
-    val address = d.to.trim().removeSuffix("@tegami")
-    val name = model.contacts.find { it.address == address }?.name
+    val addresses = d.addresses(kind).map { it.removeSuffix("@tegami") }
+    val names = model.names(addresses)
     Box {
         OutlinedTextField(
-            d.to,
-            { t -> model.edit(d.copy(to = t.filterNot { it.isWhitespace() })) },
+            d.typed(kind),
+            { t -> model.edit(d.typed(kind, t.trimStart().replace(SPACES, ","))) },
             Modifier.fillMaxWidth(),
-            label = { Text(stringResource(R.string.to)) },
+            label = { Text(stringResource(label)) },
             supportingText = {
                 Text(
                     when {
-                        name != null -> name
-                        address.isEmpty() -> stringResource(R.string.to_note)
-                        else -> stringResource(R.string.unknown_sender)
+                        addresses.isEmpty() -> stringResource(R.string.to_note)
+                        else -> {
+                            val unknown = stringResource(R.string.unknown_sender)
+                            addresses.joinToString { names[it] ?: unknown }
+                        }
                     },
                 )
             },
@@ -180,21 +192,23 @@ private fun To(model: MainViewModel, d: Draft) {
                             Icon(painterResource(R.drawable.ic_contacts), stringResource(R.string.contacts))
                         }
                     }
-                    IconButton({ model.go(Place.Scan(forDraft = true)) }) {
+                    IconButton({ model.go(Place.Scan(forDraft = true, kind = kind)) }) {
                         Icon(painterResource(R.drawable.ic_scan), stringResource(R.string.scan))
                     }
                 }
             },
-            maxLines = 3,
+            maxLines = 6,
             keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Email),
         )
         DropdownMenu(open, { open = false }, Modifier.align(Alignment.TopEnd)) {
             model.contacts.forEach { c ->
-                DropdownMenuItem({ Text(c.name) }, { open = false; model.edit(d.copy(to = c.address + "@tegami")) })
+                DropdownMenuItem({ Text(c.name) }, { open = false; model.edit(d.plus(kind, c.address)) })
             }
         }
     }
 }
+
+private val SPACES = Regex("[\\s,]+")
 
 @Composable
 private fun Attached(model: MainViewModel, d: Draft) {

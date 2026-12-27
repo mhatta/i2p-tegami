@@ -152,6 +152,11 @@ public final class HeaderFilter {
         return new Message(fields, body);
     }
 
+    /** The first header of that name in a message, unfolded, or {@code null}. */
+    public static String header(byte[] raw, String name) {
+        return parse(raw).get(name);
+    }
+
     /** Without control characters: some mail programs take a bare CR for a line end, and would see another header. */
     private static String clean(CharSequence s) {
         StringBuilder b = new StringBuilder(s.length());

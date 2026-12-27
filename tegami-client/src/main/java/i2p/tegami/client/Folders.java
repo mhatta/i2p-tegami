@@ -39,7 +39,9 @@ import i2p.tegami.crypto.DecryptionException;
  * <pre>
  * contacts      [{"name": ..., "address": "tg1..."}]
  * seen          ["OWNER_MSID", ...]   messages that were opened
- * sent/ID       one sent mail: from, to, subject, time, status, error, signed, message (Base64)
+ * sent/ID       one sent mail: from, subject, time, signed, message (Base64), and recipients:
+ *               for each address, kind, status, due, error and what came of it
+ * outbox        ["ID", ...]   sent mail of which copies are still to be sent
  * settings      keepSentContent, autoLockMinutes, relays, delayDeletions, confirmDelivery
  * </pre>
  */
@@ -47,6 +49,7 @@ final class Folders {
     static final String CONTACTS = "contacts";
     static final String SEEN = "seen";
     static final String SENT = "sent";
+    static final String OUTBOX = "outbox";
     static final String SETTINGS = "settings";
 
     private final LocalStore store;
@@ -130,7 +133,7 @@ final class Folders {
     }
 
     private static String own(String name) {
-        if (name.contains("/") || Set.of(CONTACTS, SEEN, SENT, SETTINGS, "state").contains(name)) {
+        if (name.contains("/") || Set.of(CONTACTS, SEEN, SENT, OUTBOX, SETTINGS, "state").contains(name)) {
             throw new IllegalArgumentException("not a name for an application's document: " + name);
         }
         return name;
@@ -202,7 +205,49 @@ final class Folders {
     synchronized Map<String, Object> sent(String id) throws IOException {
         checkId(id);
         Object o = read(SENT + "/" + id, null);
-        return o instanceof Map ? (Map<String, Object>) o : null;
+        return o instanceof Map ? withRecipients((Map<String, Object>) o) : null;
+    }
+
+    /** What the record of a mail said of its only recipient until 0.3.1. */
+    private static final List<String> OF_THE_ONLY_ONE = List.of("status", "error", "fragments", "privateMailbox",
+            "confirmKeys", "confirmDvs", "delivered");
+
+    private static Map<String, Object> withRecipients(Map<String, Object> record) {
+        if (record.get("recipients") instanceof List<?>) {
+            return record;
+        }
+        Map<String, Object> out = new LinkedHashMap<>(record);
+        Map<String, Object> r = new LinkedHashMap<>();
+        r.put("address", out.remove("to"));
+        r.put("kind", "to");
+        for (String k : OF_THE_ONLY_ONE) {
+            if (out.containsKey(k)) {
+                r.put(k, out.remove(k));
+            }
+        }
+        out.put("recipients", new ArrayList<>(List.of(r)));
+        return out;
+    }
+
+    /** The recipients in a record; changing them changes it. */
+    @SuppressWarnings("unchecked")
+    static List<Map<String, Object>> recipients(Map<String, Object> record) {
+        return (List<Map<String, Object>>) record.get("recipients");
+    }
+
+    synchronized Set<String> outbox() throws IOException {
+        Set<String> out = new LinkedHashSet<>();
+        for (Object o : (List<?>) read(OUTBOX, List.of())) {
+            out.add(String.valueOf(o));
+        }
+        return out;
+    }
+
+    synchronized void setInOutbox(String id, boolean there) throws IOException {
+        Set<String> all = outbox();
+        if (there ? all.add(id) : all.remove(id)) {
+            write(OUTBOX, new ArrayList<>(all));
+        }
     }
 
     synchronized void putSent(String id, Map<String, Object> record) throws IOException {

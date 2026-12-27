@@ -19,28 +19,102 @@
 
 package i2p.tegami.client;
 
+import java.util.List;
+
 /**
- * The record of a sent mail.
+ * The record of a sent mail. Each recipient gets a copy of their own, and
+ * {@link #recipients} says how far each of these got.
  *
  * @param from the identity's address, or {@code null} for anonymous mail
  * @param via the identity whose account a mail program sent anonymous mail through, or {@code null}
  * @param time when it was last sent, in milliseconds
- * @param error why it failed, or {@code null}
- * @param fragments into how many fragments it was cut, or {@code null} until sent
- * @param privateMailbox whether it went to a private mailbox, or {@code null} until sent
- * @param watched whether it is looked for whether the recipient received it: so if
- *     {@link Settings#confirmDelivery} was on when it was sent
- * @param delivered when the recipient was found to have received it, or {@code null}
+ * @param recipients at least one, those under To first and those under Bcc last
  * @param kept whether its content is kept ({@link TegamiClient#sentContent})
  */
-public record SentMail(String id, String from, String via, String to, String subject, boolean signed, long time,
-        State state, String error, Integer fragments, Boolean privateMailbox, boolean watched, Long delivered,
-        boolean kept) {
+public record SentMail(String id, String from, String via, String subject, boolean signed, long time,
+        List<Recipient> recipients, boolean kept) {
 
     /** How far sending got. */
     public enum State {
+        /** Not begun; see {@link Recipient#due}. */
+        WAITING,
         SENDING,
         SENT,
         FAILED
+    }
+
+    /** Under which header a recipient was named; the others are not told of those under {@code BCC}. */
+    public enum Kind {
+        TO,
+        CC,
+        BCC
+    }
+
+    /**
+     * One recipient.
+     *
+     * @param address {@code tg1...}, without the domain
+     * @param due when their copy goes out, in milliseconds, if it is {@code WAITING}; else {@code null}
+     * @param error why it failed, or {@code null}
+     * @param fragments into how many fragments it was cut, or {@code null} until sent
+     * @param privateMailbox whether it went to a private mailbox, or {@code null} until sent
+     * @param watched whether it is looked for whether the recipient received it: so if
+     *     {@link Settings#confirmDelivery} was on when it was sent
+     * @param delivered when the recipient was found to have received it, or {@code null}
+     */
+    public record Recipient(String address, Kind kind, State state, Long due, String error, Integer fragments,
+            Boolean privateMailbox, boolean watched, Long delivered) {
+    }
+
+    /**
+     * How far the mail got as a whole: {@code SENDING} until each copy is sent
+     * or failed, and then {@code FAILED} if one of them did.
+     */
+    public State state() {
+        boolean failed = false;
+        for (Recipient r : recipients) {
+            if (r.state() == State.WAITING || r.state() == State.SENDING) {
+                return State.SENDING;
+            }
+            failed |= r.state() == State.FAILED;
+        }
+        return failed ? State.FAILED : State.SENT;
+    }
+
+    /** The first recipient's address. */
+    public String to() {
+        return recipients.get(0).address();
+    }
+
+    /** Why the first copy that failed did, or {@code null}. */
+    public String error() {
+        for (Recipient r : recipients) {
+            if (r.error() != null) {
+                return r.error();
+            }
+        }
+        return null;
+    }
+
+    /** How many copies are in this state. */
+    public int count(State state) {
+        return (int) recipients.stream().filter(r -> r.state() == state).count();
+    }
+
+    /** Whether it is looked for whether the recipients received it. */
+    public boolean watched() {
+        return recipients.stream().anyMatch(Recipient::watched);
+    }
+
+    /** When the last recipient was found to have received it, or {@code null} while one was not. */
+    public Long delivered() {
+        long last = 0;
+        for (Recipient r : recipients) {
+            if (r.delivered() == null) {
+                return null;
+            }
+            last = Math.max(last, r.delivered());
+        }
+        return last;
     }
 }

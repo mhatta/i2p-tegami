@@ -101,7 +101,9 @@ class Checker(private val host: ClientHost, private val notices: Notices, privat
         if (after > before && !host.shown) {
             notices.newMail(after)
         }
-        return if (finished) Outcome.DONE else Outcome.UNFINISHED
+        // copies that waited when the process ended go out now
+        val sent = until { !client.sending() }
+        return if (finished && sent) Outcome.DONE else Outcome.UNFINISHED
     }
 
     companion object {

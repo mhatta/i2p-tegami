@@ -60,8 +60,11 @@ td.addr, .addr { font-family: ui-monospace, monospace; font-size: 12px; }
 .headers { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0 0 12px; font-size: 14px; }
 .headers dt { color: var(--muted); }
 .headers dd { margin: 0; word-break: break-all; }
+.headers dd span { word-break: normal; }
 .body { white-space: pre-wrap; word-wrap: break-word; background: var(--card); border: 1px solid var(--line);
   border-radius: 6px; padding: 14px; font-size: 14px; }
+.names { display: block; margin-top: 3px; }
+.names:empty { display: none; }
 .atts { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
 .atts button { font-size: 13px; padding: 3px 10px; }
 .muted { color: var(--muted); }
@@ -73,7 +76,7 @@ td.addr, .addr { font-family: ui-monospace, monospace; font-size: 12px; }
 .status-sent { color: var(--ok); }
 .status-failed { color: var(--danger); }
 .status-delivered { color: var(--ok); font-weight: 600; }
-.status-sending { color: var(--warn); }
+.status-sending, .status-waiting { color: var(--warn); }
 @media (max-width: 700px) {
   #app { flex-direction: column; }
   .side { width: auto; border-right: none; border-bottom: 1px solid var(--line); }

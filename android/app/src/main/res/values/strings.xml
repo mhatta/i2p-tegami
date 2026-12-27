@@ -121,7 +121,11 @@
     <string name="send">Send</string>
     <string name="from">From</string>
     <string name="to">To</string>
-    <string name="to_note" tools:ignore="Typos">Starts with tg1</string>
+    <string name="to_note" tools:ignore="Typos">Starts with tg1; several with commas</string>
+    <string name="cc" translatable="false">Cc</string>
+    <string name="bcc" translatable="false">Bcc</string>
+    <string name="copies">Cc and Bcc</string>
+    <string name="copies_note">Everybody sees who is under To and Cc, but not who is under Bcc. Blind copies go out up to 15 minutes later, so that the nodes cannot tell either.</string>
     <string name="subject">Subject</string>
     <string name="text">Text</string>
     <string name="signed">Send signed</string>
@@ -140,6 +144,11 @@
     <string name="draft_text">Only one can be kept. Drop it and write this one?</string>
     <string name="draft_drop">Drop it</string>
     <string name="reply">Reply</string>
+    <string name="reply_all">Reply to all</string>
+    <string name="also_to">Also to %1$s</string>
+    <string name="blind_title">Reply to all?</string>
+    <string name="blind_text">This is a blind copy: the mail does not name you, so the others do not know that you got it.</string>
+    <string name="blind_reply_text">You got this mail as a blind copy. If you reply to all, the others learn that.</string>
     <string name="quote">%1$s wrote:</string>
     <string name="sent">Sent</string>
     <string name="sent_empty">Nothing sent yet</string>
@@ -148,12 +157,14 @@
     <string name="from_at">From %1$s · %2$s</string>
     <string name="sent_not_kept">The text of this mail was not kept.</string>
     <string name="state_sending">Sending…</string>
+    <string name="state_due">Goes out at %1$s</string>
     <string name="state_sent">Sent. Whether it was fetched is not known.</string>
     <string name="state_waiting">Sent. Not confirmed yet; that takes up to some seven hours after they receive it</string>
     <string name="state_delivered">Received</string>
     <string name="state_failed">Not sent: %1$s</string>
     <string name="send_again">Send again</string>
     <string name="delete_sent_text">Only your copy is deleted. A mail already sent still arrives.</string>
+    <string name="delete_waiting_text">The copies that have not gone out yet are not sent. Those already sent still arrive.</string>
     <string name="contacts">Contacts</string>
     <string name="contacts_empty">No contacts yet</string>
     <string name="contacts_empty_text">Give names to the addresses you know, and you will see who a mail is from.</string>
@@ -205,6 +216,7 @@
     <string name="confirm_delivery">See whether mail arrived</string>
     <string name="confirm_delivery_note">Looks whether it is gone from the nodes, which means it was fetched</string>
     <string name="error_address">This is not a Tegami address</string>
+    <string name="error_recipients">Too many recipients (at most %1$d)</string>
     <string name="error_attachments">The attachments are too large</string>
     <string name="error_large">Too large: about %1$d KiB of attachments fit</string>
     <string name="error_large_first">Too large for a first mail: about %1$d KiB of attachments fit until they have written to you</string>

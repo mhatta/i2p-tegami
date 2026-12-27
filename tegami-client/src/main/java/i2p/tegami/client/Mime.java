@@ -30,11 +30,17 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
+import i2p.tegami.crypto.Address;
 import i2p.tegami.crypto.Bytes;
+import i2p.tegami.crypto.InvalidAddressException;
 
 /**
  * The MIME the applications need (RFC 2045-2047, 2183, 2231): composing a
@@ -70,11 +76,24 @@ public final class Mime {
      */
     public static byte[] compose(String fromName, String from, String to, String subject, String text,
             List<Attachment> attachments, long now, SecureRandom random) {
+        return compose(fromName, from, List.of(to), List.of(), Map.of(), subject, text, attachments, now, random);
+    }
+
+    /**
+     * As above, to several.
+     *
+     * @param to addresses ({@code tg1...@tegami}); none leaves the header out, as for {@code cc}
+     * @param more other headers, ASCII and without line ends
+     */
+    static byte[] compose(String fromName, String from, List<String> to, List<String> cc, Map<String, String> more,
+            String subject, String text, List<Attachment> attachments, long now, SecureRandom random) {
         StringBuilder h = new StringBuilder();
         if (from != null) {
             h.append("From: ").append(mailbox(fromName, from)).append("\r\n");
         }
-        h.append("To: <").append(to).append(">\r\n");
+        addressHeader(h, "To", to);
+        addressHeader(h, "Cc", cc);
+        more.forEach((k, v) -> h.append(k).append(": ").append(v.replace("> <", ">\r\n <")).append("\r\n"));
         h.append("Subject: ").append(encodeHeader(subject == null ? "" : subject)).append("\r\n");
         h.append("Date: ").append(DATE.format(Instant.ofEpochMilli(now).atOffset(ZoneOffset.UTC))).append("\r\n");
         h.append("MIME-Version: 1.0\r\n");
@@ -105,6 +124,13 @@ public final class Mime {
         }
         Bytes.append(out, ascii("--" + boundary + "--\r\n"));
         return out.toByteArray();
+    }
+
+    /** One address on a line, or a long list would make a line longer than mail allows. */
+    private static void addressHeader(StringBuilder h, String name, List<String> addresses) {
+        if (!addresses.isEmpty()) {
+            h.append(name).append(": <").append(String.join(">,\r\n <", addresses)).append(">\r\n");
+        }
     }
 
     private static void textPart(ByteArrayOutputStream out, String body) {
@@ -215,6 +241,29 @@ public final class Mime {
     }
 
     private record Leaf(String type, String charset, String name, boolean attachment, byte[] data) {
+    }
+
+    private static final Pattern ADDRESS = Pattern.compile("(?i)(?<![a-z0-9])tg1[a-z2-7]{60}(?![a-z0-9])");
+
+    /**
+     * The Tegami addresses named in a To or Cc header, without the domain, each
+     * once. Whoever wrote the mail chose them.
+     *
+     * @param header the value, or {@code null} for none
+     */
+    public static List<String> addresses(String header) {
+        Set<String> out = new LinkedHashSet<>();
+        if (header != null) {
+            Matcher m = ADDRESS.matcher(header);
+            while (m.find()) {
+                try {
+                    out.add(Address.parse(m.group()).toString());
+                } catch (InvalidAddressException e) {
+                    // mistyped, or part of a name
+                }
+            }
+        }
+        return List.copyOf(out);
     }
 
     public static Parsed parse(byte[] raw) {

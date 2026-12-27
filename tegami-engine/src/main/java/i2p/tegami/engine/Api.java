@@ -38,6 +38,7 @@ import i2p.tegami.client.ContactEntry;
 import i2p.tegami.client.Json;
 import i2p.tegami.client.MessageSummary;
 import i2p.tegami.client.Mime;
+import i2p.tegami.client.Recipients;
 import i2p.tegami.client.RelayMode;
 import i2p.tegami.client.SentMail;
 import i2p.tegami.client.Settings;
@@ -67,7 +68,8 @@ import i2p.tegami.crypto.Address;
  * GET  /attachment?identity=A&amp;id=M&amp;index=N
  * POST /message/seen {identity, id, seen}   POST /message/delete {identity, id}
  * POST /check                          reads all mailboxes now
- * POST /send {identity?, to, subject, text, signed, attachments: [{name, type, data}]}
+ * POST /send {identity?, to, cc, bcc, subject, text, signed, attachments: [{name, type, data}],
+ *     answers: {identity, id}}        to, cc and bcc: an address or a list of them
  * GET  /sent   GET /sent/message?id=S   POST /sent/retry {id}   POST /sent/delete {id}
  * GET  /sent/attachment?id=S&amp;index=N
  * GET  /mailservers                    SMTP and IMAP ports, certificate fingerprint, error
@@ -285,14 +287,35 @@ final class Api {
         }
         String subject = str(j, "subject", false);
         String text = str(j, "text", false);
-        return client.send(from, str(j, "to", true), subject == null ? "" : subject, text == null ? "" : text, atts,
-                Boolean.TRUE.equals(j.get("signed")));
+        TegamiClient.Answered answers = null;
+        if (j.get("answers") instanceof Map<?, ?> m) {
+            answers = new TegamiClient.Answered(String.valueOf(m.get("identity")), String.valueOf(m.get("id")));
+        }
+        Recipients to = new Recipients(addresses(j, "to"), addresses(j, "cc"), addresses(j, "bcc"));
+        return client.send(from, to, subject == null ? "" : subject, text == null ? "" : text, atts,
+                Boolean.TRUE.equals(j.get("signed")), answers);
+    }
+
+    /** One address, or a list of them, or none. */
+    private static List<String> addresses(Map<String, Object> j, String key) {
+        if (!(j.get(key) instanceof List<?> l)) {
+            String one = str(j, key, false);
+            return one == null ? List.of() : List.of(one);
+        }
+        List<String> out = new ArrayList<>();
+        for (Object o : l) {
+            if (!(o instanceof String a)) {
+                throw new ApiException(400, key + " must be addresses");
+            }
+            out.add(a);
+        }
+        return out;
     }
 
     /** The HTTP status that says what a client's exception does. */
     static int status(ClientException.Reason r) {
         return switch (r) {
-            case PASSWORD_TOO_SHORT, BAD_ID, BAD_ADDRESS, ANONYMOUS_SIGNED, BAD_SETTING -> 400;
+            case PASSWORD_TOO_SHORT, BAD_ID, BAD_ADDRESS, TOO_MANY_RECIPIENTS, ANONYMOUS_SIGNED, BAD_SETTING -> 400;
             case WRONG_PASSWORD -> 403;
             case NO_SUCH_IDENTITY, NO_SUCH_MESSAGE -> 404;
             case ALREADY_SET_UP, NOT_SET_UP, BUSY, CONTENT_NOT_KEPT -> 409;
@@ -425,14 +448,31 @@ final class Api {
         m.put("time", s.time());
         m.put("status", s.state().name().toLowerCase(Locale.ROOT));
         m.put("error", s.error());
-        m.put("fragments", s.fragments());
-        m.put("privateMailbox", s.privateMailbox());
         m.put("delivered", s.delivered());
-        for (String k : List.of("via", "error", "fragments", "privateMailbox", "delivered")) {
+        for (String k : List.of("via", "error", "delivered")) {
             m.remove(k, null);
         }
+        List<Object> to = new ArrayList<>();
+        for (SentMail.Recipient r : s.recipients()) {
+            to.add(recipient(r));
+        }
+        m.put("recipients", to);
         m.put("kept", s.kept());
         m.put("id", s.id());
+        return m;
+    }
+
+    private static Map<String, Object> recipient(SentMail.Recipient r) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("address", r.address());
+        m.put("kind", r.kind().name().toLowerCase(Locale.ROOT));
+        m.put("status", r.state().name().toLowerCase(Locale.ROOT));
+        m.put("due", r.due());
+        m.put("error", r.error());
+        m.put("fragments", r.fragments());
+        m.put("privateMailbox", r.privateMailbox());
+        m.put("delivered", r.delivered());
+        m.values().removeIf(java.util.Objects::isNull);
         return m;
     }
 
@@ -468,6 +508,8 @@ final class Api {
         m.put("from", p.from());
         m.put("to", p.to());
         m.put("cc", p.cc());
+        m.put("toAddresses", Mime.addresses(p.to()));
+        m.put("ccAddresses", Mime.addresses(p.cc()));
         m.put("subject", p.subject());
         m.put("date", p.date());
         m.put("text", p.text());

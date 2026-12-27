@@ -116,7 +116,9 @@
     <string name="send">送信</string>
     <string name="from">差出人</string>
     <string name="to">あて先</string>
-    <string name="to_note">tg1で始まるアドレス</string>
+    <string name="to_note">tg1で始まるアドレス。複数ならカンマで区切ります</string>
+    <string name="copies">CcとBcc</string>
+    <string name="copies_note">あて先とCcの人は、全員に見えます。Bccの人は、だれにも見えません。Bccの分は、ノードにも関係を知られにくいように、最大15分遅れて送ります。</string>
     <string name="subject">件名</string>
     <string name="text">本文</string>
     <string name="signed">署名して送る</string>
@@ -135,6 +137,11 @@
     <string name="draft_text">残しておけるのは1通だけです。書きかけを捨てて、新しく書きますか。</string>
     <string name="draft_drop">捨てて新しく書く</string>
     <string name="reply">返信</string>
+    <string name="reply_all">全員に返信</string>
+    <string name="also_to">ほかのあて先：%1$s</string>
+    <string name="blind_title">全員に返信しますか</string>
+    <string name="blind_text">Bccで届いたメールです。あなたの名前は書かれていないので、ほかの人はあなたが受け取ったことを知りません。</string>
+    <string name="blind_reply_text">このメールはBccで届きました。全員に返信すると、受け取っていたことがほかの人に知られます。</string>
     <string name="quote">%1$sさん：</string>
     <string name="sent">送信済み</string>
     <string name="sent_empty">まだ送ったメールはありません</string>
@@ -143,12 +150,14 @@
     <string name="from_at">%1$sから・%2$s</string>
     <string name="sent_not_kept">このメールの本文は残していません。</string>
     <string name="state_sending">送信中…</string>
+    <string name="state_due">%1$sに送ります</string>
     <string name="state_sent">送りました（受け取られたかは確かめていません）</string>
     <string name="state_waiting">送りました・受け取りは未確認（受け取ってから確認まで7時間ほどかかることがあります）</string>
     <string name="state_delivered">相手が受け取りました</string>
     <string name="state_failed">送れませんでした：%1$s</string>
     <string name="send_again">再送</string>
     <string name="delete_sent_text">消えるのは手元の控えだけです。すでに送ったメールは相手に届きます。</string>
+    <string name="delete_waiting_text">まだ送っていない分は、送るのをやめます。すでに送った分は相手に届きます。</string>
     <string name="contacts">連絡先</string>
     <string name="contacts_empty">まだ連絡先はありません</string>
     <string name="contacts_empty_text">知っている人のアドレスに名前を付けると、だれからのメールかがわかります。</string>
@@ -200,6 +209,7 @@
     <string name="confirm_delivery">届いたか確かめる</string>
     <string name="confirm_delivery_note">預け先から消えたかを見て、受け取られたと判断します</string>
     <string name="error_address">Tegamiのアドレスではありません</string>
+    <string name="error_recipients">あて先が多すぎます（%1$d件まで）</string>
     <string name="error_attachments">添付ファイルが大きすぎます</string>
     <string name="error_large">大きすぎます。添付は合わせて約%1$d KiBまでです</string>
     <string name="error_large_first">最初のメールには大きすぎます。相手から署名付きのメールが届くまで、添付は合わせて約%1$d KiBまでです</string>

@@ -22,7 +22,6 @@ package i2p.tegami.android.ui
 import android.text.format.DateUtils
 import android.text.format.Formatter
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -70,6 +69,8 @@ import i2p.tegami.client.Mime
 @Composable
 fun MessageScreen(model: MainViewModel) {
     var deleting by rememberSaveable { mutableStateOf(false) }
+    // the quote of an answer to all that waits for a yes
+    var revealing by rememberSaveable { mutableStateOf<String?>(null) }
     val snackbar = remember { SnackbarHostState() }
     val open = model.open
     Scaffold(
@@ -91,7 +92,12 @@ fun MessageScreen(model: MainViewModel) {
                         Sender.Anonymous -> ""
                     },
                 )
-                Box(Modifier.navigationBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp)) {
+                Column(Modifier.navigationBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp)) {
+                    if (model.others(open).isNotEmpty()) {
+                        TextButton({ if (open.blind) revealing = quote else model.reply(quote, all = true) }, Modifier.fillMaxWidth(), !model.working) {
+                            Text(stringResource(R.string.reply_all))
+                        }
+                    }
                     BigButton(stringResource(R.string.reply), !model.working) {
                         model.reply(quote)
                     }
@@ -111,6 +117,13 @@ fun MessageScreen(model: MainViewModel) {
                 Quiet(stringResource(R.string.working))
             }
         }
+    }
+    revealing?.let { quote ->
+        Ask(
+            stringResource(R.string.blind_title), stringResource(R.string.blind_reply_text),
+            stringResource(R.string.reply_all), stringResource(R.string.cancel),
+            { revealing = null; model.reply(quote, all = true) }, { revealing = null },
+        )
     }
     if (deleting) {
         AlertDialog(
@@ -157,6 +170,11 @@ private fun Content(model: MainViewModel, open: OpenMail, snackbar: SnackbarHost
                 DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_ALL,
             )
             Quiet(stringResource(R.string.to_at, model.currentIdentity?.name.orEmpty(), time))
+            val others = model.others(open)
+            if (others.isNotEmpty()) {
+                val names = model.names(others)
+                Quiet(stringResource(R.string.also_to, others.joinToString { names[it] ?: shortAddress(it) }))
+            }
         }
     }
     when (val s = m.sender) {
@@ -175,6 +193,9 @@ private fun Content(model: MainViewModel, open: OpenMail, snackbar: SnackbarHost
                 Quiet(stringResource(R.string.claims_text, claims))
             }
         }
+    }
+    if (open.blind) {
+        Quiet(stringResource(R.string.blind_text))
     }
     val text = remember(open) { LongText.beginning(open.text) }
     SelectionContainer { Text(text, Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodyLarge) }

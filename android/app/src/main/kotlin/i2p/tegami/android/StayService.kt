@@ -102,7 +102,7 @@ class StayService : Service() {
         private const val LOOK_MS = 10_000L
 
         /** The longest a mail on its way keeps the device awake. */
-        private const val SENDING_MS = 10 * 60_000L
+        private const val SENDING_MS = 25 * 60_000L // blind copies go out within 15 minutes
 
         @Volatile
         private var running = false

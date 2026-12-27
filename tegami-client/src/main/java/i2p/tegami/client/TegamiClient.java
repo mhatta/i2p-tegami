@@ -20,6 +20,7 @@
 package i2p.tegami.client;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.SecureRandom;
@@ -27,6 +28,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -36,11 +38,13 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import i2p.tegami.client.ClientException.Reason;
+import i2p.tegami.core.HeaderFilter;
 import i2p.tegami.core.Identity;
 import i2p.tegami.core.LocalStore;
 import i2p.tegami.core.MailClient;
@@ -81,6 +85,19 @@ public final class TegamiClient implements AutoCloseable {
 
     /** How often to ask whether sent mail was delivered, if that is turned on. */
     private static final long DELIVERY_CHECK_MS = 3_600_000;
+    /**
+     * Copies for those under Bcc go out at random times within this of the
+     * mail: storage nodes that saw them arrive together with the others could
+     * tell whom the sender did not name.
+     */
+    static final long BCC_SPREAD_MS = 15 * 60_000;
+    /** How many copies of a mail are sent at once, unless it is larger than {@link #LARGE}. */
+    private static final int COPIES_AT_ONCE = 3;
+    /** From this size on, one copy after the other: each is in memory while it is sent. */
+    private static final int LARGE = 1 << 20;
+    /** The most messages named in a References header. */
+    private static final int MAX_REFERENCES = 20;
+    private static final Pattern MESSAGE_ID = Pattern.compile("<[!-;=?-~]{1,200}>");
     static final long RETRY_START_MS = 60_000;
     /** How often to look for peers before the upkeep starts. */
     static final long PEERS_WAIT_MS = 5_000;
@@ -114,8 +131,8 @@ public final class TegamiClient implements AutoCloseable {
     /** The last {@link #check}. */
     private CompletableFuture<Void> checking = CompletableFuture.completedFuture(null);
     private boolean checkIncomplete;
-    /** Sent records whose send is still running. */
-    private final Set<String> inFlight = ConcurrentHashMap.newKeySet();
+    /** Sent mail of which copies are being sent or wait for it, by ID. */
+    private final Map<String, Outgoing> outgoing = new HashMap<>();
     private volatile RelayMode relayMode = RelayMode.AUTO;
     private volatile boolean confirmDelivery;
     private long lastActivity;
@@ -507,6 +524,7 @@ public final class TegamiClient implements AutoCloseable {
             return;
         }
         m.start(config.poll());
+        resumeOutbox();
         scheduler.schedule(DELIVERY_CHECK_MS, () -> deliveryRound(m));
     }
 
@@ -534,6 +552,7 @@ public final class TegamiClient implements AutoCloseable {
             store = null;
         }
         folders = null;
+        outgoing.clear(); // what waits goes on when the store is open again
         screenLocked = false;
         summaries.clear();
     }
@@ -712,7 +731,7 @@ public final class TegamiClient implements AutoCloseable {
             if (!keep && forgetOld) {
                 for (String id : f.sentIds()) {
                     Map<String, Object> rec = f.sent(id);
-                    if (rec != null && "sent".equals(rec.get("status")) && rec.remove("message") != null) {
+                    if (rec != null && !outgoing.containsKey(id) && allSent(rec) && rec.remove("message") != null) {
                         f.putSent(id, rec);
                     }
                 }
@@ -750,7 +769,7 @@ public final class TegamiClient implements AutoCloseable {
      * @param address {@code tg1...}, with or without the domain
      */
     public void putContact(String name, String address) throws IOException {
-        String a = address(address).toString();
+        String a = Recipients.parse(address).toString();
         folders().putContact(name.isBlank() ? a.substring(0, 12) : name.strip(), a);
     }
 
@@ -844,9 +863,8 @@ public final class TegamiClient implements AutoCloseable {
             if (!checking.isDone()) {
                 throw new ClientException(Reason.BUSY, "mail is being fetched; try again when it is done");
             }
-            for (String sid : inFlight) {
-                Map<String, Object> rec = f.sent(sid);
-                if (rec != null && id.address().toString().equals(rec.get("from"))) {
+            for (Outgoing o : outgoing.values()) {
+                if (id.address().toString().equals(o.rec.get("from"))) {
                     throw new ClientException(Reason.BUSY, "a mail from this identity is still being sent");
                 }
             }
@@ -998,9 +1016,9 @@ public final class TegamiClient implements AutoCloseable {
         return n;
     }
 
-    /** Whether a mail is being sent; also while the screen is locked. */
+    /** Whether a mail is being sent, or copies of it wait for it; also while the screen is locked. */
     public synchronized boolean sending() {
-        return !inFlight.isEmpty();
+        return !outgoing.isEmpty();
     }
 
     public synchronized boolean checking() {
@@ -1025,38 +1043,50 @@ public final class TegamiClient implements AutoCloseable {
         try {
             for (String id : f.sentIds()) {
                 Map<String, Object> rec = f.sent(id);
-                if (rec == null || !(rec.get("confirmKeys") instanceof List<?> keys) || rec.containsKey("delivered")
-                        || !(rec.get("time") instanceof Number t)
+                if (rec == null || !(rec.get("time") instanceof Number t)
                         || now - t.longValue() > Protocol.RETENTION.toMillis()) {
                     continue;
                 }
-                List<Bytes32> ks = new ArrayList<>();
-                List<Bytes32> dvs = new ArrayList<>();
-                for (Object k : keys) {
-                    ks.add(Bytes32.fromHex((String) k));
-                }
-                for (Object d : (List<?>) rec.get("confirmDvs")) {
-                    dvs.add(Bytes32.fromHex((String) d));
-                }
-                m.delivered(ks, dvs).thenAccept(ok -> {
-                    if (!ok || folders != f) {
-                        return;
-                    }
-                    synchronized (this) {
-                        try {
-                            Map<String, Object> r = f.sent(id);
-                            if (r != null) {
-                                r.put("delivered", scheduler.now());
-                                f.putSent(id, r);
+                for (Map<String, Object> r : Folders.recipients(rec)) {
+                    if (r.get("confirmKeys") instanceof List<?> keys && !r.containsKey("delivered")) {
+                        m.delivered(bytes32(keys), bytes32((List<?>) r.get("confirmDvs"))).thenAccept(ok -> {
+                            if (ok) {
+                                delivered(f, id, r.get("address"));
                             }
-                        } catch (IOException e) {
-                            LOG.log(Level.WARNING, "cannot record a delivery", e);
-                        }
+                        });
                     }
-                });
+                }
             }
         } catch (IOException | RuntimeException e) {
             LOG.log(Level.WARNING, "cannot check deliveries", e);
+        }
+    }
+
+    private static List<Bytes32> bytes32(List<?> hex) {
+        List<Bytes32> out = new ArrayList<>();
+        for (Object h : hex) {
+            out.add(Bytes32.fromHex((String) h));
+        }
+        return out;
+    }
+
+    private synchronized void delivered(Folders f, String id, Object address) {
+        if (folders != f) {
+            return;
+        }
+        try {
+            Map<String, Object> rec = record(f, id);
+            if (rec == null) {
+                return; // deleted meanwhile
+            }
+            for (Map<String, Object> r : Folders.recipients(rec)) {
+                if (r.get("address").equals(address)) {
+                    r.put("delivered", scheduler.now());
+                }
+            }
+            f.putSent(id, rec);
+        } catch (IOException e) {
+            LOG.log(Level.WARNING, "cannot record a delivery", e);
         }
     }
 
@@ -1072,135 +1102,385 @@ public final class TegamiClient implements AutoCloseable {
      */
     public String send(String fromAddress, String to, String subject, String text, List<Mime.Attachment> attachments,
             boolean signed) throws IOException {
+        return send(fromAddress, Recipients.to(to), subject, text, attachments, signed, null);
+    }
+
+    /**
+     * The received message a new one answers, so that mail programs can show
+     * them together.
+     *
+     * @param identity the identity that received it
+     */
+    public record Answered(String identity, String msid) {
+    }
+
+    /**
+     * As above, to several. All of them get the same mail, each a copy of
+     * their own, and see who is under To and Cc. Those under Bcc get theirs
+     * up to a quarter of an hour later.
+     *
+     * @param answers the message this one answers, or {@code null}; left out
+     *     unless the mail is signed by the identity that received it
+     */
+    public String send(String fromAddress, Recipients to, String subject, String text,
+            List<Mime.Attachment> attachments, boolean signed, Answered answers) throws IOException {
         Identity from = fromAddress == null ? null : identity(fromAddress);
-        Address rcpt = address(to);
+        Map<Address, SentMail.Kind> rcpts = to.checked();
         if (signed && from == null) {
             throw new ClientException(Reason.ANONYMOUS_SIGNED, "anonymous mail cannot be signed");
         }
+        Map<String, String> more = new LinkedHashMap<>();
+        // an anonymous one must not say what the sender had received, nor one from another identity whose it is
+        if (answers != null && signed && answers.identity().equals(fromAddress)) {
+            ReceivedMessage m = mail().message(from, parseId(answers.msid()));
+            if (m != null) { // it may have been deleted since
+                String id = HeaderFilter.messageId(parseId(answers.msid()));
+                more.put("In-Reply-To", id);
+                more.put("References", references(HeaderFilter.header(m.message(), "references"), id));
+            }
+        }
         byte[] message = Mime.compose(from == null ? null : from.name(),
                 from == null ? null : from.address() + "@" + Address.MAIL_DOMAIN,
-                rcpt + "@" + Address.MAIL_DOMAIN, subject, text, attachments, scheduler.now(), random);
-        return send(from, null, rcpt, message, subject, signed);
+                mailAddresses(rcpts, SentMail.Kind.TO), mailAddresses(rcpts, SentMail.Kind.CC), more, subject, text,
+                attachments, scheduler.now(), random);
+        return send(from, null, rcpts, message, subject, signed);
+    }
+
+    private static List<String> mailAddresses(Map<Address, SentMail.Kind> all, SentMail.Kind kind) {
+        List<String> out = new ArrayList<>();
+        all.forEach((a, k) -> {
+            if (k == kind) {
+                out.add(a.toMailAddress());
+            }
+        });
+        return out;
+    }
+
+    /** The References of an answer: those of the message it answers, the first and the latest if they are many. */
+    private static String references(String before, String id) {
+        List<String> ids = new ArrayList<>();
+        Matcher m = MESSAGE_ID.matcher(before == null ? "" : before);
+        while (m.find()) {
+            ids.add(m.group());
+        }
+        ids.remove(id);
+        ids.add(id);
+        while (ids.size() > MAX_REFERENCES) {
+            ids.remove(1);
+        }
+        return String.join(" ", ids);
     }
 
     /**
      * Sends a message composed elsewhere, such as one a mail program gave over
-     * SMTP, to one recipient.
+     * SMTP.
      *
      * @param fromAddress the identity, or {@code null} for anonymous mail
      * @param via the identity whose account it was sent through, or {@code null}
      */
-    public String sendMessage(String fromAddress, String via, String to, byte[] message, String subject,
+    public String sendMessage(String fromAddress, String via, Recipients to, byte[] message, String subject,
             boolean signed) throws IOException {
         Identity from = fromAddress == null ? null : identity(fromAddress);
-        return send(from, via, address(to), message, subject, signed && from != null);
+        return send(from, via, to.checked(), message, subject, signed && from != null);
     }
 
-    private static Address address(String a) {
-        try {
-            return Address.parseMailAddress(a);
-        } catch (InvalidAddressException e) {
-            throw new ClientException(Reason.BAD_ADDRESS, "bad address: " + e.getMessage());
+    private String send(Identity from, String via, Map<Address, SentMail.Kind> to, byte[] message, String subject,
+            boolean signed) throws IOException {
+        if (signed && to.size() > 1 && HeaderFilter.header(message, "references") == null
+                && HeaderFilter.header(message, "in-reply-to") == null) {
+            // Each copy has its own Message-ID, so that a recipient cannot send another one a mail that would
+            // be taken for theirs. What they have in common is this, and mail programs put the answers together.
+            message = Bytes.concat(("References: " + HeaderFilter.messageId(Bytes32.random(random)) + "\r\n")
+                    .getBytes(StandardCharsets.US_ASCII), message);
         }
-    }
-
-    private String send(Identity from, String via, Address rcpt, byte[] message, String subject, boolean signed)
-            throws IOException {
         Map<String, Object> rec = new LinkedHashMap<>();
         rec.put("from", from == null ? null : from.address().toString());
         if (via != null) {
             rec.put("via", via);
         }
-        rec.put("to", rcpt.toString());
         rec.put("subject", subject);
         rec.put("signed", signed);
+        List<Map<String, Object>> rs = new ArrayList<>();
+        to.forEach((a, k) -> {
+            Map<String, Object> r = new LinkedHashMap<>();
+            r.put("address", a.toString());
+            r.put("kind", k.name().toLowerCase(Locale.ROOT));
+            rs.add(r);
+        });
+        rec.put("recipients", rs);
         rec.put("message", Base64.getEncoder().encodeToString(message));
         byte[] id = new byte[16];
         random.nextBytes(id);
-        return dispatch(Bytes.toHex(id), from, rcpt, message, signed, rec);
+        dispatch(new Outgoing(Bytes.toHex(id), folders(), rec, from, message), rs);
+        return Bytes.toHex(id);
     }
 
-    /** Sends a recorded mail again. */
+    /** Sends a recorded mail again: to those it could not be sent to, or to all if there are none. */
     public String retry(String id) throws IOException {
-        Map<String, Object> rec = folders().sent(sentId(id));
-        if (rec == null) {
-            throw new ClientException(Reason.NO_SUCH_MESSAGE, "no such sent mail");
-        }
-        if ("sending".equals(rec.get("status"))) {
-            throw new ClientException(Reason.BUSY, "still sending");
-        }
-        String fromAddress = (String) rec.get("from");
-        Identity from = fromAddress == null ? null : identity(fromAddress);
-        Address rcpt;
-        try {
-            rcpt = Address.parse((String) rec.get("to"));
-        } catch (InvalidAddressException e) {
-            throw new IOException("bad record", e);
-        }
-        if (!(rec.get("message") instanceof String b64)) {
-            throw new ClientException(Reason.CONTENT_NOT_KEPT, "the content of this mail was not kept");
-        }
-        byte[] message = Base64.getDecoder().decode(b64);
-        return dispatch(id, from, rcpt, message, Boolean.TRUE.equals(rec.get("signed")), rec);
-    }
-
-    private String dispatch(String id, Identity from, Address rcpt, byte[] message, boolean signed,
-            Map<String, Object> rec) throws IOException {
-        MailClient m = connectedMail();
-        Folders f = folders();
-        CompletableFuture<MailClient.SendResult> sending;
         synchronized (this) {
-            sending = m.send(from, rcpt, message, signed);
-            if (sending.isCompletedExceptionally()) {
-                refuseAtOnce(sending, signed);
+            Folders f = folders();
+            Outgoing o = outgoing.get(sentId(id));
+            Map<String, Object> rec = o != null ? o.rec : f.sent(id);
+            if (rec == null) {
+                throw new ClientException(Reason.NO_SUCH_MESSAGE, "no such sent mail");
             }
-            rec.put("time", scheduler.now());
-            rec.put("status", "sending");
-            rec.remove("error");
-            f.putSent(id, rec);
-            inFlight.add(id);
-        }
-        sending.whenComplete((r, e) -> {
-            synchronized (this) {
-                // the record is written before the send stops counting as in flight: sent() must
-                // never see it "sending" and not in flight, or it would take it for interrupted
-                try {
-                    finished(id, rec, f, r, e);
-                } finally {
-                    inFlight.remove(id);
+            List<Map<String, Object>> again = new ArrayList<>();
+            for (Map<String, Object> r : Folders.recipients(rec)) {
+                if ("failed".equals(r.get("status")) || o == null && "sending".equals(r.get("status"))) {
+                    again.add(r);
                 }
             }
-        });
-        return id;
+            if (o != null && again.isEmpty()) {
+                throw new ClientException(Reason.BUSY, "still sending");
+            }
+            if (o == null) {
+                String fromAddress = (String) rec.get("from");
+                Identity from = fromAddress == null ? null : identity(fromAddress);
+                if (!(rec.get("message") instanceof String b64)) {
+                    throw new ClientException(Reason.CONTENT_NOT_KEPT, "the content of this mail was not kept");
+                }
+                o = new Outgoing(id, f, rec, from, Base64.getDecoder().decode(b64));
+            }
+            dispatch(o, again.isEmpty() ? Folders.recipients(rec) : again);
+            return id;
+        }
+    }
+
+    /** A sent mail that is not done with; its fields are used under the client's lock. */
+    private static final class Outgoing {
+        final String id;
+        final Folders folders;
+        /** The record; nothing else changes it while this is in {@link TegamiClient#outgoing}. */
+        final Map<String, Object> rec;
+        final Identity from;
+        final byte[] message;
+        /** How many copies are being sent. */
+        int running;
+        /** When {@link TegamiClient#pump} is called next, or 0. */
+        long timer;
+
+        Outgoing(String id, Folders folders, Map<String, Object> rec, Identity from, byte[] message) {
+            this.id = id;
+            this.folders = folders;
+            this.rec = rec;
+            this.from = from;
+            this.message = message;
+        }
+
+        boolean signed() {
+            return Boolean.TRUE.equals(rec.get("signed"));
+        }
     }
 
     /**
-     * A send that failed before it started because the message does not fit
-     * its mailbox: an error for the request, no sent record.
+     * Begins to send the copies for {@code to}, recipients in the record of
+     * {@code o}. If it does not fit the mailbox of one of them, nobody gets it.
      */
-    private void refuseAtOnce(CompletableFuture<MailClient.SendResult> sending, boolean signed) {
-        Throwable c;
-        try {
-            sending.join();
-            return;
-        } catch (CompletionException e) {
-            c = e.getCause() == null ? e : e.getCause();
+    private void dispatch(Outgoing o, List<Map<String, Object>> to) throws IOException {
+        MailClient m = connectedMail();
+        List<Address> addresses = new ArrayList<>();
+        for (Map<String, Object> r : to) {
+            addresses.add(recorded(r));
         }
-        if (c instanceof MessageTooLargeException t) {
+        checkSize(m, o, addresses);
+        synchronized (this) {
+            if (folders != o.folders) {
+                throw new ClientException(Reason.LOCKED, "locked");
+            }
+            for (Map<String, Object> r : to) {
+                r.put("status", "waiting");
+                r.remove("error");
+            }
+            schedule(to);
+            o.rec.put("time", scheduler.now());
+            o.folders.putSent(o.id, o.rec);
+            o.folders.setInOutbox(o.id, true);
+            outgoing.put(o.id, o);
+            pump(o);
+        }
+    }
+
+    /** Says when waiting copies go out: now, but blind ones apart from each other and from the rest. */
+    private void schedule(List<Map<String, Object>> to) {
+        long now = scheduler.now();
+        boolean first = true;
+        for (Map<String, Object> r : to) {
+            r.put("due", first || !"bcc".equals(r.get("kind")) ? now : now + random.nextLong(60_000, BCC_SPREAD_MS));
+            first = false;
+        }
+    }
+
+    private static Address recorded(Map<String, Object> recipient) throws IOException {
+        try {
+            return Address.parse((String) recipient.get("address"));
+        } catch (InvalidAddressException e) {
+            throw new IOException("bad record", e);
+        }
+    }
+
+    private void checkSize(MailClient m, Outgoing o, Collection<Address> to) {
+        try {
+            m.checkSize(o.from, to, o.message, o.signed());
+        } catch (MessageTooLargeException t) {
             if (t.allowed() == config.params().pubMaxFragments()) {
                 throw new ClientException(Reason.TOO_LARGE_FIRST_MAIL, approxKib(t.allowed()),
-                        !signed ? "Too large for anonymous mail (" + t.needed() + " fragments, at most " + t.allowed()
+                        !o.signed() ? "Too large for anonymous mail (" + t.needed() + " fragments, at most " + t.allowed()
                         + ", about " + approxKib(t.allowed()) + " KiB)."
-                        : "Too large for a first mail to this address (" + t.needed() + " fragments, at most "
+                        : "Too large for a first mail to " + (to.size() == 1 ? "this address" : "one of these addresses")
+                        + " (" + t.needed() + " fragments, at most "
                         + t.allowed() + ", about " + approxKib(t.allowed())
                         + " KiB). Once they have written to you with a signed mail, you can send up to "
-                        + approxMib(config.params().maxFragments()) + " MiB.");
+                        + approxMib(config.params().maxFragments()) + " MiB."
+                        + (to.size() == 1 ? "" : " It was sent to nobody."));
             }
             throw new ClientException(Reason.TOO_LARGE, approxKib(t.allowed()),
                     "Too large: " + t.needed() + " fragments, at most " + t.allowed()
                     + " (attachments up to about " + approxMib(t.allowed()) + " MiB).");
         }
-        // anything else (no key bundle yet, say) is recorded as a failed send that can be retried
+    }
+
+    /** Goes on with what waited when the store was locked or the program stopped. Called under this object's lock. */
+    private void resumeOutbox() {
+        try {
+            for (String id : folders.outbox()) {
+                if (outgoing.containsKey(id)) {
+                    continue;
+                }
+                Map<String, Object> rec = folders.sent(id);
+                if (rec == null || !(rec.get("message") instanceof String b64)) {
+                    folders.setInOutbox(id, false);
+                    continue;
+                }
+                interrupted(rec);
+                List<Map<String, Object>> overdue = new ArrayList<>();
+                for (Map<String, Object> r : Folders.recipients(rec)) {
+                    if ("waiting".equals(r.get("status")) && ((Number) r.get("due")).longValue() <= scheduler.now()) {
+                        overdue.add(r);
+                    }
+                }
+                schedule(overdue); // or they would all go out at once
+                Identity from = null;
+                for (Identity i : mail.identities()) {
+                    if (i.address().toString().equals(rec.get("from"))) {
+                        from = i;
+                    }
+                }
+                if (from == null && rec.get("from") != null) {
+                    for (Map<String, Object> r : Folders.recipients(rec)) {
+                        if ("waiting".equals(r.get("status"))) {
+                            failed(r, "the identity it was sent from is gone");
+                        }
+                    }
+                }
+                Outgoing o = new Outgoing(id, folders, rec, from, Base64.getDecoder().decode(b64));
+                outgoing.put(id, o);
+                pump(o);
+            }
+        } catch (IOException | RuntimeException e) {
+            LOG.log(Level.WARNING, "cannot go on with mail that was to be sent", e);
+        }
+    }
+
+    /** Copies that were being sent when the program stopped: nobody knows whether they arrived. */
+    private static boolean interrupted(Map<String, Object> rec) {
+        boolean any = false;
+        for (Map<String, Object> r : Folders.recipients(rec)) {
+            if ("sending".equals(r.get("status"))) {
+                failed(r, "interrupted");
+                any = true;
+            }
+        }
+        return any;
+    }
+
+    private static void failed(Map<String, Object> recipient, String why) {
+        recipient.put("status", "failed");
+        recipient.put("error", why);
+        recipient.remove("due");
+    }
+
+    private static boolean allSent(Map<String, Object> rec) {
+        return Folders.recipients(rec).stream().allMatch(r -> "sent".equals(r.get("status")));
+    }
+
+    /** Sends the copies that are due, a few at a time. Called under this object's lock. */
+    private void pump(Outgoing o) {
+        if (outgoing.get(o.id) != o || closed) {
+            return; // locked or deleted meanwhile
+        }
+        MailClient m = mail;
+        long now = scheduler.now();
+        long next = Long.MAX_VALUE;
+        boolean waiting = false;
+        List<Map<String, Object>> start = new ArrayList<>();
+        for (Map<String, Object> r : Folders.recipients(o.rec)) {
+            if (!"waiting".equals(r.get("status"))) {
+                continue;
+            }
+            long due = r.get("due") instanceof Number n ? n.longValue() : now;
+            if (due > now) {
+                next = Math.min(next, due);
+            } else if (o.running + start.size() < (o.message.length > LARGE ? 1 : COPIES_AT_ONCE)) {
+                r.put("status", "sending");
+                r.remove("due");
+                start.add(r);
+                continue;
+            }
+            waiting = true;
+        }
+        if (o.running == 0 && start.isEmpty() && !waiting) {
+            outgoing.remove(o.id);
+            if (allSent(o.rec)) {
+                dropContentUnlessKept(o.rec, o.folders);
+            }
+            save(o);
+            try {
+                o.folders.setInOutbox(o.id, false);
+            } catch (IOException e) {
+                LOG.log(Level.WARNING, "cannot update the outbox", e);
+            }
+            return;
+        }
+        if (next != Long.MAX_VALUE && (o.timer <= now || next < o.timer)) {
+            o.timer = next;
+            scheduler.schedule(next - now, () -> {
+                synchronized (this) {
+                    pump(o);
+                }
+            });
+        }
+        if (start.isEmpty()) {
+            return;
+        }
+        save(o);
+        o.running += start.size();
+        for (Map<String, Object> r : start) {
+            CompletableFuture<MailClient.SendResult> sending;
+            try {
+                sending = m.send(o.from, recorded(r), o.message, o.signed());
+            } catch (IOException | RuntimeException e) {
+                sending = CompletableFuture.failedFuture(e);
+            }
+            sending.whenComplete((v, e) -> {
+                synchronized (this) {
+                    if (outgoing.get(o.id) != o) {
+                        return; // locked meanwhile; the record stays "sending", which is put right later
+                    }
+                    o.running--;
+                    finished(o, r, v, e);
+                    save(o);
+                    pump(o);
+                }
+            });
+        }
+    }
+
+    private void save(Outgoing o) {
+        try {
+            o.folders.putSent(o.id, o.rec);
+        } catch (IOException e) {
+            LOG.log(Level.WARNING, "cannot update sent mail " + o.id, e);
+        }
     }
 
     /**
@@ -1217,31 +1497,21 @@ public final class TegamiClient implements AutoCloseable {
         return approxKib(fragments) / 1024;
     }
 
-    /** Records the outcome of a send; called under this object's lock. */
-    private void finished(String id, Map<String, Object> rec, Folders f, MailClient.SendResult r, Throwable e) {
-        if (folders != f) {
-            return; // locked meanwhile; the record stays "sending" and is fixed at the next unlock
-        }
-        rec.put("status", e == null ? "sent" : "failed");
+    /** Records what came of one copy. */
+    private void finished(Outgoing o, Map<String, Object> recipient, MailClient.SendResult r, Throwable e) {
         if (e != null) {
-            Throwable c = e instanceof CompletionException && e.getCause() != null
-                    ? e.getCause() : e;
-            LOG.log(Level.WARNING, "sending " + id + " failed: " + c.getMessage());
-            rec.put("error", c.getMessage());
-        } else {
-            rec.put("fragments", r.fragments());
-            rec.put("privateMailbox", r.privateMailbox());
-            if (confirmDelivery && !r.keys().isEmpty()) {
-                // what the sender needs to ask for deletion records later (spec 9.8)
-                rec.put("confirmKeys", hex(r.keys()));
-                rec.put("confirmDvs", hex(r.dvs()));
-            }
-            dropContentUnlessKept(rec, f);
+            Throwable c = e instanceof CompletionException && e.getCause() != null ? e.getCause() : e;
+            LOG.log(Level.WARNING, "sending " + o.id + " failed: " + c.getMessage());
+            failed(recipient, c.getMessage());
+            return;
         }
-        try {
-            f.putSent(id, rec);
-        } catch (IOException ex) {
-            LOG.log(Level.WARNING, "cannot update sent mail " + id, ex);
+        recipient.put("status", "sent");
+        recipient.put("fragments", r.fragments());
+        recipient.put("privateMailbox", r.privateMailbox());
+        if (confirmDelivery && !r.keys().isEmpty()) {
+            // what the sender needs to ask for deletion records later (spec 9.8)
+            recipient.put("confirmKeys", hex(r.keys()));
+            recipient.put("confirmDvs", hex(r.dvs()));
         }
     }
 
@@ -1264,19 +1534,23 @@ public final class TegamiClient implements AutoCloseable {
         }
     }
 
+    /** The record as it is now, or {@code null}. */
+    private synchronized Map<String, Object> record(Folders f, String id) throws IOException {
+        Outgoing o = outgoing.get(id);
+        return o != null && o.folders == f ? o.rec : f.sent(id);
+    }
+
     /** Sent mail, newest first. Records left "sending" by a stop become "failed". */
     public List<SentMail> sent() throws IOException {
         Folders f = folders();
         List<SentMail> out = new ArrayList<>();
         for (String id : f.sentIds()) {
-            synchronized (this) { // see dispatch: a send that finishes writes its record under this lock
-                Map<String, Object> rec = f.sent(id);
+            synchronized (this) { // a copy that is done writes the record under this lock
+                Map<String, Object> rec = record(f, id);
                 if (rec == null) {
                     continue;
                 }
-                if ("sending".equals(rec.get("status")) && !inFlight.contains(id)) {
-                    rec.put("status", "failed");
-                    rec.put("error", "interrupted");
+                if (!outgoing.containsKey(id) && interrupted(rec)) {
                     f.putSent(id, rec);
                 }
                 out.add(sentMail(id, rec));
@@ -1287,7 +1561,7 @@ public final class TegamiClient implements AutoCloseable {
     }
 
     /** One sent mail. */
-    public SentMail sent(String id) throws IOException {
+    public synchronized SentMail sent(String id) throws IOException {
         return sentMail(id, sentRecord(id));
     }
 
@@ -1296,13 +1570,16 @@ public final class TegamiClient implements AutoCloseable {
         return sentRecord(id).get("message") instanceof String b64 ? Base64.getDecoder().decode(b64) : null;
     }
 
-    /** Deletes the record of a sent mail; the mail itself is on its way. */
-    public void deleteSent(String id) throws IOException {
-        folders().deleteSent(sentId(id));
+    /** Deletes the record of a sent mail. Copies on their way go on; those that wait are not sent. */
+    public synchronized void deleteSent(String id) throws IOException {
+        Folders f = folders();
+        f.deleteSent(sentId(id));
+        outgoing.remove(id);
+        f.setInOutbox(id, false);
     }
 
     private Map<String, Object> sentRecord(String id) throws IOException {
-        Map<String, Object> rec = folders().sent(sentId(id));
+        Map<String, Object> rec = record(folders(), sentId(id));
         if (rec == null) {
             throw new ClientException(Reason.NO_SUCH_MESSAGE, "no such sent mail");
         }
@@ -1317,13 +1594,20 @@ public final class TegamiClient implements AutoCloseable {
     }
 
     private static SentMail sentMail(String id, Map<String, Object> r) {
-        return new SentMail(id, (String) r.get("from"), (String) r.get("via"), (String) r.get("to"),
-                (String) r.get("subject"), Boolean.TRUE.equals(r.get("signed")), ((Number) r.get("time")).longValue(),
-                SentMail.State.valueOf(((String) r.get("status")).toUpperCase(Locale.ROOT)), (String) r.get("error"),
-                r.get("fragments") instanceof Number n ? n.intValue() : null,
-                r.get("privateMailbox") instanceof Boolean b ? b : null,
-                r.get("confirmKeys") instanceof List<?>,
-                r.get("delivered") instanceof Number d ? d.longValue() : null, r.get("message") != null);
+        List<SentMail.Recipient> to = new ArrayList<>();
+        for (Map<String, Object> m : Folders.recipients(r)) {
+            to.add(new SentMail.Recipient((String) m.get("address"),
+                    SentMail.Kind.valueOf(((String) m.get("kind")).toUpperCase(Locale.ROOT)),
+                    SentMail.State.valueOf(((String) m.get("status")).toUpperCase(Locale.ROOT)),
+                    m.get("due") instanceof Number d ? d.longValue() : null, (String) m.get("error"),
+                    m.get("fragments") instanceof Number n ? n.intValue() : null,
+                    m.get("privateMailbox") instanceof Boolean b ? b : null,
+                    m.get("confirmKeys") instanceof List<?>,
+                    m.get("delivered") instanceof Number d ? d.longValue() : null));
+        }
+        return new SentMail(id, (String) r.get("from"), (String) r.get("via"), (String) r.get("subject"),
+                Boolean.TRUE.equals(r.get("signed")), ((Number) r.get("time")).longValue(), List.copyOf(to),
+                r.get("message") != null);
     }
 
     @Override

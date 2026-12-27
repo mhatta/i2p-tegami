@@ -45,6 +45,8 @@ public final class ClientException extends RuntimeException {
         NO_SUCH_MESSAGE,
         BAD_ID,
         BAD_ADDRESS,
+        /** {@link ClientException#detail} is how many there may be. */
+        TOO_MANY_RECIPIENTS,
         /** Anonymous mail cannot be signed. */
         ANONYMOUS_SIGNED,
         /** Mail is being fetched or sent; try again when that is done. */

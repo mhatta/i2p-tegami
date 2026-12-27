@@ -170,8 +170,9 @@ class EngineI2cpTest {
                         "attachments", List.of(EngineTest.body("name", "f.bin", "type", "application/octet-stream",
                                 "data", Base64.getEncoder().encodeToString(file)))));
                 Map<String, Object> rec = sent(a, "mail with " + kb + " KiB sent (private mailbox)", budget);
-                assertEquals(true, rec.get("privateMailbox"));
-                step("fragments", String.valueOf(rec.get("fragments")));
+                Map<String, Object> to = EngineTest.list(rec.get("recipients")).get(0);
+                assertEquals(true, to.get("privateMailbox"));
+                step("fragments", String.valueOf(to.get("fragments")));
                 String q = "identity=" + bob;
                 await("mail with " + kb + " KiB received", () -> received(b, q), budget);
                 Map<String, Object> s = EngineTest.list(ok(b, "GET", "/messages", q, null)).get(0);

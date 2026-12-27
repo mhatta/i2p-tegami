@@ -7,7 +7,8 @@
 const $ = (id) => document.getElementById(id);
 /** About what fits in MAX_FRAGMENTS (3000) fragments once Base64-encoded and compressed. */
 const MAX_ATTACHMENTS = 18 * 1024 * 1024;
-const state = { token: null, status: null, identities: [], identity: null, contacts: [], current: null };
+const state = { token: null, status: null, identities: [], identity: null, contacts: [], current: null,
+  /** The message that the mail being written answers. */ answers: null };
 
 // ---- API
 
@@ -144,9 +145,10 @@ function wipe() {
   state.current = null;
   state.contacts = [];
   state.identities = [];
-  for (const i of ['m-subject', 'm-from', 'm-signer', 'm-to', 'm-date', 'm-atts', 'm-text', 'inbox-rows', 'sent-rows',
+  for (const i of ['m-subject', 'm-from', 'm-signer', 'm-to', 'm-cc', 'm-bcc', 'm-date', 'm-atts', 'm-text', 'inbox-rows', 'sent-rows',
     'contact-rows', 'contact-list', 'identity-list', 'mp-rows', 'mp-user', 'mp-new-for', 'mp-new-user', 'mp-new-pw',
-    'qr-name', 'qr', 'qr-address', 'unread', 'notice', 'identity', 'c-from', 'c-contact']) $(i).replaceChildren();
+    'qr-name', 'qr', 'qr-address', 'unread', 'notice', 'identity', 'c-from', 'c-contact',
+    'c-to-names', 'c-cc-names', 'c-bcc-names']) $(i).replaceChildren();
   $('mp-new').hidden = true;
   $('notice').hidden = true;
   for (const d of document.querySelectorAll('dialog[open]')) d.close();
@@ -353,13 +355,31 @@ async function loadContacts() {
     ...[...state.contacts].sort((a, b) => a.name.localeCompare(b.name)).map((c) =>
       // two contacts may have the same name
       el('option', { value: c.address + '@tegami', title: c.address }, c.name + ' (' + short(c.address) + ')')));
-  showRecipient();
+  showRecipients();
 }
 
-// the contact whose address is under To, if it is one
-function showRecipient() {
-  const to = $('compose-form').elements.to.value.trim().replace(/@tegami$/, '');
-  $('c-contact').value = nameOf(to) !== null ? to + '@tegami' : '';
+const FIELDS = ['to', 'cc', 'bcc'];
+/** The field a contact is added to: the one the cursor was in last. */
+let field = 'to';
+
+function addressesIn(name) {
+  return $('compose-form').elements[name].value.split(/[\s,;]+/).filter((a) => a);
+}
+
+/** Whose addresses they are, as far as the contacts say. */
+function showRecipients() {
+  for (const name of FIELDS) {
+    const names = addressesIn(name).map((a) => nameOf(a.toLowerCase().replace(/@tegami$/, '')));
+    $('c-' + name + '-names').textContent = names.some((n) => n !== null)
+      ? names.map((n) => n === null ? 'not in your contacts' : n).join(', ') : '';
+  }
+}
+
+function addRecipient(address) {
+  if (address && !addressesIn(field).includes(address)) {
+    $('compose-form').elements[field].value = [...addressesIn(field), address].join(', ');
+  }
+  showRecipients();
 }
 
 function renderContacts() {
@@ -409,7 +429,13 @@ async function openMessage(id) {
   $('m-signer-label').textContent = 'From header';
   $('m-signer').textContent = (m.from || '—') + (m.signer && m.from && !headerMatches(m.from, m.signer)
     ? '  ⚠ not the address that signed this mail' : '');
-  $('m-to').textContent = m.to || '';
+  // whom the sender says it went to
+  people('to', m.toAddresses, m.to || '—');
+  people('cc', m.ccAddresses, m.cc);
+  people('bcc', []);
+  const all = [...m.toAddresses, ...m.ccAddresses];
+  m.blind = !all.includes(state.identity);
+  $('m-blind').hidden = !m.blind;
   $('m-date').textContent = m.date || when(m.received);
   $('m-text').textContent = m.text;
   $('m-atts').replaceChildren(...m.attachments.map((a) => el('li', null,
@@ -417,8 +443,28 @@ async function openMessage(id) {
       '⬇ ' + a.name + ' (' + size(a.size) + ')'))));
   $('reply').hidden = false;
   $('reply').disabled = !m.signer;
+  $('reply-all').hidden = !m.signer || !all.some((a) => a !== state.identity && a !== m.signer);
   $('add-sender').hidden = !m.signer || !!nameOf(m.signer);
   api('POST', '/message/seen', { identity: state.identity, id, seen: true }).catch(() => {});
+}
+
+/** Fills To, Cc or Bcc of the message shown: addresses with their names, or the text if there are none. */
+function people(kind, addresses, text) {
+  const rows = addresses.map((a) => {
+    const r = typeof a === 'string' ? { address: a } : a;
+    return el('div', null, (nameOf(r.address) ? nameOf(r.address) + ' — ' : '') + r.address,
+      r.state ? el('span', { class: 'status-' + r.look }, '  ' + r.state) : null);
+  });
+  $('m-' + kind).replaceChildren(...rows);
+  if (!rows.length) $('m-' + kind).textContent = text || '';
+  if (kind !== 'to') $('m-' + kind).hidden = $('m-' + kind + '-label').hidden = !rows.length && !text;
+}
+
+/** How far the copy for one recipient got. */
+function stateOf(r) {
+  if (r.delivered) return 'delivered ' + when(r.delivered);
+  if (r.status === 'waiting') return r.due > Date.now() ? 'goes out ' + when(r.due) : 'waiting';
+  return r.status + (r.error ? ': ' + r.error : '');
 }
 
 async function openSent(id) {
@@ -431,7 +477,11 @@ async function openSent(id) {
   $('m-from').textContent = m.from ? (fromId ? fromId.name + ' — ' : '') + m.from : 'Anonymous';
   $('m-signer-label').textContent = 'Signed';
   $('m-signer').textContent = m.signed ? 'Yes' : 'No';
-  $('m-to').textContent = (nameOf(m.to) ? nameOf(m.to) + ' — ' : '') + m.to;
+  for (const kind of FIELDS) {
+    people(kind, m.recipients.filter((r) => r.kind === kind).map((r) =>
+      ({ address: r.address, state: stateOf(r), look: r.delivered ? 'delivered' : r.status })), kind === 'to' ? '—' : '');
+  }
+  $('m-blind').hidden = true;
   $('m-date').textContent = m.date || when(m.time);
   $('m-notkept').hidden = m.kept;
   $('m-text').textContent = m.kept ? m.text : '';
@@ -439,6 +489,7 @@ async function openSent(id) {
     el('button', { class: 'quiet', onclick: () => download('/sent/attachment' + q({ id, index: a.index }), a.name) },
       '⬇ ' + a.name + ' (' + size(a.size) + ')'))));
   $('reply').hidden = true;
+  $('reply-all').hidden = true;
   $('add-sender').hidden = true;
 }
 
@@ -541,26 +592,43 @@ async function showSent() {
     if (e.target.closest('button')) return;
     openSent(s.id);
   } },
-    el('td', { title: s.to }, nameOf(s.to) || short(s.to)),
+    el('td', { title: s.recipients.map((r) => r.address).join('\n') }, (nameOf(s.to) || short(s.to))
+      + (s.recipients.length > 1 ? ' + ' + (s.recipients.length - 1) : '')),
     el('td', null, s.subject || '(no subject)'),
     el('td', null, when(s.time)),
     el('td', { class: 'status-' + (s.delivered ? 'delivered' : s.status), title: s.error || '' },
-      s.delivered ? 'delivered ' + when(s.delivered) : s.status + (s.error ? ': ' + s.error : '')),
+      s.delivered ? 'delivered ' + when(s.delivered) : progress(s) + (s.error ? ': ' + s.error : '')),
     el('td', null, s.status === 'failed'
       ? el('button', { class: 'quiet', onclick: async () => { await api('POST', '/sent/retry', { id: s.id }); showSent(); } }, 'Send again')
       : null, ' ',
     el('button', { class: 'danger', onclick: async () => {
-      if (!confirm('Delete this copy?')) return;
+      if (!confirm(deleteQuestion(s))) return;
       await api('POST', '/sent/delete', { id: s.id });
       showSent();
     } }, 'Delete')))));
 }
 
+/** How far a mail got, counting the copies if there are several. */
+function progress(s) {
+  const n = s.recipients.length;
+  if (n === 1 || s.status === 'sent') return s.status;
+  const of = (status) => s.recipients.filter((r) => r.status === status).length;
+  return s.status === 'failed' ? of('failed') + ' of ' + n + ' failed' : 'sending, ' + of('sent') + ' of ' + n + ' sent';
+}
+
+function deleteQuestion(s) {
+  const waiting = (s.recipients || []).filter((r) => r.status === 'waiting').length;
+  return waiting ? 'Delete this mail? The copies for ' + waiting + ' of its recipients have not gone out yet, and will not.'
+    : 'Delete this copy?';
+}
+
 // ---- compose
 
-function compose(prefill) {
+function compose(prefill, answers) {
   const f = $('compose-form');
   f.reset();
+  state.answers = answers || null;
+  field = 'to';
   showError(f);
   $('c-from').value = state.identity || '';
   $('c-signed').checked = !!state.identity;
@@ -568,8 +636,28 @@ function compose(prefill) {
   if (prefill) {
     for (const [k, v] of Object.entries(prefill)) f.elements[k].value = v;
   }
-  showRecipient();
+  showCopies(!!(f.elements.cc.value || f.elements.bcc.value));
+  showRecipients();
   view('compose');
+}
+
+function showCopies(shown) {
+  $('c-copies').hidden = !shown;
+  $('c-more').hidden = shown;
+}
+
+function answer(all) {
+  const m = state.current;
+  if (all && m.blind && !confirm('This mail came to you as a blind copy. If you reply to all, the others learn that '
+    + 'you got it. Go on?')) return;
+  const others = (list) => list.filter((a) => a !== m.signer && a !== state.identity).map((a) => a + '@tegami');
+  const quoted = (m.text || '').split('\n').map((l) => '> ' + l).join('\n');
+  compose({
+    to: [m.signer + '@tegami', ...(all ? others(m.toAddresses) : [])].join(', '),
+    cc: (all ? others(m.ccAddresses) : []).join(', '),
+    subject: /^re:/i.test(m.subject || '') ? m.subject : 'Re: ' + (m.subject || ''),
+    text: '\n\n' + quoted,
+  }, { identity: state.identity, id: m.id });
 }
 
 function readFile(file) {
@@ -599,9 +687,11 @@ async function send(e) {
     for (const file of f.elements.files.files) {
       attachments.push({ name: file.name, type: file.type || 'application/octet-stream', data: await readFile(file) });
     }
+    if (!FIELDS.some((name) => addressesIn(name).length)) throw new Error('Whom is it for? Fill in To.');
     const identity = f.elements.identity.value || null;
     await api('POST', '/send', {
-      identity, to: f.elements.to.value.trim(), subject: f.elements.subject.value, text: f.elements.text.value,
+      identity, to: addressesIn('to'), cc: addressesIn('cc'), bcc: addressesIn('bcc'), answers: state.answers,
+      subject: f.elements.subject.value, text: f.elements.text.value,
       signed: !!identity && f.elements.signed.checked, attachments,
     });
     await showSent();
@@ -658,8 +748,13 @@ function wire() {
   $('c-cancel').addEventListener('click', () => showInbox());
   $('c-from').addEventListener('change', (e) => { $('c-signed').checked = !!e.target.value; $('c-signed').disabled = !e.target.value; });
   $('compose-form').addEventListener('submit', send);
-  $('compose-form').elements.to.addEventListener('input', showRecipient);
-  $('c-contact').addEventListener('change', (e) => { $('compose-form').elements.to.value = e.target.value; });
+  for (const name of FIELDS) {
+    const e = $('compose-form').elements[name];
+    e.addEventListener('input', showRecipients);
+    e.addEventListener('focus', () => { field = name; });
+  }
+  $('c-more').addEventListener('click', () => { showCopies(true); $('compose-form').elements.cc.focus(); });
+  $('c-contact').addEventListener('change', (e) => { addRecipient(e.target.value); e.target.value = ''; });
   $('check-btn').addEventListener('click', async () => {
     const b = $('check-btn');
     b.classList.remove('flash');
@@ -692,7 +787,7 @@ function wire() {
   $('back').addEventListener('click', () => (state.currentKind === 'sent' ? showSent() : showInbox()));
   $('delete').addEventListener('click', async () => {
     if (state.currentKind === 'sent') {
-      if (!confirm('Delete this copy?')) return;
+      if (!confirm(deleteQuestion(state.current))) return;
       await api('POST', '/sent/delete', { id: state.current.id });
       showSent();
       return;
@@ -752,15 +847,8 @@ function wire() {
       notice(err.message);
     }
   });
-  $('reply').addEventListener('click', () => {
-    const m = state.current;
-    const quoted = (m.text || '').split('\n').map((l) => '> ' + l).join('\n');
-    compose({
-      to: m.signer + '@tegami',
-      subject: /^re:/i.test(m.subject || '') ? m.subject : 'Re: ' + (m.subject || ''),
-      text: '\n\n' + quoted,
-    });
-  });
+  $('reply').addEventListener('click', () => answer(false));
+  $('reply-all').addEventListener('click', () => answer(true));
   $('add-sender').addEventListener('click', async () => {
     const m = state.current;
     // no name taken from the From header: anyone can write any name there

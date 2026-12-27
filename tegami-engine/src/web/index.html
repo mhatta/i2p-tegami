@@ -85,6 +85,7 @@
           <button id="back" class="quiet">← Back</button>
           <span class="spacer"></span>
           <button id="reply">Reply</button>
+          <button id="reply-all" class="quiet" hidden>Reply to all</button>
           <button id="add-sender" class="quiet">Add sender to contacts</button>
           <button id="delete" class="danger">Delete</button>
         </div>
@@ -93,8 +94,12 @@
           <dt>From</dt><dd id="m-from"></dd>
           <dt id="m-signer-label">From header</dt><dd id="m-signer"></dd>
           <dt>To</dt><dd id="m-to"></dd>
+          <dt id="m-cc-label">Cc</dt><dd id="m-cc"></dd>
+          <dt id="m-bcc-label">Bcc</dt><dd id="m-bcc"></dd>
           <dt>Date</dt><dd id="m-date"></dd>
         </dl>
+        <p id="m-blind" class="notice-box" hidden>This is a blind copy (Bcc): your address is not under To or Cc,
+          so the others do not know that you got it.</p>
         <ul id="m-atts" class="atts"></ul>
         <p id="m-notkept" class="muted" hidden>The content of this mail was not kept (see Settings).</p>
         <pre id="m-text" class="body"></pre>
@@ -112,10 +117,19 @@
         <form id="compose-form">
           <label>From <select name="identity" id="c-from"></select></label>
           <label class="check"><input type="checkbox" name="signed" id="c-signed" checked>
-            Sign (the recipient sees it is from you, and can reply privately)</label>
-          <label>To <input name="to" list="contact-list" required placeholder="tg1…@tegami" autocomplete="off"></label>
+            Sign (the recipients see it is from you, and can reply privately)</label>
+          <label>To <input name="to" list="contact-list" placeholder="tg1…@tegami, several with commas" autocomplete="off">
+            <span id="c-to-names" class="names"></span></label>
           <datalist id="contact-list"></datalist>
-          <label id="c-contact-row">or a contact <select id="c-contact"></select></label>
+          <p><button type="button" id="c-more" class="quiet">Cc and Bcc</button></p>
+          <div id="c-copies" hidden>
+            <label>Cc <input name="cc" autocomplete="off"><span id="c-cc-names" class="names"></span></label>
+            <label>Bcc <input name="bcc" autocomplete="off"><span id="c-bcc-names" class="names"></span></label>
+            <p class="muted">Everybody sees who is under To and Cc. Nobody is told of those under Bcc; their copies go
+              out up to 15 minutes later, so that the network cannot tell either. Until then keep Tegami running and
+              unlocked, or they go out the next time.</p>
+          </div>
+          <label id="c-contact-row">Add a contact <select id="c-contact"></select></label>
           <label>Subject <input name="subject" maxlength="500"></label>
           <label>Message <textarea name="text" rows="14"></textarea></label>
           <label>Attachments <input type="file" name="files" multiple></label>

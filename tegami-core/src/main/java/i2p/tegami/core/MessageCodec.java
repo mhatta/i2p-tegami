@@ -62,18 +62,16 @@ final class MessageCodec {
     static List<Fragment> encode(byte[] message, Bytes32 msid, Bytes32 recipient,
             CompositeSignature.PrivateKey signer, Bytes32 pairSecret, long pairFrom, ProtocolParams params,
             int maxFragments, SecureRandom random) throws MailException {
-        byte[] deflated = deflate(message);
-        // one the recipient would take for a compression bomb goes uncompressed
-        boolean bomb = message.length > FREE_SIZE && message.length > (long) deflated.length * MAX_RATIO;
-        int calg = deflated.length < message.length && !bomb ? Fragment.CALG_DEFLATE : Fragment.CALG_NONE;
-        byte[] all = calg == Fragment.CALG_DEFLATE ? deflated : message;
+        byte[] deflated = deflated(message);
+        int calg = deflated != null ? Fragment.CALG_DEFLATE : Fragment.CALG_NONE;
+        byte[] all = deflated != null ? deflated : message;
 
         int flags = signer == null ? 0
                 : MailHeader.FLAG_SIGNED | (pairSecret != null ? MailHeader.FLAG_PAIR : 0);
         int size = params.fragmentSize();
         int first = size - Fragment.FIXED_SIZE - MailHeader.sizeFor(flags);
         int rest = size - Fragment.FIXED_SIZE;
-        long nfr = all.length <= first ? 1 : 1 + ((long) all.length - first + rest - 1) / rest;
+        long nfr = count(all.length, flags, params);
         if (nfr > maxFragments) {
             throw new MessageTooLargeException(nfr, maxFragments);
         }
@@ -90,6 +88,35 @@ final class MessageCodec {
             off += n;
         }
         return out;
+    }
+
+    /** The compressed message, or {@code null} if it goes as it is. */
+    private static byte[] deflated(byte[] message) {
+        byte[] d = deflate(message);
+        // one the recipient would take for a compression bomb goes uncompressed
+        boolean bomb = message.length > FREE_SIZE && message.length > (long) d.length * MAX_RATIO;
+        return d.length < message.length && !bomb ? d : null;
+    }
+
+    private static long count(int length, int flags, ProtocolParams params) {
+        int rest = params.fragmentSize() - Fragment.FIXED_SIZE;
+        int first = rest - MailHeader.sizeFor(flags);
+        return length <= first ? 1 : 1 + ((long) length - first + rest - 1) / rest;
+    }
+
+    /**
+     * Into how many fragments {@link #encode} would cut a message. It is not
+     * compressed to find out if it fits {@code enough} as it is; the number is
+     * then an upper bound.
+     */
+    static long fragments(byte[] message, boolean signed, ProtocolParams params, int enough) {
+        int flags = signed ? MailHeader.FLAG_SIGNED | MailHeader.FLAG_PAIR : 0;
+        long n = count(message.length, flags, params);
+        if (n <= enough) {
+            return n;
+        }
+        byte[] d = deflated(message);
+        return d == null ? n : count(d.length, flags, params);
     }
 
     /** A message put back together, with the sender information of fragment 0. */

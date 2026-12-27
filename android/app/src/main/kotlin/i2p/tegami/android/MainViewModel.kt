@@ -33,6 +33,7 @@ import i2p.tegami.client.ClientException
 import i2p.tegami.client.ContactEntry
 import i2p.tegami.client.MessageSummary
 import i2p.tegami.client.Mime
+import i2p.tegami.client.Recipients
 import i2p.tegami.client.RelayMode
 import i2p.tegami.client.SentMail
 import i2p.tegami.client.Settings
@@ -58,8 +59,22 @@ data class Mine(val name: String, val address: String, val published: Boolean) {
 /** A mail as the inbox and the mail screen show it. */
 data class Mail(val summary: MessageSummary, val sender: Sender)
 
-/** An opened mail. */
-class OpenMail(val mail: Mail, val text: String, val attachments: List<Mime.AttachmentInfo>)
+/**
+ * An opened mail.
+ *
+ * @property to the addresses under To, as the sender wrote them, and [cc] those under Cc
+ * @property blind whether they do not name the one it was sent to: then it is a blind copy
+ */
+class OpenMail(
+    val mail: Mail,
+    val text: String,
+    val attachments: List<Mime.AttachmentInfo>,
+    val to: List<String>,
+    val cc: List<String>,
+    val blind: Boolean,
+) {
+    fun of(again: Mail) = OpenMail(again, text, attachments, to, cc, blind)
+}
 
 /** Something to tell the user that went wrong. */
 sealed interface Problem {
@@ -101,11 +116,15 @@ sealed interface Place {
     data object Licences : Place
 
     /** Reading a QR code: the recipient of the draft, or a new contact, whose [name] may be typed already. */
-    data class Scan(val forDraft: Boolean, val name: String = "") : Place
+    data class Scan(val forDraft: Boolean, val name: String = "", val kind: SentMail.Kind = SentMail.Kind.TO) : Place
 }
 
-/** A sent mail and the name of the contact it went to, or null. */
-data class Outgoing(val mail: SentMail, val name: String?)
+/** A sent mail and the names of those it went to, as far as they are known, by address. */
+data class Outgoing(val mail: SentMail, val names: Map<String, String>) {
+    /** The first of them; how many more there are says [more]. */
+    val name: String? get() = names[mail.to()]
+    val more: Int get() = mail.recipients.size - 1
+}
 
 /** An opened sent mail; [text] is null if its content was not kept. */
 class OpenSent(val id: String, val text: String?, val attachments: List<Mime.AttachmentInfo>)
@@ -115,6 +134,8 @@ class OpenSent(val id: String, val text: String?, val attachments: List<Mime.Att
  * for the attachments, of which only the names are.
  *
  * @property from the address it goes out from, if it is signed
+ * @property to one address or several with commas, as [cc] and [bcc]
+ * @property answers the received mail it answers, by the address that received it and its ID
  * @property lost the names of attachments that are gone since the app was closed
  */
 data class Draft(
@@ -125,12 +146,40 @@ data class Draft(
     val signed: Boolean = true,
     val attachments: List<Mime.Attachment> = emptyList(),
     val lost: List<String> = emptyList(),
+    val cc: String = "",
+    val bcc: String = "",
+    val answers: Pair<String, String>? = null,
 ) {
+    /** What the user typed under a header. */
+    fun typed(kind: SentMail.Kind) = when (kind) {
+        SentMail.Kind.TO -> to
+        SentMail.Kind.CC -> cc
+        SentMail.Kind.BCC -> bcc
+    }
+
+    fun typed(kind: SentMail.Kind, addresses: String) = when (kind) {
+        SentMail.Kind.TO -> copy(to = addresses)
+        SentMail.Kind.CC -> copy(cc = addresses)
+        SentMail.Kind.BCC -> copy(bcc = addresses)
+    }
+
+    fun addresses(kind: SentMail.Kind) = typed(kind).split(',', ';', ' ').map { it.trim() }.filter { it.isNotEmpty() }
+
+    /** With one more address, given without the domain, unless it is there. */
+    fun plus(kind: SentMail.Kind, address: String): Draft {
+        val there = addresses(kind)
+        val new = "$address@tegami"
+        return if (new in there) this else typed(kind, (there + new).joinToString(","))
+    }
+
+    val hasRecipient: Boolean get() = SentMail.Kind.entries.any { addresses(it).isNotEmpty() }
+
     val isBlank: Boolean
-        get() = to.isBlank() && subject.isBlank() && text.isBlank() && attachments.isEmpty() && lost.isEmpty()
+        get() = !hasRecipient && subject.isBlank() && text.isBlank() && attachments.isEmpty() && lost.isEmpty()
 
     fun toDocument(): Map<String, Any> = mapOf(
-        "from" to from, "to" to to, "subject" to subject, "text" to text, "signed" to signed,
+        "from" to from, "to" to to, "cc" to cc, "bcc" to bcc,
+        "answers" to listOfNotNull(answers?.first, answers?.second), "subject" to subject, "text" to text, "signed" to signed,
         "attachments" to lost + attachments.map { it.name },
     )
 
@@ -141,6 +190,8 @@ data class Draft(
             return Draft(
                 s("from"), s("to"), s("subject"), s("text"), d["signed"] != false,
                 lost = (d["attachments"] as? List<*>).orEmpty().filterIsInstance<String>(),
+                cc = s("cc"), bcc = s("bcc"),
+                answers = (d["answers"] as? List<*>).orEmpty().filterIsInstance<String>().let { if (it.size == 2) it[0] to it[1] else null },
             )
         }
     }
@@ -334,7 +385,7 @@ class MainViewModel(
                     ids, address, contacts,
                     address?.let { a -> client.messages(a).map { Mail(it, Sender.of(it.from(), it.signer(), known)) } }.orEmpty(),
                     if (at == Place.Sent || at is Place.SentMessage) {
-                        client.sent().map { m -> Outgoing(m, known.find { it.address == m.to() }?.name) }
+                        client.sent().map { m -> Outgoing(m, names(m.recipients.map { it.address }, known)) }
                     } else {
                         null
                     },
@@ -548,7 +599,9 @@ class MainViewModel(
         act {
             val p = Mime.parse(client.message(address, id).message())
             client.setSeen(address, id, true)
-            open = OpenMail(mail, p.text().orEmpty(), p.attachments())
+            val to = Mime.addresses(p.to())
+            val cc = Mime.addresses(p.cc())
+            open = OpenMail(mail, p.text().orEmpty(), p.attachments(), to, cc, blind = address !in to && address !in cc)
         }
     }
 
@@ -568,7 +621,7 @@ class MainViewModel(
         after = {
             back()
             open = open?.let { o ->
-                mails?.find { it.summary.id() == o.mail.summary.id() }?.let { OpenMail(it, o.text, o.attachments) } ?: o
+                mails?.find { it.summary.id() == o.mail.summary.id() }?.let { o.of(it) } ?: o
             }
         },
     ) { client.putContact(name, address) }
@@ -577,7 +630,7 @@ class MainViewModel(
     fun scanned(address: String) {
         val at = place as? Place.Scan ?: return // read twice
         if (at.forDraft) {
-            draft = draft?.copy(to = "$address@tegami")
+            draft = draft?.plus(at.kind, address)
             back()
         } else {
             val name = contacts.find { it.address == address }?.name ?: at.name
@@ -602,9 +655,25 @@ class MainViewModel(
         start(Draft(current ?: return, to = "$address@tegami"))
     }
 
-    /** Answers the open mail, if it says who wrote it; [quote] introduces its text. */
-    fun reply(quote: String) {
+    /** The others that the open mail names under To and Cc. */
+    fun others(o: OpenMail): List<String> {
+        val sender = o.mail.summary.signer()
+        return (o.to + o.cc).distinct().filter { it != current && it != sender }
+    }
+
+    /** The names of addresses, as far as the contacts and the user's own say. */
+    fun names(addresses: List<String>) = names(addresses, contacts + identities.orEmpty().map { ContactEntry(it.name, it.address) })
+
+    private fun names(addresses: List<String>, known: List<ContactEntry>) =
+        addresses.mapNotNull { a -> known.find { it.address == a }?.let { a to it.name } }.toMap()
+
+    /**
+     * Answers the open mail, if it says who wrote it; [quote] introduces its
+     * text. With [all], also those that it names.
+     */
+    fun reply(quote: String, all: Boolean = false) {
         val o = open ?: return
+        val others = if (all) others(o) else emptyList()
         val to = when (val s = o.mail.sender) {
             is Sender.Known -> s.address
             is Sender.Unknown -> s.address
@@ -614,7 +683,9 @@ class MainViewModel(
         start(
             Draft(
                 current ?: return,
-                to = "$to@tegami",
+                to = (listOf(to) + others.filter { it in o.to }).joinToString(",") { "$it@tegami" },
+                cc = others.filter { it !in o.to }.joinToString(",") { "$it@tegami" },
+                answers = current?.let { it to o.mail.summary.id() },
                 subject = if (subject.startsWith("re:", ignoreCase = true)) subject else "Re: $subject",
                 text = "\n\n" + quote + "\n" + LongText.beginning(o.text).trimEnd().lines().joinToString("\n") { "> $it" },
             ),
@@ -695,7 +766,12 @@ class MainViewModel(
                 go(Place.Sent)
             },
         ) {
-            client.send(if (d.signed) d.from else null, d.to.trim(), d.subject.trim(), d.text, d.attachments, d.signed)
+            client.send(
+                if (d.signed) d.from else null,
+                Recipients(d.addresses(SentMail.Kind.TO), d.addresses(SentMail.Kind.CC), d.addresses(SentMail.Kind.BCC)),
+                d.subject.trim(), d.text, d.attachments, d.signed,
+                d.answers?.let { TegamiClient.Answered(it.first, it.second) },
+            )
         }
     }
 

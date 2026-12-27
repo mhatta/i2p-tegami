@@ -235,7 +235,7 @@ class EngineTest {
                 "text", "Thanks", "signed", true));
         assertTrue(s.runUntil(() -> "sent".equals(list(ok(b, "GET", "/sent", null, null)).get(0).get("status")),
                 3_600_000));
-        assertEquals(true, list(ok(b, "GET", "/sent", null, null)).get(0).get("privateMailbox"));
+        assertEquals(true, list(list(ok(b, "GET", "/sent", null, null)).get(0).get("recipients")).get(0).get("privateMailbox"));
         ok(a, "POST", "/check", null, body());
         String qa = "identity=" + aliceAddr;
         assertTrue(s.runUntil(() -> !list(ok(a, "GET", "/messages", qa, null)).isEmpty(), 3_600_000));
@@ -420,6 +420,7 @@ class EngineTest {
         smtp.say("From: Someone Else <tg1other@tegami>\r\nSubject: x\r\n\r\nno\r\n.").expect("554");
         smtp.say("MAIL FROM:<" + alice + "@tegami>").expect("250");
         smtp.say("RCPT TO:<" + bob + "@tegami>").expect("250");
+        smtp.say("RCPT TO:<" + alice + "@tegami>").expect("250"); // which the headers do not name
         smtp.say("DATA").expect("354");
         smtp.say("From: Alice <" + alice + "@tegami>\r\nTo: " + bob + "@tegami\r\n"
                 + "Subject: =?UTF-8?B?UmU6IOOBpuOBmeOBqA==?=\r\n =?UTF-8?Q?=E3=81=AE?= via SMTP\r\n"
@@ -437,6 +438,7 @@ class EngineTest {
         assertTrue(sent.say("3 SELECT Sent").until("3 ").contains("* 1 EXISTS"));
         String record = sent.say("4 FETCH 1 (BODY[])").until("4 ");
         assertTrue(record.contains("keeps only the record") && record.contains("Subject: =?UTF-8?B?"), record);
+        assertTrue(record.contains("To: " + bob + "@tegami") && record.contains("Bcc: " + alice + "@tegami"), record);
         sent.say("5 LOGOUT").until("5 ");
 
         ok(b, "POST", "/check", null, body());
@@ -454,6 +456,7 @@ class EngineTest {
         assertEquals("Re: てすとの via SMTP", list(ok(b, "GET", "/messages", qb, null)).get(0).get("subject"));
         assertTrue(body.contains("X-Tegami-Signature: valid; signer=" + alice + "@tegami"), body);
         assertFalse(body.contains("User-Agent"), "the mail program's headers did not travel");
+        assertFalse(body.contains("Bcc"), body);
         assertTrue(imap.say("5 UID MOVE 1 Trash").until("5 ").contains("5 OK"));
         assertEquals(1, list(ok(b, "GET", "/messages", qb, null)).size(), "still on this computer, in Trash");
         assertTrue(imap.say("6 SELECT Trash").until("6 ").contains("* 1 EXISTS"));

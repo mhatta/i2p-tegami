@@ -117,7 +117,7 @@ class TegamiClientTest {
         String id = a.send(alice, bob + "@tegami", "手紙", "こんにちは",
                 List.of(new Mime.Attachment("x.bin", null, new byte[] {1, 2, 3})), true);
         assertEquals(SentMail.State.SENDING, a.sent(id).state());
-        assertNull(a.sent(id).fragments());
+        assertNull(a.sent(id).recipients().get(0).fragments());
         refused(Reason.BUSY, () -> a.retry(id));
         refused(Reason.BUSY, () -> a.deleteIdentity(alice, utf8("correct horse")));
         assertTrue(s.runUntil(() -> state(a, id) == SentMail.State.SENT, 3_600_000), () -> error(a, id));

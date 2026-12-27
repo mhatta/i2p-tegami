@@ -24,6 +24,7 @@ import java.io.UncheckedIOException;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -240,6 +241,30 @@ public final class MailClient implements AutoCloseable {
     }
 
     // ---- sending
+
+    /**
+     * Whether a message fits the mailboxes of all it is for, before any of
+     * them gets it: {@link #send} would refuse it to one after the others had it.
+     *
+     * @throws MessageTooLargeException if not, for the first that it does not fit
+     */
+    public void checkSize(Identity from, Collection<Address> to, byte[] message, boolean signed)
+            throws MessageTooLargeException {
+        int least = Integer.MAX_VALUE;
+        long now = scheduler.now();
+        synchronized (this) {
+            for (Address a : to) {
+                Contact c = signed ? account(from).contacts.get(a) : null;
+                least = Math.min(least, c != null && c.usesPrivateMailbox(config, now) ? params.maxFragments()
+                        : params.pubMaxFragments());
+            }
+        }
+        byte[] filtered = HeaderFilter.outgoing(message, Bytes32.random(random), now, signed);
+        long needed = MessageCodec.fragments(filtered, signed, params, least);
+        if (needed > least) {
+            throw new MessageTooLargeException(needed, least);
+        }
+    }
 
     /**
      * Sends a mail.

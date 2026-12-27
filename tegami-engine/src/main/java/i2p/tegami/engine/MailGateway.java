@@ -36,8 +36,10 @@ import java.util.Set;
 import i2p.tegami.client.ClientException;
 import i2p.tegami.client.MessageSummary;
 import i2p.tegami.client.Mime;
+import i2p.tegami.client.Recipients;
 import i2p.tegami.client.SentMail;
 import i2p.tegami.crypto.Address;
+import i2p.tegami.crypto.Bytes;
 import i2p.tegami.crypto.InvalidAddressException;
 import i2p.tegami.mailserver.MailBackend;
 
@@ -124,7 +126,8 @@ final class MailGateway implements MailBackend {
          * Sends what a mail program gives: signed by this identity when the
          * From header names its address, anonymous when there is no From.
          * Another address in From is refused, so that a mail program set up
-         * for one identity cannot send as another.
+         * for one identity cannot send as another. If it cannot go to one of
+         * the recipients, it goes to none.
          */
         @Override
         public void send(List<String> recipients, byte[] message) throws MailException {
@@ -143,9 +146,8 @@ final class MailGateway implements MailBackend {
             // for the record of sent mail, which is read as plain text
             String subject = Mime.decodeHeader(h.get("subject"));
             try {
-                for (String r : recipients) {
-                    engine.client().sendMessage(anonymous ? null : address, address, r, message, subject, !anonymous);
-                }
+                engine.client().sendMessage(anonymous ? null : address, address, Recipients.of(recipients, message),
+                        message, subject, !anonymous);
             } catch (IOException | RuntimeException e) {
                 throw failed(e);
             }
@@ -289,21 +291,36 @@ final class MailGateway implements MailBackend {
             }
         }
 
-        /** A sent mail as it was sent, or its headers alone when its content was not kept. */
+        /**
+         * A sent mail as it was sent, or its headers alone when its content was
+         * not kept; with the blind copies, which only the sender may see.
+         */
         private byte[] sentContent(String id) throws IOException {
             byte[] message = engine.client().sentContent(id);
-            if (message != null) {
-                return message;
-            }
             SentMail r = engine.client().sent(id);
+            if (message != null) {
+                String bcc = headers(message).containsKey("bcc") ? "" : header(r, "Bcc", SentMail.Kind.BCC);
+                return Bytes.concat(bcc.getBytes(StandardCharsets.US_ASCII), message);
+            }
             String subject = r.subject() == null ? "" : Mime.encodeHeader(r.subject());
             String text = "From: " + (r.from() == null ? "(anonymous)" : r.from() + "@tegami") + "\r\n"
-                    + "To: " + r.to() + "@tegami\r\n"
+                    + header(r, "To", SentMail.Kind.TO) + header(r, "Cc", SentMail.Kind.CC)
+                    + header(r, "Bcc", SentMail.Kind.BCC)
                     + "Subject: " + subject + "\r\n"
                     + "Date: " + DATE.format(Instant.ofEpochMilli(r.time())) + "\r\n"
                     + "Content-Type: text/plain; charset=utf-8\r\n\r\n"
                     + "(Tegami keeps only the record of this mail, as set in its settings.)\r\n";
             return text.getBytes(StandardCharsets.UTF_8);
+        }
+
+        private String header(SentMail r, String name, SentMail.Kind kind) {
+            List<String> all = new ArrayList<>();
+            for (SentMail.Recipient x : r.recipients()) {
+                if (x.kind() == kind) {
+                    all.add(x.address() + "@" + Address.MAIL_DOMAIN);
+                }
+            }
+            return all.isEmpty() ? "" : name + ": " + String.join(",\r\n ", all) + "\r\n";
         }
 
         @Override

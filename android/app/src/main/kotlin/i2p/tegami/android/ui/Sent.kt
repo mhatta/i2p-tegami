@@ -88,7 +88,7 @@ private fun Row(o: Outgoing, onClick: () -> Unit) {
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
-                o.name ?: shortAddress(o.mail.to), Modifier.weight(1f),
+                (o.name ?: shortAddress(o.mail.to())) + if (o.more > 0) " + ${o.more}" else "", Modifier.weight(1f),
                 style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             Text(
@@ -106,17 +106,34 @@ private fun Row(o: Outgoing, onClick: () -> Unit) {
 @Composable
 private fun subject(m: SentMail) = m.subject?.takeIf { it.isNotBlank() } ?: stringResource(R.string.no_subject)
 
-/** How far it got. */
+/** How far it got, and with several recipients to how many of them. */
 @Composable
 private fun State(m: SentMail) {
+    val all = m.recipients.size
+    val part = when {
+        all == 1 -> ""
+        m.state() == SentMail.State.SENDING -> " (${m.count(SentMail.State.SENT)}/$all)"
+        m.state() == SentMail.State.FAILED -> " (${m.count(SentMail.State.FAILED)}/$all)"
+        else -> ""
+    }
+    State(m.state(), null, m.error(), m.delivered(), m.watched(), part)
+}
+
+@Composable
+private fun State(r: SentMail.Recipient) = State(r.state, r.due, r.error, r.delivered, r.watched, "")
+
+@Composable
+private fun State(state: SentMail.State, due: Long?, error: String?, delivered: Long?, watched: Boolean, part: String) {
     val c = MaterialTheme.colorScheme
-    val (text, color) = when {
-        m.state == SentMail.State.SENDING -> stringResource(R.string.state_sending) to c.onSurfaceVariant
-        m.state == SentMail.State.FAILED -> stringResource(R.string.state_failed, m.error.orEmpty()) to c.error
-        m.delivered != null -> stringResource(R.string.state_delivered) to c.tertiary
-        m.watched -> stringResource(R.string.state_waiting) to c.onSurfaceVariant
+    val (said, color) = when {
+        due != null && due > System.currentTimeMillis() -> stringResource(R.string.state_due, listTime(due)) to c.onSurfaceVariant
+        state == SentMail.State.SENDING || state == SentMail.State.WAITING -> stringResource(R.string.state_sending) to c.onSurfaceVariant
+        state == SentMail.State.FAILED -> stringResource(R.string.state_failed, error.orEmpty()) to c.error
+        delivered != null -> stringResource(R.string.state_delivered) to c.tertiary
+        watched -> stringResource(R.string.state_waiting) to c.onSurfaceVariant
         else -> stringResource(R.string.state_sent) to c.onSurfaceVariant
     }
+    val text = said + part
     Text(text, color = color, style = MaterialTheme.typography.bodyMedium)
 }
 
@@ -129,7 +146,7 @@ fun SentMessageScreen(model: MainViewModel, id: String) {
     Scaffold(
         topBar = {
             BackBar(stringResource(R.string.sent), { model.back() }) {
-                IconButton({ deleting = true }, enabled = o != null && o.mail.state != SentMail.State.SENDING) {
+                IconButton({ deleting = true }, enabled = o != null && o.mail.count(SentMail.State.SENDING) == 0) {
                     Icon(painterResource(R.drawable.ic_delete), stringResource(R.string.delete))
                 }
             }
@@ -150,12 +167,25 @@ fun SentMessageScreen(model: MainViewModel, id: String) {
                 style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
             )
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(stringResource(R.string.sent_to, o.name ?: stringResource(R.string.unknown_sender)), fontWeight = FontWeight.Bold)
-                SelectionContainer {
+                m.recipients.forEach { r ->
+                    val name = o.names[r.address] ?: stringResource(R.string.unknown_sender)
                     Text(
-                        m.to + "@tegami", fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
+                        when (r.kind) {
+                            SentMail.Kind.TO -> stringResource(R.string.sent_to, name)
+                            SentMail.Kind.CC -> stringResource(R.string.cc) + ": " + name
+                            SentMail.Kind.BCC -> stringResource(R.string.bcc) + ": " + name
+                        },
+                        fontWeight = FontWeight.Bold,
                     )
+                    SelectionContainer {
+                        Text(
+                            r.address + "@tegami", fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    if (o.more > 0) {
+                        State(r)
+                    }
                 }
                 val from = if (m.from == null) {
                     stringResource(R.string.anonymous)
@@ -166,9 +196,11 @@ fun SentMessageScreen(model: MainViewModel, id: String) {
                     context, m.time, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_ALL,
                 )
                 Quiet(stringResource(R.string.from_at, from, time))
-                State(m)
+                if (o.more == 0) {
+                    State(m)
+                }
             }
-            if (m.state == SentMail.State.FAILED && m.kept) {
+            if (m.state() == SentMail.State.FAILED && m.kept) {
                 OutlinedButton({ model.sendAgain(id) }, enabled = !model.working) { Text(stringResource(R.string.send_again)) }
             }
             if (content != null) {
@@ -185,7 +217,8 @@ fun SentMessageScreen(model: MainViewModel, id: String) {
     }
     if (deleting) {
         Ask(
-            stringResource(R.string.delete_title), stringResource(R.string.delete_sent_text),
+            stringResource(R.string.delete_title),
+            stringResource(if ((o?.mail?.count(SentMail.State.WAITING) ?: 0) > 0) R.string.delete_waiting_text else R.string.delete_sent_text),
             stringResource(R.string.delete), stringResource(R.string.cancel),
             { deleting = false; model.deleteSent(id) }, { deleting = false }, bad = true,
         )
