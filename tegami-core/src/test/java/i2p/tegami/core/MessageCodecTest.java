@@ -50,7 +50,7 @@ class MessageCodecTest {
     }
 
     List<Fragment> encode(byte[] msg, CompositeSignature.PrivateKey signer, Bytes32 pair) throws Exception {
-        return MessageCodec.encode(msg, Bytes32.random(R), me, signer, pair, 12345, P, P.maxFragments(), R);
+        return MessageCodec.encode(msg, Bytes32.random(R), me, signer, signer == null ? null : new byte[32], pair, 12345, P, P.maxFragments(), R);
     }
 
     @Test
@@ -92,7 +92,7 @@ class MessageCodecTest {
     @Test
     void tooManyFragmentsForTheMailbox() {
         MailException e = assertThrows(MailException.class, () -> MessageCodec.encode(random(200_000),
-                Bytes32.random(R), me, null, null, 0, P, P.pubMaxFragments(), R));
+                Bytes32.random(R), me, null, null, null, 0, P, P.pubMaxFragments(), R));
         assertTrue(e.getMessage().contains("at most 16"), e.getMessage());
     }
 

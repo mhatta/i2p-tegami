@@ -32,7 +32,8 @@ import i2p.tegami.protocol.MalformedPacketException;
  * A received mail as kept on the device: the RFC 5322 bytes after
  * {@link HeaderFilter#incoming}, so that IMAP can show it as is (spec 10.3).
  *
- * @param signer the address proved by the signature, or {@code null} for anonymous mail
+ * @param signer the address proved by the signature, or {@code null} for anonymous mail;
+ *               of version 1 ({@link Address#isOld}) in mail received until 0.3.0
  */
 public record ReceivedMessage(Bytes32 msid, long received, Address signer, byte[] message) {
     private static final byte[] MAGIC = {'T', 'G', 'm', 'l'};
@@ -67,7 +68,7 @@ public record ReceivedMessage(Bytes32 msid, long received, Address signer, byte[
         byte[] s = r.bytes(r.length16("signer", 0xFF), "signer");
         Address signer;
         try {
-            signer = s.length == 0 ? null : Address.parse(new String(s, StandardCharsets.US_ASCII));
+            signer = s.length == 0 ? null : Address.parseAny(new String(s, StandardCharsets.US_ASCII));
         } catch (InvalidAddressException e) {
             throw new MalformedPacketException("bad signer address");
         }

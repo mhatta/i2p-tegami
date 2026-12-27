@@ -10,7 +10,9 @@ Inputs: `input(name, n) = SHAKE256("tegami/testvector/v1/" ‖ name)[0:n]`. ML-D
 
 | label | H(label, 616263) |
 | --- | --- |
-| `tegami/addr/v1` | `9be9499869a001aeff7bc8af59182008a9dc4b3e0ed79c3d8955b35a9e856129` |
+| `tegami/skey/v2` | `a348f0006033134f8690b7ffd0eee7c1094e76d507093ca4c78924ec92f5982b` |
+| `tegami/rkey/v2` | `8c525de9f3006489209770114b619d9cf1d8b4c099823c8dffa952b18aafcc34` |
+| `tegami/addr/v2` | `d4de971be77b11e65c2b0d192360caa107b0b6322c01bf9af6110d3afceda8d4` |
 | `tegami/chk/v1` | `04ec1d54f25166ccacfa73c473da994e78e28fea1d5f8b5a205f42a9332783fc` |
 | `tegami/bundle/v1` | `72905f346995d9d5143bb2979cf58e1699420c1e263f666233dfd3724c221413` |
 | `tegami/kemid/v1` | `b2aff0bb54e2b520931377e57de6737a1c4bc7a1511aeed343f4c6775dd36c67` |
@@ -31,7 +33,7 @@ Inputs: `input(name, n) = SHAKE256("tegami/testvector/v1/" ‖ name)[0:n]`. ML-D
 
 ## Address (4.2)
 
-Signing key seeds → `AH`, `CHK`, address.
+Signing key seeds and reserve key seed → `RH`, `AH`, `CHK`, address.
 
 **alice**
 
@@ -41,9 +43,12 @@ Signing key seeds → `AH`, `CHK`, address.
 | ML-DSA-65 seed (ξ) | `a33510933fbbcfe2a507335b983645d8e15de3d6cdea0f20f8b79aa1d8ff5f14` |
 | `SIGPK_ED` | `d61f1a72b73400e256a2dcd11de17aacd441219cbd23982927a7115555622491` |
 | `SIGPK_MLDSA` (1,952 B) | SHA-256 `445cae465ccb2445129f82d0b2db29fc8964a5507cca4fa0cf90d31cf5bbdcff` |
-| `AH` | `a00dc5b3a2e6ea22be65b0c06bc6c8b6d472c12cacafec5274d7aa59450a6e7a` |
-| `CHK` | `c872b2f9` |
-| address | `tg1agqa3rntultouiv6mwyma26gzc3ni4wbfswk73csotl2uwkfbjxhvsdswl4q` |
+| reserve key seed | `5bdff06e94072ae95f84de83e80bd2e247d2d4c2f9b89c6116b01942c3a8fb87` |
+| `RPK` | `e96cfad8a782f202fb61aa3c911901e0e85dd26df76c4b4b298a3f226dc5daf605a8b26cc177bdff37117c99325fcbda` |
+| `RH` | `af5a2466428bd8bb728db3e81db7059df9f2ab0f6f48e18d54aaedca484c73c7` |
+| `AH` | `d0cc6ee4f0537d310766b03d2b7a8eeb45ea64d8853bced685afd4d093963bdd` |
+| `CHK` | `a9b2eeb3` |
+| address | `tg1alimy3xe6bjx2mihm2yd2k32r3vul2te3cctxtwwqwx5juetsy553kns52zq` |
 
 **bob**
 
@@ -53,22 +58,26 @@ Signing key seeds → `AH`, `CHK`, address.
 | ML-DSA-65 seed (ξ) | `4b56408e95e906c9464d230cee01dcd6b4fdb9cf17505ad5913604ecac1ac1f7` |
 | `SIGPK_ED` | `76ba0975e1e8becb07c654b9f612bfd022a72695c0d801244a857f1e6ed05b9a` |
 | `SIGPK_MLDSA` (1,952 B) | SHA-256 `be0b8f3b22eb232a86fd201bbb8e76dbe87e5bf85380a3e59e9bb21f39dc03b2` |
-| `AH` | `34473f8f2a98b96e692bf2d5830c5140b15d6634def894ba82b1c0511e86742d` |
-| `CHK` | `b0299b90` |
-| address | `tg1ae2eop4pfkmls3tjfpznlaymkfalcxlggtpprff2qky4aui6qz2c3mbjtoia` |
+| reserve key seed | `7d09963b06202833238dbf5a0a398c3b2b5be84ff38f4f2c7a7bc03f46858471` |
+| `RPK` | `9991a0d17e2aeca006fefede6db816c00cdd432d058d59f34e5290ba2aad3b52dd477666407934cfc618b2fbfb6a2221` |
+| `RH` | `15ac144e3140240f5050aae7e52319b84c19785cf0422bfa8f482cc0d316d3a3` |
+| `AH` | `85b5fae79e0f59796f8756d8e7681a14572f50d7d695c59d2af24966b56f4925` |
+| `CHK` | `ec151658` |
+| address | `tg1akc3l6xhtyhvs6lpq5lnrz3idikfol2q27ljlrm5flzeszvvn5esl3avczma` |
 
-Accepted after normalisation (trim, lower case, optional `@tegami`): `TG1AGQA3RNTULTOUIV6MWYMA26GZC3NI4WBFSWK73CSOTL2UWKFBJXHVSDSWL4Q`.
+Accepted after normalisation (trim, lower case, optional `@tegami`): `TG1ALIMY3XE6BJX2MIHM2YD2K32R3VUL2TE3CCTXTWWQWX5JUETSY553KNS52ZQ`.
 
 Rejected:
 
 | input | reason |
 | --- | --- |
-| `tg1agqa3rntultouiv6mwyma26gzc3ni4wbfswk73csotl2uwkfbjxhvsdswl4a` | checksum mismatch |
-| `tg1akqa3rntultouiv6mwyma26gzc3ni4wbfswk73csotl2uwkfbjxhvahv5ayq` | unsupported version 0x02 |
-| `tg2agqa3rntultouiv6mwyma26gzc3ni4wbfswk73csotl2uwkfbjxhvsdswl4q` | wrong prefix |
-| `tg1agqa3rntultouiv6mwyma26gzc3ni4wbfswk73csotl2uwkfbjxhvsdswl4` | wrong length |
-| `tg1agqa3rntultouiv6mwyma26gzc3ni4wbfswk73csotl2uwkfbjxhvsdswl41` | not Base32 |
-| `tg1agqa3rntultouiv6mwyma26gzc3ni4wbfswk73csotl2uwkfbjxhvsdswl4b` | non-zero padding bits |
+| `tg1alimy3xe6bjx2mihm2yd2k32r3vul2te3cctxtwwqwx5juetsy553kns52za` | checksum mismatch |
+| `tg1apimy3xe6bjx2mihm2yd2k32r3vul2te3cctxtwwqwx5juetsy5534dzfc2a` | unsupported version 0x03 |
+| `tg1agqa3rntultouiv6mwyma26gzc3ni4wbfswk73csotl2uwkfbjxhvsdswl4q` | version 0x01, used until 0.3.0 |
+| `tg2alimy3xe6bjx2mihm2yd2k32r3vul2te3cctxtwwqwx5juetsy553kns52zq` | wrong prefix |
+| `tg1alimy3xe6bjx2mihm2yd2k32r3vul2te3cctxtwwqwx5juetsy553kns52z` | wrong length |
+| `tg1alimy3xe6bjx2mihm2yd2k32r3vul2te3cctxtwwqwx5juetsy553kns52z1` | not Base32 |
+| `tg1alimy3xe6bjx2mihm2yd2k32r3vul2te3cctxtwwqwx5juetsy553kns52zb` | non-zero padding bits |
 
 ## Composite signature (5.3)
 

@@ -62,6 +62,8 @@ public final class Fixtures {
     public final SecureRandom random = new SecureRandom();
     public final CompositeSignature.PrivateKey alice = CompositeSignature.generate(random);
     public final CompositeSignature.PrivateKey bob = CompositeSignature.generate(random);
+    public final byte[] aliceRh = Bytes32.random(random).bytes();
+    public final byte[] bobRh = Bytes32.random(random).bytes();
     public final XWing.KeyPair bobKem = XWing.generateKeyPair(random);
     public final Node node1 = new Node(random);
     public final Node node2 = new Node(random);
@@ -84,16 +86,16 @@ public final class Fixtures {
     }
 
     public Bytes32 bobAh() {
-        return Bytes32.of(Address.of(bob.publicKey()).hash());
+        return Bytes32.of(Address.of(bob.publicKey(), bobRh).hash());
     }
 
     public KeyBundle bobBundle() {
-        return KeyBundle.create(bob, bobKem.publicKey(), NOW - DAY, NOW + 29 * DAY, 12, random);
+        return KeyBundle.create(bob, bobRh, bobKem.publicKey(), NOW - DAY, NOW + 29 * DAY, 12, random);
     }
 
     /** Fragment 0 of a signed mail from alice to bob, with a pair proposal. */
     public Fragment fragment0(Bytes32 msid, int nfr, byte[] msgAll) {
-        MailHeader h = MailHeader.signed(alice, msid, nfr, bobAh(), msgAll.length,
+        MailHeader h = MailHeader.signed(alice, aliceRh, msid, nfr, bobAh(), msgAll.length,
                 MailHeader.messageHash(Fragment.CALG_NONE, msgAll), Bytes32.random(random), 20_800, random);
         int cap = Fragment.capacity(P.fragmentSize(), h);
         byte[] part = java.util.Arrays.copyOf(msgAll, Math.min(cap, msgAll.length));

@@ -28,6 +28,7 @@ import i2p.tegami.client.ClientException.Reason;
 import i2p.tegami.core.HeaderFilter;
 import i2p.tegami.crypto.Address;
 import i2p.tegami.crypto.InvalidAddressException;
+import i2p.tegami.crypto.OldAddressException;
 
 /**
  * To whom a mail goes: addresses {@code tg1...}, with or without the domain.
@@ -88,6 +89,8 @@ public record Recipients(List<String> to, List<String> cc, List<String> bcc) {
     static Address parse(String a) {
         try {
             return Address.parseMailAddress(a);
+        } catch (OldAddressException e) {
+            throw new ClientException(Reason.OLD_ADDRESS, e.getMessage());
         } catch (InvalidAddressException e) {
             throw new ClientException(Reason.BAD_ADDRESS, "bad address: " + e.getMessage());
         }

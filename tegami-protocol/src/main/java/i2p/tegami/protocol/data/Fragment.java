@@ -30,7 +30,7 @@ import i2p.tegami.protocol.ProtocolParams;
  * Fragment {@code U}: the plaintext inside an Email packet (spec 7.2).
  *
  * <pre>
- * TYPE 'U' ‖ VER ‖ MSID[32] ‖ DA[32] ‖ FRID u16 ‖ NFR u16 ‖ HLEN u16 ‖ HDR
+ * TYPE 'U' ‖ VER 2 ‖ MSID[32] ‖ DA[32] ‖ FRID u16 ‖ NFR u16 ‖ HLEN u16 ‖ HDR
  *          ‖ CALG u8 ‖ MLEN u32 ‖ MSG ‖ PAD (zeros up to the fragment size)
  * </pre>
  *
@@ -39,6 +39,7 @@ import i2p.tegami.protocol.ProtocolParams;
  * {@link #encode(int)} always pads with zeros.
  */
 public final class Fragment {
+    public static final int VERSION = 0x02;
     public static final int CALG_NONE = 0;
     public static final int CALG_DEFLATE = 1;
 
@@ -87,7 +88,7 @@ public final class Fragment {
         if (used > fragmentSize) {
             throw new IllegalArgumentException("fragment needs " + used + " bytes, only " + fragmentSize + " available");
         }
-        ByteWriter w = new ByteWriter(fragmentSize).u8(DataPacket.TYPE_FRAGMENT).u8(Protocol.VERSION)
+        ByteWriter w = new ByteWriter(fragmentSize).u8(DataPacket.TYPE_FRAGMENT).u8(VERSION)
                 .bytes32(msid).bytes32(da).u16(frid).u16(nfr).u16(header == null ? 0 : header.size());
         if (header != null) {
             header.write(w);
@@ -106,7 +107,7 @@ public final class Fragment {
     public static Fragment decode(byte[] data, ProtocolParams params) throws MalformedPacketException {
         ByteReader r = new ByteReader(data);
         r.expect(DataPacket.TYPE_FRAGMENT, "fragment TYPE");
-        r.expect(Protocol.VERSION, "fragment VER");
+        r.expect(VERSION, "fragment VER");
         Bytes32 msid = r.bytes32("MSID");
         Bytes32 da = r.bytes32("DA");
         int frid = r.u16("FRID");

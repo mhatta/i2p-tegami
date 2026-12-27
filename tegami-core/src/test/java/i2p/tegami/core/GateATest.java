@@ -253,7 +253,7 @@ class GateATest {
         net.await(bob.publishBundle(b));
         KeyBundle bundle = b.bundle(MailNet.R);
         Bytes32 mbx = Mailboxes.pub(b.ah(), Protocol.epoch(net.scheduler.now()));
-        List<Fragment> fs = MessageCodec.encode(text("spam", "buy now"), Bytes32.random(MailNet.R), b.ah(), null,
+        List<Fragment> fs = MessageCodec.encode(text("spam", "buy now"), Bytes32.random(MailNet.R), b.ah(), null, null,
                 null, 0, MailNet.P, 16, MailNet.R);
         EmailPacket e = EmailPacket.seal(fs.get(0), bundle.kemPublicKey(), MailNet.P, MailNet.R)
                 .withWork(Protocol.POW_FLOOR);
@@ -335,7 +335,7 @@ class GateATest {
         i2p.tegami.protocol.Bytes32 ah = i2p.tegami.protocol.Bytes32.of(b.address().hash());
         i2p.tegami.protocol.data.KeyBundle bundle = net.await(net.nodes.get(5)
                 .retrieveBundle(i2p.tegami.protocol.data.KeyBundle.bkey(b.address().hash()))).orElseThrow();
-        i2p.tegami.protocol.data.Fragment f = MessageCodec.encode(text("fake", "another text"), r.msid(), ah, null,
+        i2p.tegami.protocol.data.Fragment f = MessageCodec.encode(text("fake", "another text"), r.msid(), ah, null, null,
                 null, 0, MailNet.P, 16, MailNet.R).get(0);
         i2p.tegami.protocol.data.EmailPacket e = i2p.tegami.protocol.data.EmailPacket.seal(f, bundle.kemPublicKey(),
                 MailNet.P, MailNet.R).withWork(Protocol.POW_FLOOR);

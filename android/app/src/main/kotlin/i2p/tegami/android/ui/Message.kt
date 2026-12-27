@@ -64,6 +64,7 @@ import i2p.tegami.android.Place
 import i2p.tegami.android.R
 import i2p.tegami.android.Sender
 import i2p.tegami.android.shortAddress
+import i2p.tegami.client.ContactEntry
 import i2p.tegami.client.Mime
 
 @Composable
@@ -83,7 +84,7 @@ fun MessageScreen(model: MainViewModel) {
         },
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
-            if (open != null && open.mail.sender != Sender.Anonymous) {
+            if (open != null && open.mail.sender != Sender.Anonymous && !ContactEntry.isOld(open.mail.summary.signer())) {
                 val quote = stringResource(
                     R.string.quote,
                     when (val s = open.mail.sender) {
@@ -194,6 +195,10 @@ private fun Content(model: MainViewModel, open: OpenMail, snackbar: SnackbarHost
             }
         }
     }
+    val old = m.sender != Sender.Anonymous && ContactEntry.isOld(m.summary.signer())
+    if (old) {
+        Quiet(stringResource(R.string.sender_old))
+    }
     if (open.blind) {
         Quiet(stringResource(R.string.blind_text))
     }
@@ -206,7 +211,7 @@ private fun Content(model: MainViewModel, open: OpenMail, snackbar: SnackbarHost
         Attachments(model, open.attachments, snackbar)
     }
     val s = m.sender
-    if (s is Sender.Unknown) {
+    if (s is Sender.Unknown && !old) {
         // someone who goes by the name of a contact gets no name for free
         val name = if (s.posesAs) "" else s.claims.orEmpty()
         OutlinedButton({ model.go(Place.Contact(s.address, name, warn = true)) }, Modifier.fillMaxWidth()) { Text(stringResource(R.string.add_contact)) }

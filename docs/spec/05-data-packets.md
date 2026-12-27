@@ -1,7 +1,7 @@
 # 5. Data packets
 
 Data packets are what the DHT stores, and parts of them. Each begins with TYPE
-(u8) and VER (u8, 0x01). An unknown TYPE or VER makes a packet invalid.
+(u8) and VER (u8, 0x01; 0x02 for key bundles and fragments). An unknown TYPE or VER makes a packet invalid.
 
 | TYPE | Name | DHT key | Section |
 |---|---|---|---|
@@ -43,7 +43,7 @@ bytes.
 
 | Field | Size | Content |
 |---|---|---|
-| TYPE, VER | u8, u8 | `'U'` (0x55), 0x01 |
+| TYPE, VER | u8, u8 | `'U'` (0x55), 0x02 |
 | MSID | [32] | message ID, random, the same in all fragments |
 | DA | [32] | deletion key, random, different in each fragment |
 | FRID | u16 | number of the fragment, from 0 |
@@ -63,9 +63,10 @@ HDR:
 | MHASH | [32] | always. `H("tegami/msg/v1", CALG \| MSG_ALL)` |
 | PAIRSEC, PAIRFROM | [32], u32 | with PAIR. A private mailbox for replies ([8.4](08-mail.md#84-private-mailboxes)) |
 | SSIGPK | [1984] | with SIGNED. The sender's public signing keys |
-| SIG | [3373] | with SIGNED. Composite signature, `CTX` = `"mail"`, over `MSID \| u16(NFR) \| FLAGS \| RCPT \| MSIZE \| MHASH`, and `PAIRSEC \| PAIRFROM` with PAIR |
+| SRH | [32] | with SIGNED. The sender's `RH` ([3.1](03-identities.md#31-addresses)) |
+| SIG | [3373] | with SIGNED. Composite signature, `CTX` = `"mail"`, over `MSID \| u16(NFR) \| FLAGS \| RCPT \| MSIZE \| MHASH`, then `PAIRSEC \| PAIRFROM` with PAIR, then `SRH` |
 
-HLEN MUST be the length that FLAGS implies: 69 bytes, 36 more with PAIR, 5357 more
+HLEN MUST be the length that FLAGS implies: 69 bytes, 36 more with PAIR, 5389 more
 with SIGNED.
 
 The recipient MUST check that
@@ -77,7 +78,8 @@ The recipient MUST check that
 - `MSIZE` and `MHASH` match the assembled MSG_ALL;
 - `SIG` is valid, if SIGNED is set.
 
-If one of these fails, the mail is dropped. PAIR without SIGNED is not an error,
+If one of these fails, the mail is dropped. The sender's address is computed from
+`SSIGPK` and `SRH`. PAIR without SIGNED is not an error,
 but MUST be ignored.
 
 The recipient MUST limit what decompression can give. The reference

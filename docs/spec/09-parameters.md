@@ -8,7 +8,7 @@ Fixed for version 1; a node that uses other values does not interoperate:
 | `MAX_DGRAM` | 30720 | largest message, bytes |
 | `EMAIL_SIZE` | 8192 | Email packet, bytes |
 | `FRAGMENT_SIZE` | 6960 | fragment inside it, bytes |
-| `BUNDLE_SIZE` | 6600 | key bundle, bytes |
+| `BUNDLE_SIZE` | 6632 | key bundle, bytes |
 | `RELAY_SIZE` | 16384 | relay request, bytes |
 | `RETURN_DATA_SIZE` | 9216 | fetched data in a relay return, bytes |
 | `RET_BLOCK_SIZE` | 1584 | block of the way back, bytes |

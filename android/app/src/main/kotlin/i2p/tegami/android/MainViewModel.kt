@@ -52,8 +52,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** One of the user's addresses. */
-data class Mine(val name: String, val address: String, val published: Boolean) {
+data class Mine(val name: String, val address: String, val published: Boolean, val oldAddress: String? = null) {
     val mailAddress: String get() = "$address@tegami"
+
+    /** Whether [a] is this address, or the one it had until 0.3.0, which old mail names. */
+    fun has(a: String) = a == address || a == oldAddress
 }
 
 /** A mail as the inbox and the mail screen show it. */
@@ -269,6 +272,10 @@ class MainViewModel(
     /** Whether to offer notifications on the inbox. */
     var offerNotices by mutableStateOf(false)
         private set
+
+    /** Whether to say that the user's own addresses are new since 0.3.0. */
+    var addressesChanged by mutableStateOf(false)
+        private set
     var working by mutableStateOf(false)
         private set
     var problem by mutableStateOf<Problem?>(null)
@@ -371,16 +378,17 @@ class MainViewModel(
         val choices: Choices?,
         val draft: Draft?,
         val offerNotices: Boolean,
+        val addressesChanged: Boolean,
     )
 
     private suspend fun reload() {
         try {
             val at = place
             val r = withContext(io) {
-                val ids = client.identities().map { Mine(it.name(), it.address().toString(), it.published() > 0) }
+                val ids = client.identities().map { Mine(it.name(), it.address().toString(), it.published() > 0, it.oldAddress()?.toString()) }
                 val address = current.takeIf { c -> ids.any { it.address == c } } ?: ids.firstOrNull()?.address
                 val contacts = client.contacts()
-                val known = contacts + ids.map { ContactEntry(it.name, it.address) }
+                val known = contacts + entries(ids)
                 Read(
                     ids, address, contacts,
                     address?.let { a -> client.messages(a).map { Mail(it, Sender.of(it.from(), it.signer(), known)) } }.orEmpty(),
@@ -396,6 +404,7 @@ class MainViewModel(
                     },
                     if (identities == null) Draft.of(client.document(DRAFT)) else null, // just opened
                     !host.askedForNotices && !notices.allowed,
+                    client.newAddresses().isNotEmpty(),
                 )
             }
             if (identities == null && r.draft != null && draft == null) {
@@ -407,6 +416,7 @@ class MainViewModel(
             contacts = r.contacts
             mails = r.mails
             offerNotices = r.offerNotices
+            addressesChanged = r.addressesChanged
             r.address?.let { a -> // the address it was to go out from may be deleted
                 draft = draft?.let { d -> if (r.ids.any { it.address == d.from }) d else d.copy(from = a) }
             }
@@ -601,7 +611,8 @@ class MainViewModel(
             client.setSeen(address, id, true)
             val to = Mime.addresses(p.to())
             val cc = Mime.addresses(p.cc())
-            open = OpenMail(mail, p.text().orEmpty(), p.attachments(), to, cc, blind = address !in to && address !in cc)
+            val mine = currentIdentity
+            open = OpenMail(mail, p.text().orEmpty(), p.attachments(), to, cc, blind = (to + cc).none { mine?.has(it) == true })
         }
     }
 
@@ -658,11 +669,14 @@ class MainViewModel(
     /** The others that the open mail names under To and Cc. */
     fun others(o: OpenMail): List<String> {
         val sender = o.mail.summary.signer()
-        return (o.to + o.cc).distinct().filter { it != current && it != sender }
+        return (o.to + o.cc).distinct().filter { currentIdentity?.has(it) != true && it != sender }
     }
 
     /** The names of addresses, as far as the contacts and the user's own say. */
-    fun names(addresses: List<String>) = names(addresses, contacts + identities.orEmpty().map { ContactEntry(it.name, it.address) })
+    fun names(addresses: List<String>) = names(addresses, contacts + entries(identities.orEmpty()))
+
+    private fun entries(ids: List<Mine>) =
+        ids.flatMap { i -> listOfNotNull(i.address, i.oldAddress).map { ContactEntry(i.name, it) } }
 
     private fun names(addresses: List<String>, known: List<ContactEntry>) =
         addresses.mapNotNull { a -> known.find { it.address == a }?.let { a to it.name } }.toMap()
@@ -799,6 +813,8 @@ class MainViewModel(
         saveDraft()
         client.lockScreen()
     }
+
+    fun addressesSeen() = act { client.newAddressesSeen() }
 
     fun askedForNotices() = act { host.askedForNotices = true }
 

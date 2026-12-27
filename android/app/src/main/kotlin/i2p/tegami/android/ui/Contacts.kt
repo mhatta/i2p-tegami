@@ -101,11 +101,13 @@ private fun Row(model: MainViewModel, c: ContactEntry, delete: () -> Unit) {
             SenderSeal(Sender.Known(c.name, c.address))
             Column {
                 Text(c.name, style = MaterialTheme.typography.bodyLarge)
-                Quiet(shortAddress(c.address))
+                Quiet(if (c.old()) stringResource(R.string.contact_old) else shortAddress(c.address))
             }
         }
         DropdownMenu(open, { open = false }) {
-            DropdownMenuItem({ Text(stringResource(R.string.write)) }, { open = false; model.writeTo(c.address) })
+            if (!c.old()) {
+                DropdownMenuItem({ Text(stringResource(R.string.write)) }, { open = false; model.writeTo(c.address) })
+            }
             DropdownMenuItem(
                 { Text(stringResource(R.string.contact_rename)) },
                 { open = false; model.go(Place.Contact(c.address, c.name)) },

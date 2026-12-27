@@ -69,9 +69,9 @@ Found a weakness? See [SECURITY.md](SECURITY.md).
   encryption, a composite Ed25519 + ML-DSA-65 signature, ChaCha20-Poly1305,
   HKDF-SHA-256, Argon2id. There is no negotiation and no non-PQ suite.
 - **Short, fixed-length addresses.** `tg1…` (63 characters) is a hash of
-  the long-term signing key, written `tg1…@tegami` for ordinary mail clients.
-  Encryption keys travel in a signed key bundle and are rotated, which gives
-  forward secrecy.
+  the long-term signing key and of an SLH-DSA (SPHINCS+) reserve key, written
+  `tg1…@tegami` for ordinary mail clients. Encryption keys travel in a signed
+  key bundle and are rotated, which gives forward secrecy.
 - **I2CP only.** Tegami connects to an existing I2P router (Java I2P or
   i2pd) and uses repliable datagrams (Datagram2). It never embeds a router.
 

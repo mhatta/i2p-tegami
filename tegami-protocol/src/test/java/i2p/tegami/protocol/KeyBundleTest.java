@@ -32,6 +32,8 @@ import org.junit.jupiter.api.Test;
 
 import i2p.tegami.crypto.Address;
 import i2p.tegami.crypto.Hashes;
+import i2p.tegami.protocol.data.DataPacket;
+import i2p.tegami.protocol.data.DataPackets;
 import i2p.tegami.protocol.data.KeyBundle;
 
 class KeyBundleTest {
@@ -41,13 +43,13 @@ class KeyBundleTest {
     void layoutAndChecks() throws Exception {
         KeyBundle b = F.bobBundle();
         byte[] enc = b.encode();
-        assertEquals(6600, enc.length);
+        assertEquals(6632, enc.length);
         assertEquals('B', enc[0]);
-        assertEquals(1, enc[1]);
+        assertEquals(2, enc[1]);
         b.verify();
-        b.verifyFor(Address.of(F.bob.publicKey()));
-        assertEquals(Address.of(F.bob.publicKey()), b.address());
-        assertArrayEquals(Hashes.h("tegami/bundle/v1", Address.of(F.bob.publicKey()).hash()), b.bkey().bytes());
+        b.verifyFor(Address.of(F.bob.publicKey(), F.bobRh));
+        assertEquals(Address.of(F.bob.publicKey(), F.bobRh), b.address());
+        assertArrayEquals(Hashes.h("tegami/bundle/v1", Address.of(F.bob.publicKey(), F.bobRh).hash()), b.bkey().bytes());
         assertArrayEquals(java.util.Arrays.copyOf(Hashes.h("tegami/kemid/v1", F.bobKem.publicKey()), 8), b.kemId());
         assertTrue(b.isUsableAt(NOW));
         assertFalse(b.isUsableAt(NOW + 29 * DAY));
@@ -57,14 +59,14 @@ class KeyBundleTest {
     @Test
     void wrongAddressIsRejected() {
         KeyBundle b = F.bobBundle();
-        assertThrows(InvalidPacketException.class, () -> b.verifyFor(Address.of(F.alice.publicKey())));
+        assertThrows(InvalidPacketException.class, () -> b.verifyFor(Address.of(F.alice.publicKey(), F.bobRh)));
     }
 
     /** Flipping a bit in any field breaks either the signature, KEMID or a range check. */
     @Test
     void everyFieldIsProtected() throws Exception {
         byte[] enc = F.bobBundle().encode();
-        int[] offsets = {2, 33, 34 + 1000, 1986, 1986 + 1215, 3202, 3210, 3218, 3226, 3227, 3291, 6599};
+        int[] offsets = {2, 33, 34 + 1000, 1986, 1986 + 31, 2018, 2018 + 1215, 3234, 3242, 3250, 3258, 3259, 3323, 6631};
         for (int off : offsets) {
             byte[] bad = enc.clone();
             bad[off] ^= 0x01;
@@ -76,10 +78,10 @@ class KeyBundleTest {
     @Test
     void validityRules() {
         assertThrows(InvalidPacketException.class,
-                () -> KeyBundle.create(F.bob, F.bobKem.publicKey(), NOW, NOW, 0, F.random).verify());
+                () -> KeyBundle.create(F.bob, F.bobRh, F.bobKem.publicKey(), NOW, NOW, 0, F.random).verify());
         assertThrows(InvalidPacketException.class,
-                () -> KeyBundle.create(F.bob, F.bobKem.publicKey(), NOW, NOW + 90 * DAY + 1, 0, F.random).verify());
-        assertDoesNotThrow(() -> KeyBundle.create(F.bob, F.bobKem.publicKey(), NOW, NOW + 90 * DAY, 0, F.random)
+                () -> KeyBundle.create(F.bob, F.bobRh, F.bobKem.publicKey(), NOW, NOW + 90 * DAY + 1, 0, F.random).verify());
+        assertDoesNotThrow(() -> KeyBundle.create(F.bob, F.bobRh, F.bobKem.publicKey(), NOW, NOW + 90 * DAY, 0, F.random)
                 .verify());
     }
 
@@ -88,9 +90,9 @@ class KeyBundleTest {
         KeyBundle b = F.bobBundle();
         b.verifyForStorage(b.bkey(), NOW);
         assertThrows(InvalidPacketException.class, () -> b.verifyForStorage(Bytes32.random(F.random), NOW));
-        KeyBundle future = KeyBundle.create(F.bob, F.bobKem.publicKey(), NOW + DAY + 1, NOW + 30 * DAY, 0, F.random);
+        KeyBundle future = KeyBundle.create(F.bob, F.bobRh, F.bobKem.publicKey(), NOW + DAY + 1, NOW + 30 * DAY, 0, F.random);
         assertThrows(InvalidPacketException.class, () -> future.verifyForStorage(future.bkey(), NOW));
-        KeyBundle tomorrow = KeyBundle.create(F.bob, F.bobKem.publicKey(), NOW + DAY, NOW + 30 * DAY, 0, F.random);
+        KeyBundle tomorrow = KeyBundle.create(F.bob, F.bobRh, F.bobKem.publicKey(), NOW + DAY, NOW + 30 * DAY, 0, F.random);
         tomorrow.verifyForStorage(tomorrow.bkey(), NOW);
         assertTrue(tomorrow.supersedes(b));
         assertFalse(b.supersedes(tomorrow));
@@ -98,8 +100,8 @@ class KeyBundleTest {
 
     @Test
     void deterministicVariantIsReproducible() {
-        KeyBundle a = KeyBundle.createDeterministic(F.bob, F.bobKem.publicKey(), NOW, NOW + DAY, 3);
-        KeyBundle b = KeyBundle.createDeterministic(F.bob, F.bobKem.publicKey(), NOW, NOW + DAY, 3);
+        KeyBundle a = KeyBundle.createDeterministic(F.bob, F.bobRh, F.bobKem.publicKey(), NOW, NOW + DAY, 3);
+        KeyBundle b = KeyBundle.createDeterministic(F.bob, F.bobRh, F.bobKem.publicKey(), NOW, NOW + DAY, 3);
         assertArrayEquals(a.encode(), b.encode());
     }
 
@@ -110,8 +112,10 @@ class KeyBundleTest {
         t[0] = 'E';
         assertThrows(MalformedPacketException.class, () -> KeyBundle.decode(t));
         byte[] v = enc.clone();
-        v[1] = 2;
+        v[1] = 1; // a bundle of 0.3.0, without RH
         assertThrows(MalformedPacketException.class, () -> KeyBundle.decode(v));
-        assertThrows(MalformedPacketException.class, () -> KeyBundle.decode(java.util.Arrays.copyOf(enc, 6601)));
+        assertThrows(MalformedPacketException.class, () -> DataPackets.decode(v, Fixtures.P));
+        assertEquals(DataPacket.TYPE_BUNDLE, assertDoesNotThrow(() -> DataPackets.decode(enc, Fixtures.P)).type());
+        assertThrows(MalformedPacketException.class, () -> KeyBundle.decode(java.util.Arrays.copyOf(enc, 6633)));
     }
 }

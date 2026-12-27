@@ -33,7 +33,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], application = Application::class)
 class QrTest {
-    private val address = "tg1ae5s4uzyipbzge4i5j5ifpaaczwvl33aq7zcazrswlux3teiqsqcup5eitaq"
+    private val address = "tg1alimy3xe6bjx2mihm2yd2k32r3vul2te3cctxtwwqwx5juetsy553kns52zq"
 
     /** The code as grey values, [module] pixels a module, on a page of [width] x [height] with rows of [stride] bytes. */
     private fun page(text: String, module: Int, width: Int, height: Int, stride: Int, dark: Int, light: Int, quarterTurns: Int = 0): ByteArray {
@@ -77,5 +77,14 @@ class QrTest {
         for (t in listOf("", "https://example.org/", "$address@example.org", address.dropLast(1) + "a", "tg1")) {
             assertEquals(t, null, Qr.address(t))
         }
+    }
+
+    /** An address of 0.3.0 is taken, so that whatever gets it can say what is wrong with it. */
+    @Test
+    fun readsOldAddresses() {
+        val old = "tg1ae5s4uzyipbzge4i5j5ifpaaczwvl33aq7zcazrswlux3teiqsqcup5eitaq"
+        assertEquals(old, Qr.address("$old@tegami"))
+        assertEquals(old, Qr.address(" ${old.uppercase()}\n"))
+        assertEquals(null, Qr.address(old.dropLast(1) + "a"))
     }
 }

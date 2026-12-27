@@ -216,6 +216,12 @@
     <string name="confirm_delivery">See whether mail arrived</string>
     <string name="confirm_delivery_note">Looks whether it is gone from the nodes, which means it was fetched</string>
     <string name="error_address">This is not a Tegami address</string>
+    <string name="error_old_address">This address has the old form that was used until version 0.3.0. Ask for the new one.</string>
+    <string name="contact_old">Old address: ask for the new one</string>
+    <string name="sender_old">Sent from an address of the old form, used until version 0.3.0. You cannot reply to it.</string>
+    <string name="addresses_changed">Your address has changed</string>
+    <string name="addresses_changed_text">Version 0.4.0 uses a new form of address, and the old one no longer works. Your mail is still here. Give your new address to the people who write to you, and ask them for theirs: they need 0.4.0 too.</string>
+    <string name="addresses_changed_ok">Got it</string>
     <string name="error_recipients">Too many recipients (at most %1$d)</string>
     <string name="error_attachments">The attachments are too large</string>
     <string name="error_large">Too large: about %1$d KiB of attachments fit</string>

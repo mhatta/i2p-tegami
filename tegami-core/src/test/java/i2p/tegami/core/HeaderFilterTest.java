@@ -74,7 +74,7 @@ class HeaderFilterTest {
 
     @Test
     void signedMailGetsTheProvenAddress() {
-        Address signer = Address.of(CompositeSignature.generate(R).publicKey());
+        Address signer = Address.of(CompositeSignature.generate(R).publicKey(), new byte[32]);
         byte[] raw = mail("From: \"Alice A.\" <someone-else@tegami>\nSubject: hi\n"
                 + "X-Tegami-Signature: valid; forged\n\nbody");
         HeaderFilter.Message m = HeaderFilter.parse(HeaderFilter.incoming(raw, signer));
@@ -98,7 +98,7 @@ class HeaderFilterTest {
 
     @Test
     void aSenderCannotPlantHeadersOrAnotherAddress() {
-        Address signer = Address.of(CompositeSignature.generate(R).publicKey());
+        Address signer = Address.of(CompositeSignature.generate(R).publicKey(), new byte[32]);
         String who = "<" + signer.toMailAddress() + ">";
         byte[] raw = "From: tg1other@tegami, <x@y>\nSubject: a\rX-Tegami-Signature: valid; signer=z\n\nb"
                 .getBytes(StandardCharsets.ISO_8859_1);

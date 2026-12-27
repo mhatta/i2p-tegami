@@ -55,8 +55,8 @@ class EmailPacketTest {
         EmailPacket e = F.email(f0);
         assertEquals(8192, e.encode().length);
         assertEquals(0, e.time());
-        assertEquals(5462, MailHeader.MAX_SIZE);
-        assertEquals(6960 - 77 - 5462, Fragment.capacity(P.fragmentSize(), f0.header()));
+        assertEquals(5494, MailHeader.MAX_SIZE);
+        assertEquals(6960 - 77 - 5494, Fragment.capacity(P.fragmentSize(), f0.header()));
     }
 
     @Test
@@ -76,9 +76,21 @@ class EmailPacketTest {
         assertTrue(h.isSigned());
         assertTrue(h.isPair());
         h.verifySignature(msid, 1);
-        assertEquals(Address.of(F.alice.publicKey()), h.senderAddress());
+        assertEquals(Address.of(F.alice.publicKey(), F.aliceRh), h.senderAddress());
         assertEquals(F.bobAh(), h.recipient());
         assertEquals(MailHeader.messageHash(Fragment.CALG_NONE, MSG), h.messageHash());
+    }
+
+    /** Whoever gets a signed mail cannot make it one from another address of the same signing key. */
+    @Test
+    void theReserveKeyIsSigned() throws Exception {
+        Bytes32 msid = Bytes32.random(F.random);
+        byte[] u = F.fragment0(msid, 1, MSG).encode(P.fragmentSize());
+        int at = 72 + MailHeader.BASE_SIZE + MailHeader.PAIR_SIZE + 1984; // SRH
+        assertArrayEquals(F.aliceRh, java.util.Arrays.copyOfRange(u, at, at + 32));
+        u[at] ^= 1;
+        MailHeader h = Fragment.decode(u, P).header();
+        assertThrows(InvalidPacketException.class, () -> h.verifySignature(msid, 1));
     }
 
     @Test

@@ -156,7 +156,7 @@ final class MailGateway implements MailBackend {
         /** UID bookkeeping, in the store; read and written under this gateway's lock. */
         @SuppressWarnings("unchecked")
         Map<String, Object> state() throws IOException {
-            Map<String, Object> s = engine.document(Engine.imapState(address));
+            Map<String, Object> s = engine.imapDocument(address);
             if (!s.containsKey("validity")) {
                 s.put("validity", Instant.now().getEpochSecond());
             }

@@ -40,6 +40,7 @@ import i2p.tegami.crypto.CompositeSignature;
 import i2p.tegami.crypto.Hashes;
 import i2p.tegami.crypto.Hkdf;
 import i2p.tegami.crypto.Labels;
+import i2p.tegami.crypto.ReserveKey;
 import i2p.tegami.crypto.Seal;
 import i2p.tegami.crypto.SymSeal;
 import i2p.tegami.crypto.XWing;
@@ -137,7 +138,7 @@ public final class Generator {
         List<Object> list = Json.list();
         md.section("Labelled hash", "`H(label, x) = SHA-256(label ‖ x)` with `x` = \"abc\" (616263).");
         md.table("label", "H(label, 616263)");
-        for (String label : List.of(Labels.ADDR, Labels.CHK, Labels.BUNDLE, Labels.KEMID, Labels.MAIL,
+        for (String label : List.of(Labels.SKEY, Labels.RKEY, Labels.ADDR, Labels.CHK, Labels.BUNDLE, Labels.KEMID, Labels.MAIL,
                 Labels.EMAIL_KEY, Labels.DV, Labels.MSG, Labels.MBX_PUB, Labels.MBX_PAIR, Labels.NODE, Labels.RELAY,
                 Labels.RET, Labels.RET_LAYER, Labels.POW, Labels.STORE, Labels.STORE_NAME, Labels.STORE_INDEX)) {
             byte[] h = Hashes.h(label, x);
@@ -155,24 +156,29 @@ public final class Generator {
     }
 
     private void addresses(CompositeSignature.PrivateKey... keys) {
-        md.section("Address (4.2)", "Signing key seeds → `AH`, `CHK`, address.");
+        md.section("Address (4.2)", "Signing key seeds and reserve key seed → `RH`, `AH`, `CHK`, address.");
         List<Object> valid = Json.list();
         String[] names = {"alice", "bob"};
         Address first = null;
         for (int i = 0; i < keys.length; i++) {
             CompositeSignature.PublicKey pk = keys[i].publicKey();
-            Address a = Address.of(pk);
+            byte[] reserveSeed = input(names[i] + "/reserve-seed", 32);
+            ReserveKey reserve = ReserveKey.fromSeed(reserveSeed);
+            Address a = Address.of(pk, reserve.hash());
             if (first == null) {
                 first = a;
             }
             byte[] ah = a.hash();
-            byte[] chk = Address.checksum(ah);
+            byte[] chk = Address.checksum(Address.VERSION, ah);
             valid.add(Json.obj()
                     .put("name", names[i])
                     .put("ed25519_seed", toHex(input(names[i] + "/ed25519-seed", 32)))
                     .put("mldsa_seed", toHex(input(names[i] + "/mldsa-seed", 32)))
                     .put("sigpk_ed", toHex(pk.ed25519()))
                     .put("sigpk_mldsa", toHex(pk.mldsa()))
+                    .put("reserve_seed", toHex(reserveSeed))
+                    .put("rpk", toHex(reserve.publicKey()))
+                    .put("rh", toHex(reserve.hash()))
                     .put("ah", toHex(ah))
                     .put("chk", toHex(chk))
                     .put("address", a.toString())
@@ -183,6 +189,9 @@ public final class Generator {
             md.row("ML-DSA-65 seed (ξ)", Markdown.code(input(names[i] + "/mldsa-seed", 32)));
             md.row("`SIGPK_ED`", Markdown.code(pk.ed25519()));
             md.row("`SIGPK_MLDSA` (1,952 B)", Markdown.digest(pk.mldsa()));
+            md.row("reserve key seed", Markdown.code(reserveSeed));
+            md.row("`RPK`", Markdown.code(reserve.publicKey()));
+            md.row("`RH`", Markdown.code(reserve.hash()));
             md.row("`AH`", Markdown.code(ah));
             md.row("`CHK`", Markdown.code(chk));
             md.row("address", "`" + a + "`");
@@ -193,8 +202,8 @@ public final class Generator {
         char last = s.charAt(62);
         // Flip the single data bit in the last character: Base32-valid, checksum wrong.
         String badChecksum = s.substring(0, 62) + (last == 'a' ? 'q' : last == 'q' ? 'a' : 'a');
-        byte[] v2chk = Bytes.slice(Hashes.h(Labels.CHK, Bytes.u8(2), ah), 0, 4);
-        String badVersion = "tg1" + Base32.encode(Bytes.concat(Bytes.u8(2), ah, v2chk));
+        String badVersion = "tg1" + Base32.encode(Bytes.concat(Bytes.u8(3), ah, Address.checksum(3, ah)));
+        String old = Address.oldOf(keys[0].publicKey()).toString();
 
         List<Object> normalised = Json.list();
         normalised.add(Json.obj().put("input", "  " + s.toUpperCase(Locale.ROOT) + "\n").put("address", s));
@@ -202,7 +211,8 @@ public final class Generator {
 
         List<Object> invalid = Json.list();
         invalid.add(Json.obj().put("input", badChecksum).put("reason", "checksum mismatch"));
-        invalid.add(Json.obj().put("input", badVersion).put("reason", "unsupported version 0x02"));
+        invalid.add(Json.obj().put("input", badVersion).put("reason", "unsupported version 0x03"));
+        invalid.add(Json.obj().put("input", old).put("reason", "version 0x01, used until 0.3.0"));
         invalid.add(Json.obj().put("input", "tg2" + s.substring(3)).put("reason", "wrong prefix"));
         invalid.add(Json.obj().put("input", s.substring(0, 62)).put("reason", "wrong length"));
         invalid.add(Json.obj().put("input", s.substring(0, 62) + "1").put("reason", "not Base32"));

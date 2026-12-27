@@ -147,10 +147,11 @@ function wipe() {
   state.identities = [];
   for (const i of ['m-subject', 'm-from', 'm-signer', 'm-to', 'm-cc', 'm-bcc', 'm-date', 'm-atts', 'm-text', 'inbox-rows', 'sent-rows',
     'contact-rows', 'contact-list', 'identity-list', 'mp-rows', 'mp-user', 'mp-new-for', 'mp-new-user', 'mp-new-pw',
-    'qr-name', 'qr', 'qr-address', 'unread', 'notice', 'identity', 'c-from', 'c-contact',
+    'qr-name', 'qr', 'qr-address', 'unread', 'new-address-list', 'notice', 'identity', 'c-from', 'c-contact',
     'c-to-names', 'c-cc-names', 'c-bcc-names']) $(i).replaceChildren();
   $('mp-new').hidden = true;
   $('notice').hidden = true;
+  $('new-addresses').hidden = true;
   for (const d of document.querySelectorAll('dialog[open]')) d.close();
 }
 
@@ -221,6 +222,7 @@ async function openApp() {
   notice('');
   await loadIdentities();
   await loadContacts();
+  await showNewAddresses();
   if (state.identities.length === 0) {
     view('identities');
     renderIdentities();
@@ -344,15 +346,30 @@ async function deleteIdentity(i) {
   renderIdentities();
 }
 
+/** The address an identity had until 0.3.0 counts as its own: old mail names it. */
+function isMine(address) {
+  const i = state.identities.find((x) => x.address === state.identity);
+  return address === state.identity || !!i && address === i.oldAddress;
+}
+
+// after the update to 0.4.0, until the user says that they know
+async function showNewAddresses() {
+  const changed = await api('GET', '/identities/new');
+  $('new-addresses').hidden = changed.length === 0;
+  $('new-address-list').replaceChildren(...changed.map((c) => el('div', null, el('strong', null, c.name),
+    el('div', { class: 'addr' }, c.address + '@tegami'))));
+}
+
 // ---- contacts
 
 async function loadContacts() {
   state.contacts = await api('GET', '/contacts');
-  $('contact-list').replaceChildren(...state.contacts.map((c) =>
+  const writable = state.contacts.filter((c) => !c.old);
+  $('contact-list').replaceChildren(...writable.map((c) =>
     el('option', { value: c.address + '@tegami' }, c.name)));
-  $('c-contact-row').hidden = state.contacts.length === 0;
+  $('c-contact-row').hidden = writable.length === 0;
   $('c-contact').replaceChildren(el('option', { value: '' }, 'Choose…'),
-    ...[...state.contacts].sort((a, b) => a.name.localeCompare(b.name)).map((c) =>
+    ...[...writable].sort((a, b) => a.name.localeCompare(b.name)).map((c) =>
       // two contacts may have the same name
       el('option', { value: c.address + '@tegami', title: c.address }, c.name + ' (' + short(c.address) + ')')));
   showRecipients();
@@ -384,9 +401,9 @@ function addRecipient(address) {
 
 function renderContacts() {
   $('contact-rows').replaceChildren(...state.contacts.map((c) => el('tr', null,
-    el('td', null, c.name),
+    el('td', null, c.name, c.old ? el('div', { class: 'muted', title: 'Nothing can be sent to it. Ask for the new one.' }, 'Old address, not usable') : null),
     el('td', { class: 'addr', title: c.address }, c.address),
-    el('td', null, el('button', { class: 'quiet', onclick: () => compose({ to: c.address + '@tegami' }) }, 'Write'),
+    el('td', null, c.old ? null : el('button', { class: 'quiet', onclick: () => compose({ to: c.address + '@tegami' }) }, 'Write'),
       ' ', el('button', { class: 'danger', onclick: async () => {
         if (!confirm('Remove ' + c.name + '?')) return;
         state.contacts = await api('POST', '/contacts/delete', { address: c.address });
@@ -424,7 +441,7 @@ async function openMessage(id) {
   $('m-notkept').hidden = true;
   $('m-subject').textContent = m.subject || '(no subject)';
   $('m-from').textContent = m.signer
-    ? (nameOf(m.signer) || 'Not in your contacts') + ' — ' + m.signer
+    ? (nameOf(m.signer) || 'Not in your contacts') + ' — ' + m.signer + (m.oldSigner ? '  (old address, cannot be written to)' : '')
     : 'Anonymous (not signed)';
   $('m-signer-label').textContent = 'From header';
   $('m-signer').textContent = (m.from || '—') + (m.signer && m.from && !headerMatches(m.from, m.signer)
@@ -434,7 +451,7 @@ async function openMessage(id) {
   people('cc', m.ccAddresses, m.cc);
   people('bcc', []);
   const all = [...m.toAddresses, ...m.ccAddresses];
-  m.blind = !all.includes(state.identity);
+  m.blind = !all.some(isMine);
   $('m-blind').hidden = !m.blind;
   $('m-date').textContent = m.date || when(m.received);
   $('m-text').textContent = m.text;
@@ -442,9 +459,9 @@ async function openMessage(id) {
     el('button', { class: 'quiet', onclick: () => download('/attachment' + q({ identity: state.identity, id, index: a.index }), a.name) },
       '⬇ ' + a.name + ' (' + size(a.size) + ')'))));
   $('reply').hidden = false;
-  $('reply').disabled = !m.signer;
-  $('reply-all').hidden = !m.signer || !all.some((a) => a !== state.identity && a !== m.signer);
-  $('add-sender').hidden = !m.signer || !!nameOf(m.signer);
+  $('reply').disabled = !m.signer || m.oldSigner;
+  $('reply-all').hidden = !m.signer || m.oldSigner || !all.some((a) => !isMine(a) && a !== m.signer);
+  $('add-sender').hidden = !m.signer || m.oldSigner || !!nameOf(m.signer);
   api('POST', '/message/seen', { identity: state.identity, id, seen: true }).catch(() => {});
 }
 
@@ -650,7 +667,7 @@ function answer(all) {
   const m = state.current;
   if (all && m.blind && !confirm('This mail came to you as a blind copy. If you reply to all, the others learn that '
     + 'you got it. Go on?')) return;
-  const others = (list) => list.filter((a) => a !== m.signer && a !== state.identity).map((a) => a + '@tegami');
+  const others = (list) => list.filter((a) => a !== m.signer && !isMine(a)).map((a) => a + '@tegami');
   const quoted = (m.text || '').split('\n').map((l) => '> ' + l).join('\n');
   compose({
     to: [m.signer + '@tegami', ...(all ? others(m.toAddresses) : [])].join(', '),
@@ -745,6 +762,10 @@ function wire() {
   });
   $('identity').addEventListener('change', (e) => { state.identity = e.target.value; showInbox(); });
   $('compose-btn').addEventListener('click', () => compose());
+  $('new-addresses-ok').addEventListener('click', async () => {
+    await api('POST', '/identities/new/seen');
+    $('new-addresses').hidden = true;
+  });
   $('c-cancel').addEventListener('click', () => showInbox());
   $('c-from').addEventListener('change', (e) => { $('c-signed').checked = !!e.target.value; $('c-signed').disabled = !e.target.value; });
   $('compose-form').addEventListener('submit', send);

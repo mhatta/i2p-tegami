@@ -26,6 +26,7 @@ import i2p.tegami.crypto.Bytes;
 import i2p.tegami.crypto.CompositeSignature;
 import i2p.tegami.crypto.Hashes;
 import i2p.tegami.crypto.Labels;
+import i2p.tegami.crypto.ReserveKey;
 import i2p.tegami.protocol.ByteReader;
 import i2p.tegami.protocol.ByteWriter;
 import i2p.tegami.protocol.Bytes32;
@@ -38,11 +39,11 @@ import i2p.tegami.protocol.MalformedPacketException;
  * <pre>
  * FLAGS u8 (bit0 SIGNED, bit1 PAIR) ‖ RCPT[32] ‖ MSIZE u32 ‖ MHASH[32]
  *   ‖ (PAIRSEC[32] ‖ PAIRFROM u32)       if PAIR
- *   ‖ (SSIGPK[32 + 1952] ‖ SIG[3373])    if SIGNED
+ *   ‖ (SSIGPK[32 + 1952] ‖ SRH[32] ‖ SIG[3373])    if SIGNED
  * </pre>
  *
  * {@code SIG} has context label {@code mail} and covers
- * {@code MSID ‖ u16(NFR) ‖ FLAGS ‖ RCPT ‖ MSIZE ‖ MHASH ‖ (PAIRSEC ‖ PAIRFROM)}.
+ * {@code MSID ‖ u16(NFR) ‖ FLAGS ‖ RCPT ‖ MSIZE ‖ MHASH ‖ (PAIRSEC ‖ PAIRFROM) ‖ SRH}.
  * A PAIR in unsigned mail parses but is ignored (spec 9.1).
  */
 public final class MailHeader {
@@ -53,8 +54,9 @@ public final class MailHeader {
     /** Length without the optional parts: FLAGS, RCPT, MSIZE, MHASH. */
     public static final int BASE_SIZE = 1 + 32 + 4 + 32; // 69
     public static final int PAIR_SIZE = 32 + 4;
-    public static final int SIGNED_SIZE = CompositeSignature.PUBLIC_KEY_SIZE + CompositeSignature.SIGNATURE_SIZE;
-    public static final int MAX_SIZE = BASE_SIZE + PAIR_SIZE + SIGNED_SIZE; // 5,462
+    public static final int SIGNED_SIZE = CompositeSignature.PUBLIC_KEY_SIZE + ReserveKey.HASH_SIZE
+            + CompositeSignature.SIGNATURE_SIZE;
+    public static final int MAX_SIZE = BASE_SIZE + PAIR_SIZE + SIGNED_SIZE; // 5,494
 
     private final int flags;
     private final Bytes32 recipient;
@@ -63,10 +65,11 @@ public final class MailHeader {
     private final Bytes32 pairSecret;
     private final long pairFrom;
     private final CompositeSignature.PublicKey senderKey;
+    private final byte[] senderReserve;
     private final byte[] signature;
 
     private MailHeader(int flags, Bytes32 recipient, long messageSize, Bytes32 messageHash, Bytes32 pairSecret,
-            long pairFrom, CompositeSignature.PublicKey senderKey, byte[] signature) {
+            long pairFrom, CompositeSignature.PublicKey senderKey, byte[] senderReserve, byte[] signature) {
         this.flags = flags;
         this.recipient = recipient;
         this.messageSize = messageSize;
@@ -74,6 +77,7 @@ public final class MailHeader {
         this.pairSecret = pairSecret;
         this.pairFrom = pairFrom;
         this.senderKey = senderKey;
+        this.senderReserve = senderReserve;
         this.signature = signature;
     }
 
@@ -85,19 +89,20 @@ public final class MailHeader {
     /** An anonymous (unsigned) header, without a pair proposal. */
     public static MailHeader anonymous(Bytes32 recipient, long messageSize, Bytes32 messageHash) {
         checkU32(messageSize);
-        return new MailHeader(0, recipient, messageSize, messageHash, null, 0, null, null);
+        return new MailHeader(0, recipient, messageSize, messageHash, null, 0, null, null, null);
     }
 
     /**
      * A signed header.
      *
+     * @param senderReserve {@code RH} of the sender, which the address is computed from with the signing key
      * @param pairSecret {@code P} to offer the recipient, or {@code null} for no pair proposal
      * @param pairFrom   first epoch for {@code P}; ignored without {@code pairSecret}
      * @param random     randomness for hedged ML-DSA, or {@code null} for the deterministic
      *                   variant (test vectors only)
      */
-    public static MailHeader signed(CompositeSignature.PrivateKey sender, Bytes32 msid, int nfr, Bytes32 recipient,
-            long messageSize, Bytes32 messageHash, Bytes32 pairSecret, long pairFrom, SecureRandom random) {
+    public static MailHeader signed(CompositeSignature.PrivateKey sender, byte[] senderReserve, Bytes32 msid, int nfr,
+            Bytes32 recipient, long messageSize, Bytes32 messageHash, Bytes32 pairSecret, long pairFrom, SecureRandom random) {
         checkU32(messageSize);
         int flags = FLAG_SIGNED | (pairSecret != null ? FLAG_PAIR : 0);
         if (pairSecret != null) {
@@ -105,14 +110,18 @@ public final class MailHeader {
         } else {
             pairFrom = 0;
         }
+        if (senderReserve.length != ReserveKey.HASH_SIZE) {
+            throw new IllegalArgumentException("RH must be 32 bytes");
+        }
+        byte[] reserve = senderReserve.clone();
         MailHeader unsigned = new MailHeader(flags, recipient, messageSize, messageHash, pairSecret, pairFrom,
-                sender.publicKey(), null);
+                sender.publicKey(), reserve, null);
         byte[] tbs = unsigned.signedData(msid, nfr);
         byte[] sig = random == null
                 ? CompositeSignature.signDeterministic(sender, Labels.CTX_MAIL, tbs)
                 : CompositeSignature.sign(sender, Labels.CTX_MAIL, tbs, random);
         return new MailHeader(flags, recipient, messageSize, messageHash, pairSecret, pairFrom, sender.publicKey(),
-                sig);
+                reserve, sig);
     }
 
     private static void checkU32(long v) {
@@ -141,15 +150,17 @@ public final class MailHeader {
             pairFrom = r.u32("PAIRFROM");
         }
         CompositeSignature.PublicKey senderKey = null;
+        byte[] reserve = null;
         byte[] sig = null;
         if ((flags & FLAG_SIGNED) != 0) {
             senderKey = CompositeSignature.PublicKey.decode(r.bytes(CompositeSignature.PUBLIC_KEY_SIZE, "SSIGPK"));
+            reserve = r.bytes(ReserveKey.HASH_SIZE, "SRH");
             sig = r.bytes(CompositeSignature.SIGNATURE_SIZE, "SIG");
         }
         if (r.position() - start != length) {
             throw new MalformedPacketException("HDR length mismatch");
         }
-        return new MailHeader(flags, rcpt, msize, mhash, pairSecret, pairFrom, senderKey, sig);
+        return new MailHeader(flags, rcpt, msize, mhash, pairSecret, pairFrom, senderKey, reserve, sig);
     }
 
     /** Encoded length for the given flags. */
@@ -167,16 +178,19 @@ public final class MailHeader {
             w.bytes32(pairSecret).u32(pairFrom);
         }
         if (isSigned()) {
-            w.bytes(senderKey.encoded()).bytes(signature);
+            w.bytes(senderKey.encoded()).bytes(senderReserve).bytes(signature);
         }
     }
 
-    /** The signed data: {@code MSID ‖ u16(NFR) ‖ FLAGS ‖ RCPT ‖ MSIZE ‖ MHASH ‖ (PAIRSEC ‖ PAIRFROM)}. */
+    /** The signed data: {@code MSID ‖ u16(NFR) ‖ FLAGS ‖ RCPT ‖ MSIZE ‖ MHASH ‖ (PAIRSEC ‖ PAIRFROM) ‖ SRH}. */
     public byte[] signedData(Bytes32 msid, int nfr) {
         ByteWriter w = new ByteWriter(200).bytes32(msid).u16(nfr).u8(flags).bytes32(recipient).u32(messageSize)
                 .bytes32(messageHash);
         if (isPair()) {
             w.bytes32(pairSecret).u32(pairFrom);
+        }
+        if (isSigned()) {
+            w.bytes(senderReserve); // or whoever gets the mail could make it one of another address
         }
         return w.toByteArray();
     }
@@ -245,9 +259,9 @@ public final class MailHeader {
         return senderKey;
     }
 
-    /** The sender's address computed from {@code SSIGPK}, or {@code null} for anonymous mail. */
+    /** The sender's address computed from {@code SSIGPK} and {@code SRH}, or {@code null} for anonymous mail. */
     public Address senderAddress() {
-        return senderKey == null ? null : Address.of(senderKey);
+        return senderKey == null ? null : Address.of(senderKey, senderReserve);
     }
 
     /** {@code SIG}, or {@code null}. */

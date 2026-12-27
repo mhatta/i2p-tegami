@@ -257,7 +257,7 @@ public final class Mime {
             Matcher m = ADDRESS.matcher(header);
             while (m.find()) {
                 try {
-                    out.add(Address.parse(m.group()).toString());
+                    out.add(Address.parseAny(m.group()).toString()); // old mail names old ones
                 } catch (InvalidAddressException e) {
                     // mistyped, or part of a name
                 }

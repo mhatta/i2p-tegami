@@ -35,7 +35,7 @@ public final class DataPackets {
         if (data.length < 2) {
             throw new MalformedPacketException("data packet too short");
         }
-        if ((data[1] & 0xFF) != Protocol.VERSION) {
+        if ((data[1] & 0xFF) != (data[0] == DataPacket.TYPE_BUNDLE ? KeyBundle.VERSION : Protocol.VERSION)) {
             throw new MalformedPacketException("unknown data packet version " + (data[1] & 0xFF));
         }
         return switch (data[0]) {

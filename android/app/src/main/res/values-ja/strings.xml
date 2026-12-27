@@ -209,6 +209,12 @@
     <string name="confirm_delivery">届いたか確かめる</string>
     <string name="confirm_delivery_note">預け先から消えたかを見て、受け取られたと判断します</string>
     <string name="error_address">Tegamiのアドレスではありません</string>
+    <string name="error_old_address">0.3.0までの古い形式のアドレスです。相手に新しいアドレスを聞いてください</string>
+    <string name="contact_old">古いアドレス（新しいものを聞いてください）</string>
+    <string name="sender_old">0.3.0までの古い形式のアドレスから届いたメールです。返信はできません。</string>
+    <string name="addresses_changed">アドレスが新しくなりました</string>
+    <string name="addresses_changed_text">0.4.0からアドレスの形式が変わり、これまでのアドレスは使えなくなりました。メールは残っています。新しいアドレスを相手に知らせ、相手の新しいアドレスも聞いてください。相手にも0.4.0が必要です。</string>
+    <string name="addresses_changed_ok">わかりました</string>
     <string name="error_recipients">あて先が多すぎます（%1$d件まで）</string>
     <string name="error_attachments">添付ファイルが大きすぎます</string>
     <string name="error_large">大きすぎます。添付は合わせて約%1$d KiBまでです</string>

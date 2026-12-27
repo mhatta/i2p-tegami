@@ -1,3 +1,4 @@
+- Your address changes: fetch your mail before you update, and give out the new address. Everybody needs 0.4.0
 - Mail to several people, with Cc and Bcc, and "Reply to all"
 - Blind copies go out up to 15 minutes later, so that the nodes cannot easily tell whom you did not name
 - A mail shows who else got it

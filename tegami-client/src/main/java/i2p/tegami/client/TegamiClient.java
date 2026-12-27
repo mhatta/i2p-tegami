@@ -54,6 +54,7 @@ import i2p.tegami.core.ReceivedMessage;
 import i2p.tegami.crypto.Address;
 import i2p.tegami.crypto.Bytes;
 import i2p.tegami.crypto.InvalidAddressException;
+import i2p.tegami.crypto.OldAddressException;
 import i2p.tegami.crypto.PrivateFile;
 import i2p.tegami.crypto.store.MasterKey;
 import i2p.tegami.crypto.store.PasswordIncorrectException;
@@ -97,6 +98,7 @@ public final class TegamiClient implements AutoCloseable {
     private static final int LARGE = 1 << 20;
     /** The most messages named in a References header. */
     private static final int MAX_REFERENCES = 20;
+    private static final String NEW_ADDRESSES_SEEN = "newAddressesSeen";
     private static final Pattern MESSAGE_ID = Pattern.compile("<[!-;=?-~]{1,200}>");
     static final long RETRY_START_MS = 60_000;
     /** How often to look for peers before the upkeep starts. */
@@ -493,6 +495,13 @@ public final class TegamiClient implements AutoCloseable {
         }
         try {
             mail = new MailClient(new LateNetwork(this::network), scheduler, store, config.mail(), config.params(), random);
+            Map<String, String> moved = new java.util.HashMap<>();
+            for (Identity id : mail.identities()) {
+                if (id.oldAddress() != null) {
+                    moved.put(id.oldAddress().toString(), id.address().toString());
+                }
+            }
+            folders.setMoved(moved);
             applyPrivacySettings();
             startUpkeep();
         } catch (IOException | MailException e) {
@@ -805,6 +814,27 @@ public final class TegamiClient implements AutoCloseable {
             }
         }
         throw new ClientException(Reason.NO_SUCH_IDENTITY, "no such identity");
+    }
+
+    /** An identity that got a new address, because the one it had is of the form used until 0.3.0. */
+    public record NewAddress(String name, String old, String address) {
+    }
+
+    /** The own addresses that are new since 0.3.0, until {@link #newAddressesSeen} says that the user knows. */
+    public List<NewAddress> newAddresses() throws IOException {
+        List<NewAddress> out = new ArrayList<>();
+        if (!Boolean.TRUE.equals(folders().setting(NEW_ADDRESSES_SEEN, false))) {
+            for (Identity id : identities()) {
+                if (id.oldAddress() != null) {
+                    out.add(new NewAddress(id.name(), id.oldAddress().toString(), id.address().toString()));
+                }
+            }
+        }
+        return out;
+    }
+
+    public void newAddressesSeen() throws IOException {
+        folders().setSetting(NEW_ADDRESSES_SEEN, true);
     }
 
     /** Creates an identity; its key bundle is published once the node has peers. */
@@ -1310,9 +1340,12 @@ public final class TegamiClient implements AutoCloseable {
         }
     }
 
+    /** @throws ClientException if it is of the form used until 0.3.0 */
     private static Address recorded(Map<String, Object> recipient) throws IOException {
         try {
             return Address.parse((String) recipient.get("address"));
+        } catch (OldAddressException e) {
+            throw new ClientException(Reason.OLD_ADDRESS, e.getMessage());
         } catch (InvalidAddressException e) {
             throw new IOException("bad record", e);
         }

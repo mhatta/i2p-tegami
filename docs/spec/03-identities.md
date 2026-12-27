@@ -2,14 +2,32 @@
 
 ## 3.1. Addresses
 
-An identity has a long-term composite signing key. Its address is a hash of the
-public half:
+An identity has a long-term composite signing key, and a reserve key. Its address
+is a hash of the public halves of both:
 
-    AH   = H("tegami/addr/v1", SIGPK_ED | SIGPK_MLDSA)      [32]
-    CHK  = H("tegami/chk/v1", 0x01 | AH)[0:4]
-    ADDR = "tg1" | Base32(0x01 | AH | CHK)                  63 characters
+    KH   = H("tegami/skey/v2", SUITE | SIGPK_ED | SIGPK_MLDSA)   [32]
+    RH   = H("tegami/rkey/v2", RALG | RPK)                       [32]
+    AH   = H("tegami/addr/v2", KH | RH)                          [32]
+    CHK  = H("tegami/chk/v1", 0x02 | AH)[0:4]
+    ADDR = "tg1" | Base32(0x02 | AH | CHK)                       63 characters
 
-`0x01` is the version of the address format.
+`SUITE` (u8) is that of the signing key, 0x01 for PQ1. `RALG` (u8) is the kind of
+reserve key, 0x01 for SLH-DSA-SHA2-192s, and `RPK` its public key. `0x02` is the
+version of the address format.
+
+Everywhere else only `RH` is seen, never `RPK`. An implementation MUST NOT refuse a
+bundle or a mail because of an `RH` it knows nothing about: that is so for all of them.
+
+The reserve key signs nothing in this version. It is there so that a later version
+can let an identity replace its signing keys and keep its address, should they be
+stolen or their algorithms be broken; it rests on a hash function alone. Added
+later, it would have changed every address. Each identity MUST have a reserve key
+of its own, and MUST NOT share its seed with another.
+
+Version 0x01, which I2P-Tegami used up to 0.3.0, had
+`AH = H("tegami/addr/v1", SIGPK_ED | SIGPK_MLDSA)` and no reserve key. It MUST NOT
+be written to. A program SHOULD say so when it is given such an address, and not
+that it is mistyped.
 
 A reader strips white space at both ends, turns upper case into lower case, and
 MUST then check the prefix, the length, the Base32, the version and `CHK`.
@@ -29,9 +47,10 @@ regularly. The key bundle binds it to the address. It is stored in the DHT at
 | Field | Size | Content |
 |---|---|---|
 | TYPE | u8 | `'B'` (0x42) |
-| VER | u8 | 0x01 |
+| VER | u8 | 0x02 |
 | SIGPK_ED | [32] | Ed25519 public key |
 | SIGPK_MLDSA | [1952] | ML-DSA-65 public key |
+| RH | [32] | hash of the reserve key (3.1) |
 | KEMPK | [1216] | X-Wing public key |
 | KEMID | [8] | `H("tegami/kemid/v1", KEMPK)[0:8]` |
 | FROM | u64 | KEMPK is valid from this time |
@@ -39,7 +58,7 @@ regularly. The key bundle binds it to the address. It is stored in the DHT at
 | POW | u8 | proof of work asked for in the public mailbox, in bits |
 | SIG | [3373] | composite signature, `CTX` = `"bundle"`, over all fields above |
 
-A bundle is 6600 bytes.
+A bundle is 6632 bytes.
 
 Whoever uses or stores a bundle MUST check that
 
@@ -62,4 +81,5 @@ From then on nobody can open that mail, whatever keys leak later.
 
 The owner stores the bundle again every 24 hours and after each rotation.
 
-Version 1 has no way to revoke a signing key.
+There is no way yet to revoke or replace a signing key. The reserve key (3.1) is meant
+for that.

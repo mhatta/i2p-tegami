@@ -51,6 +51,11 @@ goes; in the case of `K` two answers are encrypted with one key and nonce.
 and node records, do not rest on classical cryptography alone. The authentication
 of I2P datagrams and destinations does.
 
+**A stolen signing key** can be used until its owner gives up the address: it cannot
+be revoked. The reserve key ([3.1](03-identities.md#31-addresses)) is meant to change that, but signs nothing
+yet, and will help against theft only if it is kept somewhere else than the signing
+key. The reference implementation keeps both in the same store.
+
 **Signatures cannot be denied.** The recipient of a signed mail can prove to
 others who wrote it. Whoever does not want that has to write anonymously.
 

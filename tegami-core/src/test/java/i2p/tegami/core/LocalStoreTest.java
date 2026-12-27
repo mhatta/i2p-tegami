@@ -137,7 +137,7 @@ class LocalStoreTest {
                 assertEquals(List.of(mail), s.list("mail"));
                 assertEquals(List.of("pending/p"), s.list("pending"));
                 assertEquals(old.toMillis(), s.modified("pending/p"));
-                assertEquals(0, MailState.decode(s.read("state")).accounts.size());
+                assertEquals(0, MailState.decode(s.read("state"), R).accounts.size());
             }
         }
         try (java.util.stream.Stream<Path> l = Files.walk(dir)) {
@@ -178,7 +178,7 @@ class LocalStoreTest {
         id.rotate(c, 1_797_400_000_000L + 23 * 86_400_000L, R);
         MailState s = new MailState();
         MailState.Account a = new MailState.Account(id);
-        Address bob = Address.of(CompositeSignature.generate(R).publicKey());
+        Address bob = Address.of(CompositeSignature.generate(R).publicKey(), new byte[32]);
         Contact cb = a.contact(bob);
         cb.bundle = Identity.create("bob", 3, c, 1_797_400_000_000L, R).bundle(R);
         cb.bundleFetched = 5;
@@ -189,13 +189,47 @@ class LocalStoreTest {
         a.handled.put(Bytes32.random(R), 7L);
         s.accounts.add(a);
         byte[] enc = s.encode();
-        MailState back = MailState.decode(enc);
+        MailState back = MailState.decode(enc, R);
         assertArrayEquals(enc, back.encode());
         MailState.Account b = back.account(id.address());
         assertEquals("alice", b.identity.name());
         assertEquals(2, b.identity.keys().size());
         assertEquals(cb.myPair, b.contacts.get(bob).myPair);
         assertArrayEquals(cb.bundle.encode(), b.contacts.get(bob).bundle.encode());
+    }
+
+    /** A state of 0.3.0: the identity keeps its keys and name, and gets a reserve key and a new address. */
+    @Test
+    void stateOfVersion1IsConverted() throws Exception {
+        CompositeSignature.PrivateKey key = CompositeSignature.generate(R);
+        String bob = Address.oldOf(CompositeSignature.generate(R).publicKey()).toString();
+        byte[] seed = Bytes32.random(R).bytes();
+        i2p.tegami.protocol.ByteWriter w = new i2p.tegami.protocol.ByteWriter().bytes(utf8("TGst")).u8(1).u16(1);
+        w.var16(utf8("alice")).var16(key.encoded()).u8(9).u64(1234);
+        w.u16(1).bytes(seed).u64(10).u64(20);
+        w.u16(1).var16(utf8(bob)).var32(new byte[6600]).u64(5).u8(3);
+        w.bytes32(Bytes32.random(R)).u32(20_800).u64(6).bytes32(Bytes32.random(R)).u32(20_800).u64(6);
+        w.u16(1).bytes32(Bytes32.random(R)).u32(20_801);
+        w.u32(1).bytes32(Bytes32.random(R)).u64(7);
+        MailState s = MailState.decode(w.toByteArray(), R);
+        assertTrue(s.converted);
+        MailState.Account a = s.accounts.get(0);
+        Identity id = a.identity;
+        assertEquals("alice", id.name());
+        assertEquals(9, id.pow());
+        assertEquals(0, id.published(), "to be published at once");
+        assertArrayEquals(seed, id.newestKey().seed());
+        assertArrayEquals(key.encoded(), id.signingKey().encoded());
+        assertEquals(Address.oldOf(key.publicKey()), id.oldAddress());
+        assertEquals(Address.of(key.publicKey(), id.reserveKey().hash()), id.address());
+        assertTrue(a.contacts.isEmpty() && a.lastEpoch.isEmpty() && a.handled.isEmpty());
+        id.bundle(R).verifyFor(id.address());
+
+        MailState again = MailState.decode(s.encode(), R);
+        assertFalse(again.converted);
+        assertEquals(id.address(), again.accounts.get(0).identity.address(), "the reserve key is kept");
+        assertEquals(id.oldAddress(), again.accounts.get(0).identity.oldAddress());
+        assertArrayEquals(s.encode(), again.encode());
     }
 
     private static byte[] utf8(String s) {

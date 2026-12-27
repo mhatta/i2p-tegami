@@ -69,7 +69,7 @@ class GeneratorTest {
             assertThrows(InvalidAddressException.class, () -> Address.parse(input), input);
             n++;
         }
-        assertEquals(6, n);
+        assertEquals(7, n);
         Matcher v = Pattern.compile("\"address\": \"(tg1[a-z2-7]{60})\"").matcher(json);
         assertTrue(v.find());
         Address.parse(v.group(1));

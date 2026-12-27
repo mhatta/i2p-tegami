@@ -42,7 +42,8 @@ import i2p.tegami.crypto.DecryptionException;
  * sent/ID       one sent mail: from, subject, time, signed, message (Base64), and recipients:
  *               for each address, kind, status, due, error and what came of it
  * outbox        ["ID", ...]   sent mail of which copies are still to be sent
- * settings      keepSentContent, autoLockMinutes, relays, delayDeletions, confirmDelivery
+ * settings      keepSentContent, autoLockMinutes, relays, delayDeletions, confirmDelivery,
+ *               newAddressesSeen
  * </pre>
  */
 final class Folders {
@@ -53,9 +54,16 @@ final class Folders {
     static final String SETTINGS = "settings";
 
     private final LocalStore store;
+    /** The addresses that the user's own identities had until 0.3.0, and those they have now. */
+    private Map<String, String> moved = Map.of();
 
     Folders(LocalStore store) {
         this.store = store;
+    }
+
+    /** Records that name an own address of before are read as if they named the one of now. */
+    synchronized void setMoved(Map<String, String> oldToNew) {
+        moved = Map.copyOf(oldToNew);
     }
 
     private Object read(String name, Object empty) throws IOException {
@@ -179,7 +187,9 @@ final class Folders {
     synchronized Set<String> seen() throws IOException {
         Set<String> out = new LinkedHashSet<>();
         for (Object o : (List<Object>) read(SEEN, List.of())) {
-            out.add(String.valueOf(o));
+            String key = String.valueOf(o);
+            int end = Math.max(0, key.indexOf('_'));
+            out.add(moved.getOrDefault(key.substring(0, end), key.substring(0, end)) + key.substring(end));
         }
         return out;
     }
@@ -205,7 +215,16 @@ final class Folders {
     synchronized Map<String, Object> sent(String id) throws IOException {
         checkId(id);
         Object o = read(SENT + "/" + id, null);
-        return o instanceof Map ? withRecipients((Map<String, Object>) o) : null;
+        return o instanceof Map ? fromNow(withRecipients((Map<String, Object>) o)) : null;
+    }
+
+    private Map<String, Object> fromNow(Map<String, Object> record) {
+        for (String k : List.of("from", "via")) {
+            if (record.get(k) instanceof String a && moved.containsKey(a)) {
+                record.put(k, moved.get(a));
+            }
+        }
+        return record;
     }
 
     /** What the record of a mail said of its only recipient until 0.3.1. */

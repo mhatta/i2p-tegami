@@ -45,3 +45,14 @@ older version is not noticed.
 The destination's private key and the relay keys are not encrypted, because the
 node has to run before anyone enters a password. They MUST be readable by their
 owner only.
+
+## A.3. The reserve key
+
+A reserve key ([3.1](03-identities.md#31-addresses)) is kept as a random seed of 32 bytes, with `RPK` beside it:
+
+    SK.seed | SK.prf | PK.seed = HKDF-SHA256(seed, salt = empty, info = "tegami/reserve/v2", L = 72)
+
+These are the inputs of `slh_keygen_internal` in FIPS 205, 24 bytes each.
+
+An identity of version 0x01 keeps its signing and encryption keys, and gets a
+reserve key and with it a new address when the store is first opened.

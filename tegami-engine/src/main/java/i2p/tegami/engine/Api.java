@@ -62,6 +62,8 @@ import i2p.tegami.crypto.Address;
  * POST /identities/publish {identity}
  * GET  /identities/qr?identity=A       the QR code of its address: a string of 0 and 1 for each row
  * POST /identities/rename {identity, name}   POST /identities/delete {identity, password}
+ * GET  /identities/new                 {name, old, address} of those whose address changed with 0.4.0
+ * POST /identities/new/seen            the user knows: that list is empty from now on
  * GET  /contacts   POST /contacts {name, address}   POST /contacts/delete {address}
  * GET  /messages?identity=A            summaries, newest first
  * GET  /message?identity=A&amp;id=M        headers, text, attachments
@@ -127,6 +129,7 @@ final class Api {
                 }
                 case "POST /unlock" -> {
                     client.unlock(password(body));
+                    engine.dropOldAppPasswords();
                     result = status();
                 }
                 case "POST /lock" -> {
@@ -161,6 +164,17 @@ final class Api {
                 }
                 case "GET /identities/qr" -> result = Map.of("rows", List.of(QrCode.of(
                         client.identity(need(q, "identity")).address() + "@" + Address.MAIL_DOMAIN)));
+                case "GET /identities/new" -> {
+                    List<Object> l = new ArrayList<>();
+                    for (TegamiClient.NewAddress n : client.newAddresses()) {
+                        l.add(Map.of("name", n.name(), "old", n.old(), "address", n.address()));
+                    }
+                    result = l;
+                }
+                case "POST /identities/new/seen" -> {
+                    client.newAddressesSeen();
+                    result = Map.of("ok", true);
+                }
                 case "GET /contacts" -> result = contacts();
                 case "POST /contacts" -> {
                     Map<String, Object> j = json(body);
@@ -315,7 +329,7 @@ final class Api {
     /** The HTTP status that says what a client's exception does. */
     static int status(ClientException.Reason r) {
         return switch (r) {
-            case PASSWORD_TOO_SHORT, BAD_ID, BAD_ADDRESS, TOO_MANY_RECIPIENTS, ANONYMOUS_SIGNED, BAD_SETTING -> 400;
+            case PASSWORD_TOO_SHORT, BAD_ID, BAD_ADDRESS, OLD_ADDRESS, TOO_MANY_RECIPIENTS, ANONYMOUS_SIGNED, BAD_SETTING -> 400;
             case WRONG_PASSWORD -> 403;
             case NO_SUCH_IDENTITY, NO_SUCH_MESSAGE -> 404;
             case ALREADY_SET_UP, NOT_SET_UP, BUSY, CONTENT_NOT_KEPT -> 409;
@@ -418,6 +432,7 @@ final class Api {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("name", c.name());
             m.put("address", c.address());
+            m.put("old", c.old());
             l.add(m);
         }
         return l;
@@ -491,6 +506,7 @@ final class Api {
         m.put("address", id.address().toString());
         m.put("mailAddress", id.address() + "@" + Address.MAIL_DOMAIN);
         m.put("published", id.published());
+        m.put("oldAddress", id.oldAddress() == null ? null : id.oldAddress().toString());
         return m;
     }
 
@@ -498,6 +514,7 @@ final class Api {
         Map<String, Object> m = message(r.message());
         m.put("id", id);
         m.put("signer", r.signer() == null ? null : r.signer().toString());
+        m.put("oldSigner", r.signer() != null && r.signer().isOld());
         m.put("received", r.received());
         return m;
     }

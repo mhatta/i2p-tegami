@@ -37,6 +37,7 @@ import java.util.logging.Logger;
 
 import i2p.tegami.client.ClientConfig;
 import i2p.tegami.client.ClientException;
+import i2p.tegami.client.ContactEntry;
 import i2p.tegami.client.TegamiClient;
 import i2p.tegami.core.Identity;
 import i2p.tegami.crypto.DataLock;
@@ -270,7 +271,8 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
         try {
             client.identity(address[0]);
         } catch (ClientException e) {
-            return null; // the identity was deleted
+            dropOldAppPasswords();
+            return null; // the identity was deleted, or has another address since 0.4.0
         }
         return address[0];
     }
@@ -281,6 +283,33 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
     /** The IMAP bookkeeping of an identity (UIDs, Trash); see MailGateway. */
     static String imapState(String address) {
         return "imap_" + address;
+    }
+
+    /** That bookkeeping; what there was under the address of before 0.4.0 goes on under the new one. */
+    Map<String, Object> imapDocument(String address) throws IOException {
+        Map<String, Object> d = document(imapState(address));
+        i2p.tegami.crypto.Address old = d.isEmpty() ? client.identity(address).oldAddress() : null;
+        if (old != null) {
+            d = document(imapState(old.toString()));
+            if (!d.isEmpty()) {
+                client.setDocument(imapState(address), d);
+                client.setDocument(imapState(old.toString()), null);
+            }
+        }
+        return d;
+    }
+
+    /**
+     * Withdraws the application passwords for addresses of before 0.4.0. An
+     * address is sealed with its password, so they cannot be taken over, and
+     * mail programs have to be set up for the new address anyway.
+     */
+    void dropOldAppPasswords() throws IOException {
+        for (Map<String, Object> p : appPasswords()) {
+            if (p.get("identity") instanceof String a && ContactEntry.isOld(a)) {
+                deleteAppPassword((String) p.get("id"));
+            }
+        }
     }
 
     /** A document of the engine, empty if there is none; a copy that can be changed. */

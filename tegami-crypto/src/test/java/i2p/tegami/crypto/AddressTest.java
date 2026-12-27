@@ -36,7 +36,8 @@ class AddressTest {
     @Test
     void formatAndRoundTrip() throws Exception {
         CompositeSignature.PrivateKey sk = CompositeSignature.generate(RANDOM);
-        Address a = Address.of(sk.publicKey());
+        byte[] rh = randomHash();
+        Address a = Address.of(sk.publicKey(), rh);
         String s = a.toString();
         assertEquals(63, s.length());
         assertTrue(s.startsWith("tg1"));
@@ -45,18 +46,24 @@ class AddressTest {
         assertEquals(s + "@tegami", a.toMailAddress());
         assertEquals(a, Address.parseMailAddress(a.toMailAddress()));
         assertEquals(a, Address.parseMailAddress(s.toUpperCase(Locale.ROOT) + "@TEGAMI"));
-        assertTrue(a.matches(sk.publicKey()));
-        assertFalse(a.matches(CompositeSignature.generate(RANDOM).publicKey()));
+        assertTrue(a.matches(sk.publicKey(), rh));
+        assertFalse(a.matches(CompositeSignature.generate(RANDOM).publicKey(), rh));
+        assertFalse(a.matches(sk.publicKey(), randomHash()));
     }
 
     @Test
     void matchesSpecFormula() {
         CompositeSignature.PrivateKey sk = CompositeSignature.generate(RANDOM);
-        byte[] ah = Hashes.sha256(Bytes.ascii("tegami/addr/v1"), sk.publicKey().ed25519(), sk.publicKey().mldsa());
-        byte[] chk = Bytes.slice(Hashes.sha256(Bytes.ascii("tegami/chk/v1"), new byte[] {1}, ah), 0, 4);
-        String expected = "tg1" + Base32.encode(Bytes.concat(new byte[] {1}, ah, chk));
-        assertEquals(expected, Address.of(sk.publicKey()).toString());
-        assertArrayEquals(ah, Address.of(sk.publicKey()).hash());
+        ReserveKey reserve = ReserveKey.generate(RANDOM);
+        byte[] kh = Hashes.sha256(Bytes.ascii("tegami/skey/v2"), new byte[] {1}, sk.publicKey().ed25519(),
+                sk.publicKey().mldsa());
+        byte[] rh = Hashes.sha256(Bytes.ascii("tegami/rkey/v2"), new byte[] {1}, reserve.publicKey());
+        assertArrayEquals(rh, reserve.hash());
+        byte[] ah = Hashes.sha256(Bytes.ascii("tegami/addr/v2"), kh, rh);
+        byte[] chk = Bytes.slice(Hashes.sha256(Bytes.ascii("tegami/chk/v1"), new byte[] {2}, ah), 0, 4);
+        String expected = "tg1" + Base32.encode(Bytes.concat(new byte[] {2}, ah, chk));
+        assertEquals(expected, Address.of(sk.publicKey(), rh).toString());
+        assertArrayEquals(ah, Address.of(sk.publicKey(), rh).hash());
     }
 
     @Test
@@ -84,11 +91,30 @@ class AddressTest {
         assertThrows(InvalidAddressException.class, () -> Address.parse(""));
         assertThrows(InvalidAddressException.class, () -> Address.parseMailAddress(s + "@example.com"));
 
-        // version byte other than 0x01, with a checksum computed for that version
+        // version byte other than 0x02, with a checksum computed for that version
         byte[] ah = a.hash();
-        byte[] chk = Bytes.slice(Hashes.h(Labels.CHK, new byte[] {2}, ah), 0, 4);
-        String v2 = "tg1" + Base32.encode(Bytes.concat(new byte[] {2}, ah, chk));
-        assertThrows(InvalidAddressException.class, () -> Address.parse(v2));
+        byte[] chk = Bytes.slice(Hashes.h(Labels.CHK, new byte[] {3}, ah), 0, 4);
+        String v3 = "tg1" + Base32.encode(Bytes.concat(new byte[] {3}, ah, chk));
+        assertThrows(InvalidAddressException.class, () -> Address.parse(v3));
+        assertThrows(InvalidAddressException.class, () -> Address.parseAny(v3));
+    }
+
+    /** Addresses of 0.3.0 can still be read, but are told apart. */
+    @Test
+    void oldAddresses() throws Exception {
+        CompositeSignature.PublicKey pk = CompositeSignature.generate(RANDOM).publicKey();
+        byte[] ah = Hashes.sha256(Bytes.ascii("tegami/addr/v1"), pk.ed25519(), pk.mldsa());
+        byte[] chk = Bytes.slice(Hashes.sha256(Bytes.ascii("tegami/chk/v1"), new byte[] {1}, ah), 0, 4);
+        String old = "tg1" + Base32.encode(Bytes.concat(new byte[] {1}, ah, chk));
+        assertEquals(old, Address.oldOf(pk).toString());
+        assertThrows(OldAddressException.class, () -> Address.parse(old));
+        assertThrows(OldAddressException.class, () -> Address.parseMailAddress(old + "@tegami"));
+        Address a = Address.parseAny(old);
+        assertTrue(a.isOld());
+        assertEquals(old, a.toString());
+        assertEquals(Address.oldOf(pk), a);
+        assertFalse(a.equals(Address.fromHash(ah)), "the same hash, but another version");
+        assertFalse(Address.fromHash(ah).isOld());
     }
 
     private static byte[] randomHash() {

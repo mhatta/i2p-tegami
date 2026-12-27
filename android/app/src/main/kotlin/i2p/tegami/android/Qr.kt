@@ -30,6 +30,7 @@ import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
 import i2p.tegami.crypto.Address
 import i2p.tegami.crypto.InvalidAddressException
+import i2p.tegami.crypto.OldAddressException
 
 /** Reads QR codes, on the device and from memory: no picture is kept. */
 object Qr {
@@ -55,6 +56,8 @@ object Qr {
     /** The Tegami address that a code holds (spec 4.3), without the domain; null if it holds something else. */
     fun address(text: String): String? = try {
         Address.parseMailAddress(text.trim()).toString()
+    } catch (_: OldAddressException) {
+        text.trim().lowercase().removeSuffix("@tegami") // whoever takes it says what is wrong with it
     } catch (_: InvalidAddressException) {
         null
     }

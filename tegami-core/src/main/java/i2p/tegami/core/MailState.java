@@ -19,6 +19,7 @@
 
 package i2p.tegami.core;
 
+import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -27,6 +28,7 @@ import java.util.Map;
 import i2p.tegami.crypto.Address;
 import i2p.tegami.crypto.CompositeSignature;
 import i2p.tegami.crypto.InvalidAddressException;
+import i2p.tegami.crypto.ReserveKey;
 import i2p.tegami.protocol.ByteReader;
 import i2p.tegami.protocol.ByteWriter;
 import i2p.tegami.protocol.Bytes32;
@@ -40,8 +42,9 @@ import i2p.tegami.protocol.data.KeyBundle;
  * implementation's format (spec 10 leaves it open).
  *
  * <pre>
- * "TGst" ‖ u8 version 1
- * u16 identities, each:  var16 name, var16 signing key, u8 POW, u64 published,
+ * "TGst" ‖ u8 version 2
+ * u16 identities, each:  var16 name, var16 signing key, bytes[32] reserve seed, bytes[48] reserve public key,
+ *                        var16 old address (version 1; may be empty), u8 POW, u64 published,
  *                        u16 keys, each: bytes[32] seed, u64 FROM, u64 UNTIL
  *   u16 contacts, each:  var16 address, var32 bundle (may be empty), u64 fetched,
  *                        u8 flags (1 = myPair, 2 = theirPair), [bytes[32] P, u32 FROM, u64 given],
@@ -49,10 +52,16 @@ import i2p.tegami.protocol.data.KeyBundle;
  *   u16 mailboxes read,  each: bytes[32] base, u32 last epoch read
  *   u32 handled entries, each: bytes[32] KEY, u64 time
  * </pre>
+ *
+ * Version 1, written until 0.3.0, had no reserve keys and no old address.
+ * Reading it gives each identity a reserve key, and with it a new address;
+ * what is known of contacts and mailboxes belongs to the old addresses and is
+ * dropped.
  */
 final class MailState {
     private static final byte[] MAGIC = {'T', 'G', 's', 't'};
-    private static final int VERSION = 1;
+    private static final int VERSION = 2;
+    private static final int VERSION_1 = 1;
 
     /** Per-identity data. */
     static final class Account {
@@ -72,6 +81,8 @@ final class MailState {
         }
     }
 
+    /** Whether this was read from version 1, and has to be written. */
+    boolean converted;
     final List<Account> accounts = new ArrayList<>();
 
     Account account(Address a) {
@@ -88,7 +99,10 @@ final class MailState {
         for (Account acc : accounts) {
             Identity id = acc.identity;
             w.var16(id.name().getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            w.var16(id.signingKey().encoded()).u8(id.pow()).u64(id.published());
+            w.var16(id.signingKey().encoded()).bytes(id.reserveKey().seed()).bytes(id.reserveKey().publicKey());
+            w.var16(id.oldAddress() == null ? new byte[0]
+                    : id.oldAddress().toString().getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            w.u8(id.pow()).u64(id.published());
             List<Identity.KemKey> keys = id.keys();
             w.u16(keys.size());
             for (Identity.KemKey k : keys) {
@@ -118,19 +132,35 @@ final class MailState {
         return w.toByteArray();
     }
 
-    static MailState decode(byte[] data) throws MalformedPacketException {
+    /** @param random makes the reserve keys that version 1 does not have */
+    static MailState decode(byte[] data, SecureRandom random) throws MalformedPacketException {
         ByteReader r = new ByteReader(data);
         for (byte b : MAGIC) {
             r.expect(b & 0xFF, "state magic");
         }
-        r.expect(VERSION, "state version");
+        int version = r.u8("state version");
+        if (version != VERSION && version != VERSION_1) {
+            throw new MalformedPacketException("unknown state version " + version);
+        }
         MailState s = new MailState();
+        s.converted = version == VERSION_1;
         int n = r.u16("identities");
         for (int i = 0; i < n; i++) {
             String name = new String(r.bytes(r.length16("name", 0xFFFF), "name"),
                     java.nio.charset.StandardCharsets.UTF_8);
             CompositeSignature.PrivateKey key = CompositeSignature.PrivateKey
                     .decode(r.bytes(r.length16("key", 0xFFFF), "key"));
+            ReserveKey reserve;
+            Address old;
+            if (s.converted) {
+                reserve = ReserveKey.generate(random);
+                old = Address.oldOf(key.publicKey());
+            } else {
+                reserve = ReserveKey.of(r.bytes(ReserveKey.SEED_SIZE, "reserve seed"),
+                        r.bytes(ReserveKey.PUBLIC_KEY_SIZE, "RPK"));
+                byte[] o = r.bytes(r.length16("old address", 0xFF), "old address");
+                old = o.length == 0 ? null : address(o);
+            }
             int pow = r.u8("POW");
             long published = r.u64("published");
             int nk = r.u16("keys");
@@ -138,19 +168,13 @@ final class MailState {
             for (int j = 0; j < nk; j++) {
                 keys.add(new Identity.KemKey(r.bytes(32, "seed"), r.u64("FROM"), r.u64("UNTIL")));
             }
-            Account acc = new Account(new Identity(name, key, pow, keys, published));
+            Account acc = new Account(new Identity(name, key, reserve, old, pow, keys, s.converted ? 0 : published));
             int nc = r.u16("contacts");
             for (int j = 0; j < nc; j++) {
-                Address a;
-                try {
-                    a = Address.parse(new String(r.bytes(r.length16("address", 0xFF), "address"),
-                            java.nio.charset.StandardCharsets.US_ASCII));
-                } catch (InvalidAddressException e) {
-                    throw new MalformedPacketException("bad contact address");
-                }
+                Address a = address(r.bytes(r.length16("address", 0xFF), "address"));
                 Contact c = new Contact(a);
                 byte[] b = r.bytes(r.length32("bundle", KeyBundle.SIZE), "bundle");
-                c.bundle = b.length == 0 ? null : KeyBundle.decode(b);
+                c.bundle = b.length == 0 || s.converted ? null : KeyBundle.decode(b);
                 c.bundleFetched = r.u64("fetched");
                 int flags = r.u8("flags");
                 if ((flags & 1) != 0) {
@@ -173,9 +197,22 @@ final class MailState {
             for (long j = 0; j < nh; j++) {
                 acc.handled.put(r.bytes32("KEY"), r.u64("time"));
             }
+            if (s.converted) {
+                acc.contacts.clear();
+                acc.lastEpoch.clear();
+                acc.handled.clear();
+            }
             s.accounts.add(acc);
         }
         r.expectEnd("state");
         return s;
+    }
+
+    private static Address address(byte[] ascii) throws MalformedPacketException {
+        try {
+            return Address.parseAny(new String(ascii, java.nio.charset.StandardCharsets.US_ASCII));
+        } catch (InvalidAddressException e) {
+            throw new MalformedPacketException("bad address");
+        }
     }
 }

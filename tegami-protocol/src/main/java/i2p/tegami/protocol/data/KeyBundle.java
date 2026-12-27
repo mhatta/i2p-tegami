@@ -26,6 +26,7 @@ import i2p.tegami.crypto.Bytes;
 import i2p.tegami.crypto.CompositeSignature;
 import i2p.tegami.crypto.Hashes;
 import i2p.tegami.crypto.Labels;
+import i2p.tegami.crypto.ReserveKey;
 import i2p.tegami.crypto.XWing;
 import i2p.tegami.protocol.ByteReader;
 import i2p.tegami.protocol.ByteWriter;
@@ -39,18 +40,20 @@ import i2p.tegami.protocol.Protocol;
  * long-term composite key and stored at {@code BKEY = H("tegami/bundle/v1", AH)}.
  *
  * <pre>
- * TYPE 'B' ‖ VER ‖ SIGPK_ED[32] ‖ SIGPK_MLDSA[1952] ‖ KEMPK[1216] ‖ KEMID[8]
- *          ‖ FROM u64 ‖ UNTIL u64 ‖ POW u8 ‖ SIG[3373]        = 6,600 bytes
+ * TYPE 'B' ‖ VER 2 ‖ SIGPK_ED[32] ‖ SIGPK_MLDSA[1952] ‖ RH[32] ‖ KEMPK[1216] ‖ KEMID[8]
+ *          ‖ FROM u64 ‖ UNTIL u64 ‖ POW u8 ‖ SIG[3373]        = 6,632 bytes
  * </pre>
  *
  * {@code SIG} covers {@code TYPE} through {@code POW} with context label {@code bundle}.
  */
 public final class KeyBundle implements DataPacket {
-    public static final int SIZE = 6600;
+    public static final int SIZE = 6632;
+    public static final int VERSION = 0x02;
     public static final int KEMID_SIZE = 8;
-    private static final int SIGNED_SIZE = SIZE - CompositeSignature.SIGNATURE_SIZE; // 3,227
+    private static final int SIGNED_SIZE = SIZE - CompositeSignature.SIGNATURE_SIZE; // 3,259
 
     private final CompositeSignature.PublicKey signingKey;
+    private final byte[] reserveHash;
     private final byte[] kemPublicKey;
     private final byte[] kemId;
     private final long from;
@@ -58,9 +61,10 @@ public final class KeyBundle implements DataPacket {
     private final int pow;
     private final byte[] signature;
 
-    private KeyBundle(CompositeSignature.PublicKey signingKey, byte[] kemPublicKey, byte[] kemId, long from,
-            long until, int pow, byte[] signature) {
+    private KeyBundle(CompositeSignature.PublicKey signingKey, byte[] reserveHash, byte[] kemPublicKey, byte[] kemId,
+            long from, long until, int pow, byte[] signature) {
         this.signingKey = signingKey;
+        this.reserveHash = reserveHash;
         this.kemPublicKey = kemPublicKey;
         this.kemId = kemId;
         this.from = from;
@@ -69,33 +73,41 @@ public final class KeyBundle implements DataPacket {
         this.signature = signature;
     }
 
-    /** Creates and signs a bundle (hedged ML-DSA). */
-    public static KeyBundle create(CompositeSignature.PrivateKey identity, byte[] kemPublicKey, long from, long until,
-            int pow, SecureRandom random) {
-        return build(identity, kemPublicKey, from, until, pow, random);
+    /**
+     * Creates and signs a bundle (hedged ML-DSA).
+     *
+     * @param reserveHash {@code RH} of the identity, see {@link ReserveKey#hash()}
+     */
+    public static KeyBundle create(CompositeSignature.PrivateKey identity, byte[] reserveHash, byte[] kemPublicKey,
+            long from, long until, int pow, SecureRandom random) {
+        return build(identity, reserveHash, kemPublicKey, from, until, pow, random);
     }
 
     /** {@link #create} with deterministic ML-DSA, for test vectors only. */
-    public static KeyBundle createDeterministic(CompositeSignature.PrivateKey identity, byte[] kemPublicKey,
-            long from, long until, int pow) {
-        return build(identity, kemPublicKey, from, until, pow, null);
+    public static KeyBundle createDeterministic(CompositeSignature.PrivateKey identity, byte[] reserveHash,
+            byte[] kemPublicKey, long from, long until, int pow) {
+        return build(identity, reserveHash, kemPublicKey, from, until, pow, null);
     }
 
-    private static KeyBundle build(CompositeSignature.PrivateKey identity, byte[] kemPublicKey, long from,
-            long until, int pow, SecureRandom random) {
+    private static KeyBundle build(CompositeSignature.PrivateKey identity, byte[] reserveHash, byte[] kemPublicKey,
+            long from, long until, int pow, SecureRandom random) {
         if (kemPublicKey.length != XWing.PUBLIC_KEY_SIZE) {
             throw new IllegalArgumentException("KEMPK must be 1216 bytes");
         }
         if (pow < 0 || pow > 0xFF || from < 0 || until < 0) {
             throw new IllegalArgumentException("field out of range");
         }
-        KeyBundle unsigned = new KeyBundle(identity.publicKey(), kemPublicKey.clone(), kemIdOf(kemPublicKey), from,
-                until, pow, null);
+        if (reserveHash.length != ReserveKey.HASH_SIZE) {
+            throw new IllegalArgumentException("RH must be 32 bytes");
+        }
+        KeyBundle unsigned = new KeyBundle(identity.publicKey(), reserveHash.clone(), kemPublicKey.clone(),
+                kemIdOf(kemPublicKey), from, until, pow, null);
         byte[] tbs = unsigned.signedPart();
         byte[] sig = random == null
                 ? CompositeSignature.signDeterministic(identity, Labels.CTX_BUNDLE, tbs)
                 : CompositeSignature.sign(identity, Labels.CTX_BUNDLE, tbs, random);
-        return new KeyBundle(unsigned.signingKey, unsigned.kemPublicKey, unsigned.kemId, from, until, pow, sig);
+        return new KeyBundle(unsigned.signingKey, unsigned.reserveHash, unsigned.kemPublicKey, unsigned.kemId, from,
+                until, pow, sig);
     }
 
     /** {@code KEMID = H("tegami/kemid/v1", KEMPK)[0:8]}. */
@@ -108,16 +120,17 @@ public final class KeyBundle implements DataPacket {
         return Bytes32.of(Hashes.h(Labels.BUNDLE, ah));
     }
 
-    /** Parses the 6,600-byte form. Checks the layout only; call {@link #verify} before use. */
+    /** Parses the 6,632-byte form. Checks the layout only; call {@link #verify} before use. */
     public static KeyBundle decode(byte[] data) throws MalformedPacketException {
         if (data.length != SIZE) {
             throw new MalformedPacketException("key bundle must be " + SIZE + " bytes, got " + data.length);
         }
         ByteReader r = new ByteReader(data);
         r.expect(TYPE_BUNDLE, "bundle TYPE");
-        r.expect(Protocol.VERSION, "bundle VER");
+        r.expect(VERSION, "bundle VER");
         byte[] ed = r.bytes(CompositeSignature.ED25519_PUBLIC_KEY_SIZE, "SIGPK_ED");
         byte[] ml = r.bytes(CompositeSignature.MLDSA_PUBLIC_KEY_SIZE, "SIGPK_MLDSA");
+        byte[] reserve = r.bytes(ReserveKey.HASH_SIZE, "RH");
         byte[] kem = r.bytes(XWing.PUBLIC_KEY_SIZE, "KEMPK");
         byte[] kemId = r.bytes(KEMID_SIZE, "KEMID");
         long from = r.u64("FROM");
@@ -125,7 +138,7 @@ public final class KeyBundle implements DataPacket {
         int pow = r.u8("POW");
         byte[] sig = r.bytes(CompositeSignature.SIGNATURE_SIZE, "SIG");
         r.expectEnd("bundle");
-        return new KeyBundle(CompositeSignature.PublicKey.of(ed, ml), kem, kemId, from, until, pow, sig);
+        return new KeyBundle(CompositeSignature.PublicKey.of(ed, ml), reserve, kem, kemId, from, until, pow, sig);
     }
 
     @Override
@@ -139,9 +152,9 @@ public final class KeyBundle implements DataPacket {
     }
 
     private byte[] signedPart() {
-        byte[] out = new ByteWriter(SIGNED_SIZE).u8(TYPE_BUNDLE).u8(Protocol.VERSION)
-                .bytes(signingKey.ed25519()).bytes(signingKey.mldsa()).bytes(kemPublicKey).bytes(kemId)
-                .u64(from).u64(until).u8(pow).toByteArray();
+        byte[] out = new ByteWriter(SIGNED_SIZE).u8(TYPE_BUNDLE).u8(VERSION)
+                .bytes(signingKey.ed25519()).bytes(signingKey.mldsa()).bytes(reserveHash).bytes(kemPublicKey)
+                .bytes(kemId).u64(from).u64(until).u8(pow).toByteArray();
         assert out.length == SIGNED_SIZE;
         return out;
     }
@@ -168,7 +181,7 @@ public final class KeyBundle implements DataPacket {
 
     /** All four receiver checks of spec 4.3 for a bundle about to be used with {@code address}. */
     public void verifyFor(Address address) throws InvalidPacketException {
-        if (!address.matches(signingKey)) {
+        if (!address.matches(signingKey, reserveHash)) {
             throw new InvalidPacketException("bundle does not belong to " + address);
         }
         verify();
@@ -200,16 +213,21 @@ public final class KeyBundle implements DataPacket {
 
     /** The address of the identity that signed this bundle. */
     public Address address() {
-        return Address.of(signingKey);
+        return Address.of(signingKey, reserveHash);
     }
 
     /** The DHT key this bundle is stored at. */
     public Bytes32 bkey() {
-        return bkey(Address.addressHash(signingKey));
+        return bkey(Address.addressHash(signingKey, reserveHash));
     }
 
     public CompositeSignature.PublicKey signingKey() {
         return signingKey;
+    }
+
+    /** {@code RH}: the hash of the reserve key. */
+    public byte[] reserveHash() {
+        return reserveHash.clone();
     }
 
     public byte[] kemPublicKey() {

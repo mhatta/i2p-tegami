@@ -31,7 +31,12 @@ public final class Labels {
     }
 
     // 4.2 Address
-    public static final String ADDR = "tegami/addr/v1";
+    public static final String SKEY = "tegami/skey/v2";
+    public static final String RKEY = "tegami/rkey/v2";
+    public static final String ADDR = "tegami/addr/v2";
+    public static final String RESERVE = "tegami/reserve/v2";
+    /** Address version 1, read only in old mail and to convert old identities. */
+    public static final String ADDR_V1 = "tegami/addr/v1";
     public static final String CHK = "tegami/chk/v1";
 
     // 4.3 Key bundle

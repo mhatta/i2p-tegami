@@ -19,6 +19,22 @@
 
 package i2p.tegami.client;
 
+import i2p.tegami.crypto.Address;
+import i2p.tegami.crypto.InvalidAddressException;
+
 /** Someone in the address book: {@code address} is {@code tg1...} without the domain. */
 public record ContactEntry(String name, String address) {
+    /** Whether the address is of the form that was used until 0.3.0: nothing can be sent to it. */
+    public boolean old() {
+        return isOld(address);
+    }
+
+    /** {@link #old} for any address. */
+    public static boolean isOld(String address) {
+        try {
+            return Address.parseAny(address).isOld();
+        } catch (InvalidAddressException e) {
+            return false;
+        }
+    }
 }

@@ -28,6 +28,7 @@ import java.util.List;
 import i2p.tegami.crypto.Address;
 import i2p.tegami.crypto.CompositeSignature;
 import i2p.tegami.crypto.DecryptionException;
+import i2p.tegami.crypto.ReserveKey;
 import i2p.tegami.crypto.XWing;
 import i2p.tegami.protocol.Bytes32;
 import i2p.tegami.protocol.InvalidPacketException;
@@ -38,8 +39,8 @@ import i2p.tegami.protocol.data.Fragment;
 import i2p.tegami.protocol.data.KeyBundle;
 
 /**
- * A mail identity (spec 4.1): the long-term signing key, which gives the
- * address, and the encryption keys, which are rotated.
+ * A mail identity (spec 4.1): the long-term signing key and the reserve key,
+ * which give the address, and the encryption keys, which are rotated.
  *
  * <p>Rotation (spec 4.1, 4.3): a new X-Wing key is made when the newest one
  * expires within {@code rotateBefore}; it is valid for {@code kemLifetime}.
@@ -77,15 +78,21 @@ public final class Identity {
 
     private String name;
     private final CompositeSignature.PrivateKey signingKey;
+    private final ReserveKey reserveKey;
     private final Address address;
+    private final Address oldAddress;
     private final List<KemKey> keys = new ArrayList<>();
     private int pow;
     private long published;
 
-    Identity(String name, CompositeSignature.PrivateKey signingKey, int pow, List<KemKey> keys, long published) {
+    /** @param oldAddress the version 1 address it had until 0.3.0, or {@code null} */
+    Identity(String name, CompositeSignature.PrivateKey signingKey, ReserveKey reserveKey, Address oldAddress, int pow,
+            List<KemKey> keys, long published) {
         this.name = name;
         this.signingKey = signingKey;
-        this.address = Address.of(signingKey.publicKey());
+        this.reserveKey = reserveKey;
+        this.address = Address.of(signingKey.publicKey(), reserveKey.hash());
+        this.oldAddress = oldAddress;
         this.pow = pow;
         this.keys.addAll(keys);
         this.published = published;
@@ -93,7 +100,8 @@ public final class Identity {
 
     /** A new identity with one encryption key valid from {@code now}. */
     public static Identity create(String name, int pow, MailConfig config, long now, SecureRandom random) {
-        Identity id = new Identity(name, CompositeSignature.generate(random), pow, List.of(), 0);
+        Identity id = new Identity(name, CompositeSignature.generate(random), ReserveKey.generate(random), null,
+                pow, List.of(), 0);
         id.keys.add(newKey(config, now, random));
         return id;
     }
@@ -118,10 +126,16 @@ public final class Identity {
             k.erase();
         }
         signingKey.destroy();
+        reserveKey.destroy();
     }
 
     public Address address() {
         return address;
+    }
+
+    /** The version 1 address it had until 0.3.0, or {@code null} if it is newer. */
+    public Address oldAddress() {
+        return oldAddress;
     }
 
     /** The address hash {@code AH}. */
@@ -131,6 +145,10 @@ public final class Identity {
 
     CompositeSignature.PrivateKey signingKey() {
         return signingKey;
+    }
+
+    ReserveKey reserveKey() {
+        return reserveKey;
     }
 
     /** Proof of work asked of first-time senders (the bundle's {@code POW}, spec 8.4). */
@@ -212,7 +230,7 @@ public final class Identity {
     /** The signed key bundle for the newest key (spec 4.3). */
     public KeyBundle bundle(SecureRandom random) {
         KemKey k = newestKey();
-        return KeyBundle.create(signingKey, k.publicKey(), k.from(), k.until(), pow, random);
+        return KeyBundle.create(signingKey, reserveKey.hash(), k.publicKey(), k.from(), k.until(), pow, random);
     }
 
     @Override

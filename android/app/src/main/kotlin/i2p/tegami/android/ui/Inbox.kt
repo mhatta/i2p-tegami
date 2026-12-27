@@ -90,6 +90,9 @@ fun InboxScreen(model: MainViewModel, s: Status) {
         },
     ) {
         StatusLine(model, s)
+        if (model.addressesChanged) {
+            AddressesChanged(model)
+        }
         if (model.offerNotices) {
             OfferNotices(model)
         }
@@ -102,6 +105,28 @@ fun InboxScreen(model: MainViewModel, s: Status) {
             // room below, so that the button does not cover the last one
             else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
                 items(mails, { it.summary.id() }) { m -> Row(m) { model.go(Place.Message(m.summary.id())) } }
+            }
+        }
+    }
+}
+
+/** After the update to 0.4.0, until the user says that they know. */
+@Composable
+private fun AddressesChanged(model: MainViewModel) {
+    Surface(
+        Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        MaterialTheme.shapes.medium,
+        MaterialTheme.colorScheme.tertiaryContainer,
+    ) {
+        Column(Modifier.fillMaxWidth().padding(start = 16.dp, top = 14.dp, end = 8.dp, bottom = 4.dp)) {
+            Text(stringResource(R.string.addresses_changed), fontWeight = FontWeight.Bold)
+            Text(
+                stringResource(R.string.addresses_changed_text), Modifier.padding(top = 6.dp),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Row(Modifier.align(Alignment.End)) {
+                TextButton({ model.go(Place.Address) }) { Text(stringResource(R.string.address_title)) }
+                TextButton({ model.addressesSeen() }) { Text(stringResource(R.string.addresses_changed_ok)) }
             }
         }
     }

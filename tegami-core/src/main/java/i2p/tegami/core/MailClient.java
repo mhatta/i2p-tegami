@@ -153,7 +153,14 @@ public final class MailClient implements AutoCloseable {
         this.params = params;
         this.random = random;
         try {
-            this.state = MailState.decode(store.read(LocalStore.STATE));
+            this.state = MailState.decode(store.read(LocalStore.STATE), random);
+            if (state.converted) {
+                // parts of mail to the old addresses: the rest cannot come any more
+                for (String n : store.list("pending")) {
+                    store.delete(n);
+                }
+                save(); // before anybody learns the new addresses
+            }
         } catch (DecryptionException | MalformedPacketException e) {
             throw new MailException("cannot read the mail state", e);
         }
@@ -280,6 +287,9 @@ public final class MailClient implements AutoCloseable {
         if (signed && from == null) {
             throw new IllegalArgumentException("a signed mail needs an identity");
         }
+        if (to.isOld()) {
+            return Futures.failed(new MailException(to + " is an address of the old form; nothing can be sent to it"));
+        }
         // The message is cut up before the key bundle is fetched: the cutting needs no bundle, and a
         // message too large for its mailbox (MessageTooLargeException) fails here, at once.
         List<Fragment> fragments;
@@ -301,7 +311,7 @@ public final class MailClient implements AutoCloseable {
             byte[] filtered = HeaderFilter.outgoing(message, msid, now, signed);
             try {
                 fragments = MessageCodec.encode(filtered, msid, Bytes32.of(to.hash()),
-                        signed ? from.signingKey() : null, pair, pairFrom, params,
+                        signed ? from.signingKey() : null, signed ? from.reserveKey().hash() : null, pair, pairFrom, params,
                         priv ? params.maxFragments() : params.pubMaxFragments(), random);
             } catch (MailException e) {
                 return Futures.failed(e);
@@ -938,8 +948,9 @@ public final class MailClient implements AutoCloseable {
         return true;
     }
 
+    /** What the files of an identity are named after: the address hash it had first. */
     private static String owner(Identity id) {
-        return id.ah().toHex().substring(0, 16);
+        return Bytes32.of((id.oldAddress() != null ? id.oldAddress() : id.address()).hash()).toHex().substring(0, 16);
     }
 
     /**

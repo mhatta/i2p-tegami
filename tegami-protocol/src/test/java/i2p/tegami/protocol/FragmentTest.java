@@ -97,7 +97,7 @@ class FragmentTest {
         Bytes32 p = Bytes32.random(F.random);
         ByteWriter hdr = new ByteWriter().u8(MailHeader.FLAG_PAIR).bytes32(p).u32(0).bytes32(p).bytes32(p).u32(7);
         byte[] hb = hdr.toByteArray();
-        byte[] unsignedPair = new ByteWriter().u8('U').u8(1).bytes32(msid).bytes32(p).u16(0).u16(1).var16(hb)
+        byte[] unsignedPair = new ByteWriter().u8('U').u8(2).bytes32(msid).bytes32(p).u16(0).u16(1).var16(hb)
                 .u8(0).var32(new byte[0]).zeros(100).toByteArray();
         MailHeader up = parse(unsignedPair).header();
         assertEquals(true, up.isPair());

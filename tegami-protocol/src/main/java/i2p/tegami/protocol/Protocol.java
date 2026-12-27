@@ -30,7 +30,7 @@ public final class Protocol {
     private Protocol() {
     }
 
-    /** {@code VER} of every v1 packet. */
+    /** {@code VER} of every packet but key bundles and fragments, which have version 2. */
     public static final int VERSION = 0x01;
 
     /** Cipher suite PQ1. */

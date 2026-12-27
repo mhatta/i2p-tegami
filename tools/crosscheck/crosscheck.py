@@ -22,6 +22,7 @@ Recomputes every vector from the specification text with Python libraries that
 share no code with the Java reference implementation (which uses BouncyCastle):
 
   ML-KEM-768  kyber-py        ML-DSA-65  dilithium-py
+  SLH-DSA     slh-dsa
   X25519, Ed25519, ChaCha20-Poly1305, HKDF  cryptography (OpenSSL)
   Argon2id    argon2-cffi (reference C implementation)
   SHA-2, SHA-3, SHAKE  hashlib
@@ -46,6 +47,9 @@ from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from dilithium_py.ml_dsa import ML_DSA_65
 from kyber_py.ml_kem import ML_KEM_768
+from slhdsa import sha2_192s
+from slhdsa.lowlevel import xmss
+from slhdsa.lowlevel.addresses import Address
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 VECTORS = ROOT / "docs/test-vectors/crypto-v1.json"
@@ -135,9 +139,22 @@ def xwing_decaps(ct, seed):
 # ---------------------------------------------------------------- addresses
 
 
+def reserve_key(seed):
+    """RPK of a reserve key: SK.seed | SK.prf | PK.seed come from the 32-byte seed (FIPS 205, algorithm 18)."""
+    s = hkdf(seed, b"", b"tegami/reserve/v2", 72)
+    sk_seed, pk_seed = s[:24], s[48:]
+    top = Address(sha2_192s.d - 1, 0)
+    return pk_seed + xmss.XMSS(sha2_192s).node(sk_seed, 0, sha2_192s.h_m, pk_seed, top)
+
+
+def address_hash(ed_pk, ml_pk, rpk):
+    kh = h("tegami/skey/v2", b"\x01", ed_pk, ml_pk)
+    return h("tegami/addr/v2", kh, h("tegami/rkey/v2", b"\x01", rpk))
+
+
 def address_of(ah):
-    chk = h("tegami/chk/v1", b"\x01", ah)[:4]
-    return "tg1" + b32(b"\x01" + ah + chk), chk
+    chk = h("tegami/chk/v1", b"\x02", ah)[:4]
+    return "tg1" + b32(b"\x02" + ah + chk), chk
 
 
 def parse_address(s):
@@ -153,7 +170,7 @@ def parse_address(s):
         return None
     if b32(raw) != body:  # rejects non-zero padding bits
         return None
-    if raw[0] != 1 or h("tegami/chk/v1", raw[:1], raw[1:33])[:4] != raw[33:37]:
+    if raw[0] != 2 or h("tegami/chk/v1", raw[:1], raw[1:33])[:4] != raw[33:37]:
         return None
     return raw[1:33]
 
@@ -193,7 +210,11 @@ def main():
         mldsa_sk[t["name"]] = (ed_seed, ml_sk, ed_pk, ml_pk)
         check(ed_pk.hex() == t["sigpk_ed"], "SIGPK_ED " + t["name"])
         check(ml_pk.hex() == t["sigpk_mldsa"], "SIGPK_MLDSA " + t["name"])
-        ah = h("tegami/addr/v1", ed_pk, ml_pk)
+        reserve_seed = shake_input(t["name"] + "/reserve-seed", 32)
+        rpk = reserve_key(reserve_seed)
+        check(reserve_seed.hex() == t["reserve_seed"] and rpk.hex() == t["rpk"], "RPK " + t["name"])
+        check(h("tegami/rkey/v2", b"\x01", rpk).hex() == t["rh"], "RH " + t["name"])
+        ah = address_hash(ed_pk, ml_pk, rpk)
         addr, chk = address_of(ah)
         check(ah.hex() == t["ah"] and chk.hex() == t["chk"], "AH/CHK " + t["name"])
         check(addr == t["address"] and t["mail_address"] == addr + "@tegami", "address " + t["name"])

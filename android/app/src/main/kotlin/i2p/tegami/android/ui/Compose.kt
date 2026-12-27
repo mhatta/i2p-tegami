@@ -168,6 +168,7 @@ private fun Recipients(model: MainViewModel, d: Draft, kind: SentMail.Kind, labe
     var open by remember { mutableStateOf(false) }
     val addresses = d.addresses(kind).map { it.removeSuffix("@tegami") }
     val names = model.names(addresses)
+    val contacts = model.contacts.filterNot { it.old() }
     Box {
         OutlinedTextField(
             d.typed(kind),
@@ -187,7 +188,7 @@ private fun Recipients(model: MainViewModel, d: Draft, kind: SentMail.Kind, labe
             },
             trailingIcon = {
                 Row {
-                    if (model.contacts.isNotEmpty()) {
+                    if (contacts.isNotEmpty()) {
                         IconButton({ open = true }) {
                             Icon(painterResource(R.drawable.ic_contacts), stringResource(R.string.contacts))
                         }
@@ -201,7 +202,7 @@ private fun Recipients(model: MainViewModel, d: Draft, kind: SentMail.Kind, labe
             keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Email),
         )
         DropdownMenu(open, { open = false }, Modifier.align(Alignment.TopEnd)) {
-            model.contacts.forEach { c ->
+            contacts.forEach { c ->
                 DropdownMenuItem({ Text(c.name) }, { open = false; model.edit(d.plus(kind, c.address)) })
             }
         }

@@ -123,17 +123,20 @@ def destination(ed_pk):
 def main():
     alice = key("alice")
     bob = key("bob")
-    bob_ah = cc.h("tegami/addr/v1", bob[1], bob[3])
+    reserve = {who: cc.reserve_key(cc.shake_input(who + "/reserve-seed", 32)) for who in ("alice", "bob")}
+    rh = {who: cc.h("tegami/rkey/v2", b"\x01", rpk) for who, rpk in reserve.items()}
+    bob_ah = cc.address_hash(bob[1], bob[3], reserve["bob"])
     bob_kem_seed = cc.shake_input("bob/kem-seed", 32)
     bob_kem_pk = cc.xwing_keygen(bob_kem_seed)
 
     # ---- key bundle (4.3)
     kb = V["key_bundle"]
     b = bytes.fromhex(kb["bundle"])
-    check(len(b) == 6600, "bundle length")
+    check(len(b) == 6632, "bundle length")
     r = Reader(b)
-    check(r.take(2) == b"B\x01", "bundle TYPE/VER")
-    ed, ml, kem, kemid = r.take(32), r.take(1952), r.take(1216), r.take(8)
+    check(r.take(2) == b"B\x02", "bundle TYPE/VER")
+    ed, ml, brh, kem, kemid = r.take(32), r.take(1952), r.take(32), r.take(1216), r.take(8)
+    check(brh == rh["bob"], "bundle RH = bob")
     frm, until, pow_, sig = r.u64(), r.u64(), r.u8(), r.take(3373)
     check(r.p == len(b), "bundle fully parsed")
     check(ed == bob[1] and ml == bob[3], "bundle SIGPK = bob")
@@ -173,7 +176,7 @@ def main():
         check(ct + ChaCha20Poly1305(key_).encrypt(b"\x00" * 12, u, aad) == sealed, "SEALED recomputed")
 
         r = Reader(u)
-        check(r.take(2) == b"U\x01", "fragment TYPE/VER")
+        check(r.take(2) == b"U\x02", "fragment TYPE/VER")
         msid, da, frid, nfr, hlen = r.take(32), r.take(32), r.u16(), r.u16(), r.u16()
         check(msid.hex() == em["msid"] and nfr == 2 and frid == fr["frid"], "MSID/FRID/NFR")
         check(da.hex() == fr["da"] and dv == cc.h("tegami/dv/v1", da) and dv.hex() == fr["dv"], "DA/DV")
@@ -184,11 +187,12 @@ def main():
             check(mhash == cc.h("tegami/msg/v1", b"\x00", msg_all) and mhash.hex() == em["mhash"], "MHASH")
             pairsec, pairfrom = r.take(32), r.u32()
             check(pairsec.hex() == em["pairsec"] and pairfrom == em["pairfrom"], "PAIR")
-            ssig_ed, ssig_ml, hsig = r.take(32), r.take(1952), r.take(3373)
-            check(r.p - hs == hlen == 69 + 36 + 1984 + 3373, "HLEN")
+            ssig_ed, ssig_ml, srh, hsig = r.take(32), r.take(1952), r.take(32), r.take(3373)
+            check(r.p - hs == hlen == 69 + 36 + 1984 + 32 + 3373, "HLEN")
             check(ssig_ed == alice[1] and ssig_ml == alice[3], "SSIGPK = alice")
+            check(srh == rh["alice"], "SRH = alice")
             signed = msid + struct.pack(">H", nfr) + bytes([flags]) + rcpt + struct.pack(">I", msize) + mhash \
-                + pairsec + struct.pack(">I", pairfrom)
+                + pairsec + struct.pack(">I", pairfrom) + srh
             check(verify_composite(ssig_ed, ssig_ml, "mail", signed, hsig), "mail signature verifies")
         else:
             check(hlen == 0, "HLEN = 0 outside fragment 0")

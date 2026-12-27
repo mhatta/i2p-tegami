@@ -9,6 +9,7 @@ without post-quantum algorithms will be defined.
 |---|---|---|
 | key encapsulation | X-Wing (ML-KEM-768 with X25519), draft-connolly-cfrg-xwing-kem-10 | seed 32, public key 1216, ciphertext 1120, shared secret 32 |
 | signature | Ed25519 (RFC 8032) and ML-DSA-65 (FIPS 204), both | public key 32 + 1952, signature 64 + 3309 |
+| reserve key | SLH-DSA-SHA2-192s (FIPS 205) | public key 48, signature 16224 |
 | encryption | ChaCha20-Poly1305 (RFC 8439) | key 32, nonce 12, tag 16 |
 | key derivation | HKDF-SHA-256 (RFC 5869) | |
 | hash | SHA-256 | 32 |
@@ -25,6 +26,9 @@ from a cryptographic random number generator.
 context of ML-DSA itself is empty, and its hedged variant is used.
 
 A verifier MUST check both signatures, and accept only if both are valid.
+
+The reserve key ([3.1](03-identities.md#31-addresses)) takes no part in these signatures,
+and signs nothing yet.
 
 ## 2.3. Sealing to a public key
 
@@ -51,7 +55,7 @@ shows as a failure of the tag.
 
 | Label | Use |
 |---|---|
-| `tegami/addr/v1`, `tegami/chk/v1` | address and its checksum ([3.1](03-identities.md#31-addresses)) |
+| `tegami/skey/v2`, `tegami/rkey/v2`, `tegami/addr/v2`, `tegami/chk/v1` | address and its checksum ([3.1](03-identities.md#31-addresses)) |
 | `tegami/bundle/v1`, `tegami/kemid/v1` | key bundle ([3.2](03-identities.md#32-key-bundles)) |
 | `tegami/sig/v1` | composite signatures (2.2) |
 | `tegami/node/v1` | node IDs ([4.2](04-nodes.md#42-node-ids-and-records)) |
@@ -60,4 +64,4 @@ shows as a failure of the tag.
 | `tegami/mbx/pub/v1`, `tegami/mbx/pair/v1` | mailboxes ([5.3](05-data-packets.md#53-mailboxes)) |
 | `tegami/pow/v1`, `tegami/email-pow/v1` | proof of work ([5.5](05-data-packets.md#55-proof-of-work)) |
 | `tegami/relay/v1`, `tegami/ret/v1`, `tegami/ret-layer/v1` | relays ([7](07-relays.md)) |
-| `tegami/store/v2`, `tegami/store-name/v1`, `tegami/store-index/v1` | local storage ([A](a-local-storage.md)) |
+| `tegami/store/v2`, `tegami/store-name/v1`, `tegami/store-index/v1`, `tegami/reserve/v2` | local storage ([A](a-local-storage.md)) |

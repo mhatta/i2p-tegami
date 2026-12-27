@@ -56,11 +56,12 @@ final class MessageCodec {
      * Splits a message into fragments, each with its own random {@code DA}.
      *
      * @param signer the sender's key for a signed mail, or {@code null} for anonymous
+     * @param signerReserve {@code RH} of the sender, or {@code null} for anonymous
      * @param pairSecret the private mailbox secret to offer, or {@code null}; only with a signer
      * @param maxFragments the limit for this mailbox ({@code MAX_FRAGMENTS} or {@code PUB_MAX_FRAGMENTS})
      */
     static List<Fragment> encode(byte[] message, Bytes32 msid, Bytes32 recipient,
-            CompositeSignature.PrivateKey signer, Bytes32 pairSecret, long pairFrom, ProtocolParams params,
+            CompositeSignature.PrivateKey signer, byte[] signerReserve, Bytes32 pairSecret, long pairFrom, ProtocolParams params,
             int maxFragments, SecureRandom random) throws MailException {
         byte[] deflated = deflated(message);
         int calg = deflated != null ? Fragment.CALG_DEFLATE : Fragment.CALG_NONE;
@@ -77,8 +78,8 @@ final class MessageCodec {
         }
         Bytes32 hash = MailHeader.messageHash(calg, all);
         MailHeader header = signer == null ? MailHeader.anonymous(recipient, all.length, hash)
-                : MailHeader.signed(signer, msid, (int) nfr, recipient, all.length, hash, pairSecret, pairFrom,
-                        random);
+                : MailHeader.signed(signer, signerReserve, msid, (int) nfr, recipient, all.length, hash,
+                        pairSecret, pairFrom, random);
         List<Fragment> out = new ArrayList<>();
         int off = 0;
         for (int i = 0; i < nfr; i++) {

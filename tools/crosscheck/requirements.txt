@@ -2,3 +2,4 @@ argon2-cffi>=23.1
 cryptography>=43
 dilithium-py>=1.5
 kyber-py>=1.2
+slh-dsa>=0.2.5

@@ -12,7 +12,7 @@ A mail without a signature is anonymous. The sender MUST remove `From`,
 one person knows that mailbox. (What the text gives away is up to its author.)
 
 The recipient applies the same list of headers again. In a signed mail it MUST
-replace the address in `From` by the one computed from `SSIGPK`; the display name
+replace the address in `From` by the one computed from `SSIGPK` and `SRH`; the display name
 MAY stay, but nothing vouches for it. From an unsigned mail it MUST remove
 `From`. It SHOULD then add
 

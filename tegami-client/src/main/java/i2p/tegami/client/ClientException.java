@@ -45,6 +45,8 @@ public final class ClientException extends RuntimeException {
         NO_SUCH_MESSAGE,
         BAD_ID,
         BAD_ADDRESS,
+        /** An address of the form that was used until 0.3.0; nothing can be sent to it. */
+        OLD_ADDRESS,
         /** {@link ClientException#detail} is how many there may be. */
         TOO_MANY_RECIPIENTS,
         /** Anonymous mail cannot be signed. */

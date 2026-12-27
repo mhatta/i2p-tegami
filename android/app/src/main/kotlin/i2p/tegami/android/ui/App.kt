@@ -104,6 +104,7 @@ fun text(p: Problem): String = when (p) {
         Reason.NOT_CONNECTED -> stringResource(R.string.error_not_connected)
         Reason.BUSY -> stringResource(R.string.error_busy)
         Reason.BAD_ADDRESS -> stringResource(R.string.error_address)
+        Reason.OLD_ADDRESS -> stringResource(R.string.error_old_address)
         Reason.TOO_MANY_RECIPIENTS -> stringResource(R.string.error_recipients, p.detail)
         Reason.TOO_LARGE -> stringResource(R.string.error_large, p.detail)
         Reason.TOO_LARGE_FIRST_MAIL -> stringResource(R.string.error_large_first, p.detail)

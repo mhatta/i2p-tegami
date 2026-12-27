@@ -39,7 +39,7 @@ recipient need not be online at the same time.
 |---|---|
 | node | one running program with one I2P destination |
 | identity | the long-term keys behind one mail address; a node can have several |
-| key bundle | an identity's current public keys, signed; the address is a hash of the signing keys |
+| key bundle | an identity's current public keys, signed; the address is a hash of the signing keys and the reserve key |
 | storage node | a node that keeps a packet because its ID is close to the packet's key |
 | relay | a node that passes a request on for another |
 | public mailbox | a mailbox that anyone who knows the address can compute |

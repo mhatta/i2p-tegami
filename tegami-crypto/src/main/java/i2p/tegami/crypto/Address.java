@@ -25,39 +25,62 @@ import java.util.Locale;
  * A Tegami address (spec section 4.2).
  *
  * <pre>
- * AH   = H("tegami/addr/v1", SIGPK_ED ‖ SIGPK_MLDSA)        // 32 bytes
- * CHK  = H("tegami/chk/v1", 0x01 ‖ AH), first 4 bytes
- * ADDR = "tg1" ‖ Base32(0x01 ‖ AH ‖ CHK)                     // 3 + 60 = 63 characters
+ * KH   = H("tegami/skey/v2", SUITE ‖ SIGPK_ED ‖ SIGPK_MLDSA)
+ * AH   = H("tegami/addr/v2", KH ‖ RH)                        // 32 bytes; RH: see ReserveKey
+ * CHK  = H("tegami/chk/v1", 0x02 ‖ AH), first 4 bytes
+ * ADDR = "tg1" ‖ Base32(0x02 ‖ AH ‖ CHK)                     // 3 + 60 = 63 characters
  * </pre>
  *
- * The address depends only on the long-term signing key; encryption keys are
- * distributed separately in the signed key bundle. Mail clients see it as
- * {@code ADDR@tegami}.
+ * The address depends only on the long-term signing key and the reserve key;
+ * encryption keys are distributed separately in the signed key bundle. Mail
+ * clients see it as {@code ADDR@tegami}.
+ *
+ * <p>Until 0.3.0 addresses had version 1: a hash of the signing key alone.
+ * They are still read where old mail and contacts name them ({@link #parseAny},
+ * {@link #isOld}), but nothing can be sent to them.
  */
 public final class Address {
     public static final String PREFIX = "tg1";
-    public static final int VERSION = 0x01;
+    public static final int VERSION = 0x02;
+    public static final int OLD_VERSION = 0x01;
     public static final int LENGTH = 63;
     public static final int HASH_SIZE = 32;
     public static final int CHECKSUM_SIZE = 4;
     public static final String MAIL_DOMAIN = "tegami";
 
+    /** {@code SUITE} of the signing key: Ed25519 with ML-DSA-65. */
+    private static final int SUITE = 0x01;
+
+    private final int version;
     private final byte[] hash;
     private final String text;
 
-    private Address(byte[] hash) {
+    private Address(int version, byte[] hash) {
+        this.version = version;
         this.hash = hash;
-        this.text = PREFIX + Base32.encode(Bytes.concat(Bytes.u8(VERSION), hash, checksum(hash)));
+        this.text = PREFIX + Base32.encode(Bytes.concat(Bytes.u8(version), hash, checksum(version, hash)));
     }
 
-    /** The address of a composite signing key. */
-    public static Address of(CompositeSignature.PublicKey key) {
-        return new Address(addressHash(key));
+    /**
+     * The address of a composite signing key and a reserve key.
+     *
+     * @param reserveHash {@code RH}, see {@link ReserveKey#hash()}
+     */
+    public static Address of(CompositeSignature.PublicKey key, byte[] reserveHash) {
+        return new Address(VERSION, addressHash(key, reserveHash));
     }
 
-    /** {@code AH} of a composite signing key. */
-    public static byte[] addressHash(CompositeSignature.PublicKey key) {
-        return Hashes.h(Labels.ADDR, key.encoded());
+    /** {@code AH} of a composite signing key and a reserve key. */
+    public static byte[] addressHash(CompositeSignature.PublicKey key, byte[] reserveHash) {
+        if (reserveHash.length != ReserveKey.HASH_SIZE) {
+            throw new IllegalArgumentException("RH must be 32 bytes");
+        }
+        return Hashes.h(Labels.ADDR, Hashes.h(Labels.SKEY, Bytes.u8(SUITE), key.encoded()), reserveHash);
+    }
+
+    /** The version 1 address that a signing key had until 0.3.0. */
+    public static Address oldOf(CompositeSignature.PublicKey key) {
+        return new Address(OLD_VERSION, Hashes.h(Labels.ADDR_V1, key.encoded()));
     }
 
     /** The address with the given {@code AH}. */
@@ -65,7 +88,7 @@ public final class Address {
         if (ah.length != HASH_SIZE) {
             throw new IllegalArgumentException("AH must be 32 bytes");
         }
-        return new Address(ah.clone());
+        return new Address(VERSION, ah.clone());
     }
 
     /**
@@ -73,9 +96,19 @@ public final class Address {
      * removed and upper case is folded to lower case, then the prefix, length,
      * Base32 encoding, version and checksum are checked (MUST).
      *
+     * @throws OldAddressException if it is a right address of version 1
      * @throws InvalidAddressException if any check fails
      */
     public static Address parse(String input) throws InvalidAddressException {
+        Address a = parseAny(input);
+        if (a.isOld()) {
+            throw new OldAddressException();
+        }
+        return a;
+    }
+
+    /** {@link #parse} for what was written before: takes addresses of version 1 as well. */
+    public static Address parseAny(String input) throws InvalidAddressException {
         String s = input.strip().toLowerCase(Locale.ROOT);
         if (!s.startsWith(PREFIX)) {
             throw new InvalidAddressException("address must start with " + PREFIX);
@@ -89,15 +122,16 @@ public final class Address {
         } catch (IllegalArgumentException e) {
             throw new InvalidAddressException("invalid Base32 in address", e);
         }
-        if ((raw[0] & 0xFF) != VERSION) {
-            throw new InvalidAddressException("unsupported address version " + (raw[0] & 0xFF));
+        int version = raw[0] & 0xFF;
+        if (version != VERSION && version != OLD_VERSION) {
+            throw new InvalidAddressException("unsupported address version " + version);
         }
         byte[] ah = Bytes.slice(raw, 1, HASH_SIZE);
         byte[] chk = Bytes.slice(raw, 1 + HASH_SIZE, CHECKSUM_SIZE);
-        if (!Bytes.constantTimeEquals(chk, checksum(ah))) {
+        if (!Bytes.constantTimeEquals(chk, checksum(version, ah))) {
             throw new InvalidAddressException("address checksum mismatch");
         }
-        return new Address(ah);
+        return new Address(version, ah);
     }
 
     /** Parses {@code ADDR} or {@code ADDR@tegami}. */
@@ -113,14 +147,19 @@ public final class Address {
         return parse(s);
     }
 
-    /** {@code CHK}: the first four bytes of {@code H("tegami/chk/v1", 0x01 ‖ AH)}. */
-    public static byte[] checksum(byte[] ah) {
-        return Bytes.slice(Hashes.h(Labels.CHK, Bytes.u8(VERSION), ah), 0, CHECKSUM_SIZE);
+    /** {@code CHK}: the first four bytes of {@code H("tegami/chk/v1", version ‖ AH)}. */
+    public static byte[] checksum(int version, byte[] ah) {
+        return Bytes.slice(Hashes.h(Labels.CHK, Bytes.u8(version), ah), 0, CHECKSUM_SIZE);
     }
 
-    /** Whether this address belongs to the given signing key. */
-    public boolean matches(CompositeSignature.PublicKey key) {
-        return Bytes.constantTimeEquals(hash, addressHash(key));
+    /** Whether this address belongs to the given signing key and reserve key. */
+    public boolean matches(CompositeSignature.PublicKey key, byte[] reserveHash) {
+        return !isOld() && Bytes.constantTimeEquals(hash, addressHash(key, reserveHash));
+    }
+
+    /** Whether it is of version 1, to which nothing can be sent any more. */
+    public boolean isOld() {
+        return version == OLD_VERSION;
     }
 
     /** {@code AH}. */
@@ -141,7 +180,7 @@ public final class Address {
 
     @Override
     public boolean equals(Object o) {
-        return o instanceof Address a && java.util.Arrays.equals(hash, a.hash);
+        return o instanceof Address a && version == a.version && java.util.Arrays.equals(hash, a.hash);
     }
 
     @Override

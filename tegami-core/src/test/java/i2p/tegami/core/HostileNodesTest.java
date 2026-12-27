@@ -233,7 +233,7 @@ class HostileNodesTest {
         net.run(3 * 86_400_000L);
         net.await(alice.send(a, b.address(), mail("two"), true));
         long now = net.scheduler.now();
-        shown[0] = KeyBundle.create(b.signingKey(), b.newestKey().publicKey(), now - 20 * 86_400_000L,
+        shown[0] = KeyBundle.create(b.signingKey(), b.reserveKey().hash(), b.newestKey().publicKey(), now - 20 * 86_400_000L,
                 now + 86_400_000L, 0, MailNet.R);
         net.await(alice.send(a, b.address(), mail("three"), true));
         assertTrue(shown[0].from() < alice.contact(a, b.address()).bundle.from(), "the newer one is kept");
