@@ -71,6 +71,8 @@ fun App(model: MainViewModel) {
                     is Place.Contact -> ContactScreen(model, at)
                     Place.Settings -> SettingsScreen(model, s)
                     Place.Privacy -> PrivacyScreen(model, s)
+                    Place.Blocked -> BlockedScreen(model)
+                    Place.Unwanted -> UnwantedScreen(model)
                     Place.Address -> AddressScreen(model)
                     Place.NewIdentity -> NewIdentityScreen(model, back = { model.back() })
                     Place.RenameAddress -> RenameAddressScreen(model)

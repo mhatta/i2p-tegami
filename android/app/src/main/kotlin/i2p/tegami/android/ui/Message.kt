@@ -71,6 +71,7 @@ import i2p.tegami.client.Recipients
 @Composable
 fun MessageScreen(model: MainViewModel) {
     var deleting by rememberSaveable { mutableStateOf(false) }
+    var blocking by rememberSaveable { mutableStateOf<String?>(null) }
     // the quote of an answer to all that waits for a yes
     var revealing by rememberSaveable { mutableStateOf<String?>(null) }
     val snackbar = remember { SnackbarHostState() }
@@ -115,7 +116,7 @@ fun MessageScreen(model: MainViewModel) {
         ) {
             ProblemText(model.problem)
             if (open != null) {
-                Content(model, open, snackbar)
+                Content(model, open, snackbar) { blocking = it }
             } else if (model.problem == null) {
                 Quiet(stringResource(R.string.working))
             }
@@ -126,6 +127,13 @@ fun MessageScreen(model: MainViewModel) {
             stringResource(R.string.blind_title), stringResource(R.string.blind_reply_text),
             stringResource(R.string.reply_all), stringResource(R.string.cancel),
             { revealing = null; model.reply(quote, all = true) }, { revealing = null },
+        )
+    }
+    blocking?.let { address ->
+        Ask(
+            stringResource(R.string.block_title), stringResource(R.string.block_text),
+            stringResource(R.string.block), stringResource(R.string.cancel),
+            { blocking = null; model.block(address, true) }, { blocking = null }, bad = true,
         )
     }
     if (deleting) {
@@ -144,7 +152,7 @@ fun MessageScreen(model: MainViewModel) {
 }
 
 @Composable
-private fun Content(model: MainViewModel, open: OpenMail, snackbar: SnackbarHostState) {
+private fun Content(model: MainViewModel, open: OpenMail, snackbar: SnackbarHostState, block: (String) -> Unit) {
     val context = LocalContext.current
     val m = open.mail
     Text(
@@ -217,6 +225,17 @@ private fun Content(model: MainViewModel, open: OpenMail, snackbar: SnackbarHost
         // someone who goes by the name of a contact gets no name for free
         val name = if (s.posesAs) "" else s.claims.orEmpty()
         OutlinedButton({ model.go(Place.Contact(s.address, name, warn = true)) }, Modifier.fillMaxWidth()) { Text(stringResource(R.string.add_contact)) }
+    }
+    val signer = m.summary.signer()
+    if (signer != null && !old && model.identities.orEmpty().none { it.has(signer) }) {
+        if (signer in model.blocked) {
+            Quiet(stringResource(R.string.blocked_note))
+            TextButton({ model.block(signer, false) }, Modifier.fillMaxWidth(), !model.working) { Text(stringResource(R.string.unblock)) }
+        } else {
+            TextButton({ block(signer) }, Modifier.fillMaxWidth(), !model.working) {
+                Text(stringResource(R.string.block), color = MaterialTheme.colorScheme.error)
+            }
+        }
     }
 }
 

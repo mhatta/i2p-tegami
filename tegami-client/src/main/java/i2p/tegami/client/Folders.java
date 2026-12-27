@@ -43,7 +43,8 @@ import i2p.tegami.crypto.DecryptionException;
  *               for each address, kind, status, due, error and what came of it
  * outbox        ["ID", ...]   sent mail of which copies are still to be sent
  * settings      keepSentContent, autoLockMinutes, relays, delayDeletions, confirmDelivery,
- *               newAddressesSeen
+ *               newAddressesSeen, blocked (addresses whose mail is dropped),
+ *               noAnonymous (own addresses that take no anonymous mail)
  * </pre>
  */
 final class Folders {
@@ -123,6 +124,22 @@ final class Folders {
         Map<String, Object> s = new LinkedHashMap<>((Map<String, Object>) read(SETTINGS, Map.of()));
         s.put(name, value);
         write(SETTINGS, s);
+    }
+
+    /** A setting that is a list of addresses, in the order they were added. */
+    synchronized Set<String> addresses(String setting) throws IOException {
+        Set<String> out = new LinkedHashSet<>();
+        for (Object o : (List<?>) setting(setting, List.of())) {
+            out.add(String.valueOf(o));
+        }
+        return out;
+    }
+
+    synchronized void setAddress(String setting, String address, boolean there) throws IOException {
+        Set<String> all = addresses(setting);
+        if (there ? all.add(address) : all.remove(address)) {
+            setSetting(setting, new ArrayList<>(all));
+        }
     }
 
     // ---- documents of the application

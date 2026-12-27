@@ -33,6 +33,7 @@ import i2p.tegami.crypto.XWing;
 import i2p.tegami.protocol.Bytes32;
 import i2p.tegami.protocol.InvalidPacketException;
 import i2p.tegami.protocol.MalformedPacketException;
+import i2p.tegami.protocol.Protocol;
 import i2p.tegami.protocol.ProtocolParams;
 import i2p.tegami.protocol.data.EmailPacket;
 import i2p.tegami.protocol.data.Fragment;
@@ -83,6 +84,10 @@ public final class Identity {
     private final Address oldAddress;
     private final List<KemKey> keys = new ArrayList<>();
     private int pow;
+    /** The least that senders may still know of as asked for, from before {@link #pow} was changed. */
+    private int powBefore;
+    /** The day a bundle that asks for {@link #pow} was published, or 0 if none was since it was changed. */
+    private long powEpoch;
     private long published;
 
     /** @param oldAddress the version 1 address it had until 0.3.0, or {@code null} */
@@ -94,6 +99,7 @@ public final class Identity {
         this.address = Address.of(signingKey.publicKey(), reserveKey.hash());
         this.oldAddress = oldAddress;
         this.pow = pow;
+        this.powBefore = pow;
         this.keys.addAll(keys);
         this.published = published;
     }
@@ -156,17 +162,57 @@ public final class Identity {
         return pow;
     }
 
-    void setPow(int pow) {
+    /**
+     * The least proof of work taken in the public mailbox of a day. After it
+     * was raised, senders go on with the bundle they have for up to a day:
+     * mailboxes up to the day after the new bundle was published take what the
+     * one before asked for, or their mail would be lost without a word.
+     */
+    int powIn(long epoch) {
+        return powEpoch == 0 || epoch <= powEpoch + 1 ? Math.min(pow, powBefore) : pow;
+    }
+
+    /**
+     * Asks for another amount of work. It is in the bundle, and storage nodes
+     * keep the bundle with the later {@code FROM}: that takes a new encryption
+     * key, too.
+     */
+    void changePow(int pow, MailConfig config, long now, SecureRandom random) {
+        powBefore = Math.min(pow, powIn(Protocol.epoch(now)));
         this.pow = pow;
+        powEpoch = 0;
+        keys.add(newKey(config, Math.max(now, newestKey().from() + 1), random));
+    }
+
+    int powBefore() {
+        return powBefore;
+    }
+
+    long powEpoch() {
+        return powEpoch;
+    }
+
+    void setPowHistory(int before, long epoch) {
+        powBefore = before;
+        powEpoch = epoch;
+    }
+
+    /** Whether the change of the work was not published yet. */
+    boolean powUnpublished() {
+        return powEpoch == 0 && powBefore != pow;
+    }
+
+    /** Notes that {@code b} was published. */
+    void published(KeyBundle b, long now) {
+        published = now;
+        if (powEpoch == 0 && b.pow() == pow && b.from() == newestKey().from()) {
+            powEpoch = Protocol.epoch(now);
+        }
     }
 
     /** When the bundle was last published (Unix ms), 0 if never. */
     public long published() {
         return published;
-    }
-
-    void setPublished(long time) {
-        published = time;
     }
 
     /** The encryption keys still held, oldest first. */

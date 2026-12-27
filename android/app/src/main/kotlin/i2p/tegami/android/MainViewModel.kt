@@ -51,8 +51,20 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** One of the user's addresses. */
-data class Mine(val name: String, val address: String, val published: Boolean, val oldAddress: String? = null) {
+/**
+ * One of the user's addresses.
+ *
+ * @property anonymous whether it takes anonymous mail
+ * @property work what it asks of strangers, in bits
+ */
+data class Mine(
+    val name: String,
+    val address: String,
+    val published: Boolean,
+    val oldAddress: String? = null,
+    val anonymous: Boolean = true,
+    val work: Int = TegamiClient.USUAL_WORK,
+) {
     val mailAddress: String get() = "$address@tegami"
 
     /** Whether [a] is this address, or the one it had until 0.3.0, which old mail names. */
@@ -111,6 +123,8 @@ sealed interface Place {
     /** A new contact, or one to rename: then [address] is known. */
     data class Contact(val address: String?, val name: String, val warn: Boolean = false) : Place
     data object Privacy : Place
+    data object Blocked : Place
+    data object Unwanted : Place
     data object Address : Place
     data object NewIdentity : Place
     data object RenameAddress : Place
@@ -257,6 +271,10 @@ class MainViewModel(
         private set
     var contacts by mutableStateOf<List<ContactEntry>>(emptyList())
         private set
+
+    /** The addresses whose mail is dropped. */
+    var blocked by mutableStateOf<List<String>>(emptyList())
+        private set
     var choices by mutableStateOf<Choices?>(null)
         private set
     var draft by mutableStateOf<Draft?>(null)
@@ -361,6 +379,7 @@ class MainViewModel(
         sent = null
         openSent = null
         contacts = emptyList()
+        blocked = emptyList()
         choices = null
         draft = null
         savedDraft = null
@@ -373,6 +392,7 @@ class MainViewModel(
         val ids: List<Mine>,
         val address: String?,
         val contacts: List<ContactEntry>,
+        val blocked: List<String>,
         val mails: List<Mail>,
         val sent: List<Outgoing>?,
         val choices: Choices?,
@@ -385,12 +405,15 @@ class MainViewModel(
         try {
             val at = place
             val r = withContext(io) {
-                val ids = client.identities().map { Mine(it.name(), it.address().toString(), it.published() > 0, it.oldAddress()?.toString()) }
+                val ids = client.identities().map {
+                    val a = it.address().toString()
+                    Mine(it.name(), a, it.published() > 0, it.oldAddress()?.toString(), client.takesAnonymous(a), it.pow())
+                }
                 val address = current.takeIf { c -> ids.any { it.address == c } } ?: ids.firstOrNull()?.address
                 val contacts = client.contacts()
                 val known = contacts + entries(ids)
                 Read(
-                    ids, address, contacts,
+                    ids, address, contacts, client.blocked(),
                     address?.let { a -> client.messages(a).map { Mail(it, Sender.of(it.from(), it.signer(), known)) } }.orEmpty(),
                     if (at == Place.Sent || at is Place.SentMessage) {
                         client.sent().map { m -> Outgoing(m, names(m.recipients.map { it.address }, known)) }
@@ -414,6 +437,7 @@ class MainViewModel(
             identities = r.ids
             current = r.address
             contacts = r.contacts
+            blocked = r.blocked
             mails = r.mails
             offerNotices = r.offerNotices
             addressesChanged = r.addressesChanged
@@ -648,6 +672,19 @@ class MainViewModel(
             way = way.dropLastWhile { it is Place.Scan || it is Place.Contact } + Place.Contact(address, name)
             arrived()
         }
+    }
+
+    /** Drops mail from an address from now on, or takes it again. */
+    fun block(address: String, block: Boolean) = act { client.setBlocked(address, block) }
+
+    fun setAnonymous(take: Boolean) {
+        val address = current ?: return
+        act { client.setTakesAnonymous(address, take) }
+    }
+
+    fun setWork(bits: Int) {
+        val address = current ?: return
+        act { client.setWork(address, bits) }
     }
 
     fun deleteContact(address: String) = act { client.deleteContact(address) }

@@ -254,4 +254,24 @@
     <plurals name="hours">
         <item quantity="other">%1$d時間</item>
     </plurals>
+    <string name="block">この差出人を拒否する</string>
+    <string name="unblock">拒否をやめる</string>
+    <string name="block_title">この差出人を拒否しますか</string>
+    <string name="block_text">これから届くこのアドレスのメールは、自分のどのアドレスあてでも、届いた時点で削除され、表示されません。相手には知らされません。すでに届いたメールは残ります。相手が別のアドレスを作れば、また送れます。</string>
+    <string name="blocked">拒否している差出人</string>
+    <string name="blocked_none">拒否している人はいません</string>
+    <string name="blocked_text">これらのアドレスからのメールは、届いた時点で削除します。拒否するには、その人からのメールを開いてください。</string>
+    <string name="blocked_note">拒否している差出人です。このアドレスからの新しいメールは、届いた時点で削除します。</string>
+    <string name="unwanted">迷惑メール対策</string>
+    <string name="take_anonymous">匿名メールを受け取る</string>
+    <string name="take_anonymous_note">切ると、署名のないメールは届いた時点で削除され、表示されません。相手には知らされません。</string>
+    <string name="work">知らない人に求める計算</string>
+    <string name="work_text">メールを送る側の端末に、計算問題を解かせます。大量に送りつけるのに手間がかかるようになります。返信したことのある相手には影響しません。</string>
+    <string name="work_usual">ふつう</string>
+    <string name="work_usual_note">送る人はほとんど気づきません</string>
+    <string name="work_more">多め</string>
+    <string name="work_more_note">ふつうの4倍</string>
+    <string name="work_most">最大</string>
+    <string name="work_most_note">ふつうの16倍。まっとうな人も待たされます。スマートフォンや添付付きのメールでは特に長くなります</string>
+    <string name="work_note">変更が送る側に行き渡るまでの1〜2日は、計算の少ないメールも届きます。</string>
 </resources>

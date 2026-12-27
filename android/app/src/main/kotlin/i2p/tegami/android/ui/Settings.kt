@@ -115,6 +115,9 @@ fun SettingsScreen(model: MainViewModel, s: Status) {
             }
             Line()
             LinkRow(stringResource(R.string.privacy), stringResource(R.string.privacy_note)) { model.go(Place.Privacy) }
+            LinkRow(stringResource(R.string.blocked), if (model.blocked.isEmpty()) stringResource(R.string.blocked_none) else null, model.blocked.size.takeIf { it > 0 }?.toString()) {
+                model.go(Place.Blocked)
+            }
             if (s.password) {
                 AutoLock(model, c.store.autoLockMinutes, free)
                 LinkRow(stringResource(R.string.set_lock_now), null) { model.lockNow() }
@@ -262,7 +265,7 @@ fun PrivacyScreen(model: MainViewModel, s: Status) {
 }
 
 @Composable
-private fun Heading(text: Int) {
+internal fun Heading(text: Int) {
     Text(
         stringResource(text), Modifier.padding(start = 20.dp, top = 16.dp, end = 20.dp, bottom = 4.dp).semantics { heading() },
         style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,

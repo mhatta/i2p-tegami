@@ -157,6 +157,74 @@ class TegamiClientTest {
         refused(Reason.NO_SUCH_MESSAGE, () -> b.message(bob, m.id()));
     }
 
+    /** Delivers what {@code from} was told to send, and fetches it, also behind a locked screen. */
+    private void deliver(TegamiClient from, TegamiClient to) throws Exception {
+        assertTrue(s.runUntil(() -> !from.sending(), 7_200_000));
+        CompletableFuture<Void> check = to.check();
+        assertTrue(s.runUntil(check::isDone, 7_200_000));
+    }
+
+    @Test
+    void whomNotToTakeMailFrom() throws Exception {
+        a = client("a");
+        a.startNode(net.addNode());
+        Files.copy(tmp.resolve("a/node/destination.txt"), tmp.resolve("nodes.txt"));
+        b = client("b");
+        b.startNode(net.addNode());
+        assertTrue(s.runUntil(() -> a.status().peers() > 0 && b.status().peers() > 0, 600_000));
+        a.setup(utf8("correct horse"));
+        b.setup(utf8("battery staple"));
+        a.setAutoLockMinutes(0);
+        b.setAutoLockMinutes(0);
+        String alice = a.createIdentity("Alice").address().toString();
+        String bob = b.createIdentity("Bob").address().toString();
+        String open = b.createIdentity("Open").address().toString();
+        assertTrue(s.runUntil(() -> a.identity(alice).published() > 0 && b.identity(bob).published() > 0
+                && b.identity(open).published() > 0, 3_600_000));
+
+        assertEquals(List.of(), b.blocked());
+        assertTrue(b.takesAnonymous(bob));
+        refused(Reason.BAD_ADDRESS, () -> b.setBlocked("tg1nonsense", true));
+        refused(Reason.NO_SUCH_IDENTITY, () -> b.setTakesAnonymous(alice, false));
+        b.setBlocked(alice + "@tegami", true);
+        b.setBlocked(alice, true);
+        assertEquals(List.of(alice), b.blocked());
+        b.setTakesAnonymous(bob, false);
+        assertFalse(b.takesAnonymous(bob));
+        assertTrue(b.takesAnonymous(open));
+
+        // also after a restart of the store, and while the screen is locked
+        b.lock();
+        b.unlock(utf8("battery staple"));
+        b.lockScreen();
+        a.send(alice, bob, "signed", "x", List.of(), true);
+        a.send(null, bob, "anonymous", "x", List.of(), false);
+        a.send(null, open, "anonymous", "x", List.of(), false);
+        deliver(a, b);
+        assertEquals(1, b.unseen());
+        b.unlock(utf8("battery staple"));
+        assertEquals(List.of(), b.messages(bob));
+        assertEquals(1, b.messages(open).size(), "the other address still takes it");
+
+        b.setBlocked(alice, false);
+        b.setTakesAnonymous(bob, true);
+        a.send(alice, bob, "again", "x", List.of(), true);
+        deliver(a, b);
+        assertEquals("again", b.messages(bob).get(0).subject());
+
+        // more work
+        refused(Reason.BAD_SETTING, () -> b.setWork(bob, 15));
+        refused(Reason.BAD_SETTING, () -> b.setWork(bob, 21));
+        b.setWork(bob, 18);
+        assertEquals(18, b.identity(bob).pow());
+        assertEquals(16, b.identity(open).pow());
+        assertTrue(s.runUntil(() -> b.identity(bob).published() == s.now(), 3_600_000));
+
+        b.setTakesAnonymous(bob, false);
+        b.deleteIdentity(bob, utf8("battery staple"));
+        assertEquals(1, b.identities().size());
+    }
+
     @Test
     void savedMailIsThereWithoutTheRouter() throws Exception {
         a = client("a");

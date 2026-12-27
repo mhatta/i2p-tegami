@@ -83,5 +83,10 @@ From then on nobody can open that mail, whatever keys leak later.
 
 The owner stores the bundle again every 24 hours and after each rotation.
 
+To ask for more or less work (`POW`), the owner makes a new encryption key, too:
+storage nodes and senders keep the bundle with the larger `FROM`, so one that differs
+only in `POW` would not replace the one before. What to take from senders who do not know
+of the change yet is in [8.3](08-mail.md#83-receiving).
+
 There is no way yet to revoke or replace a signing key. The reserve key (3.1) is meant
 for that.

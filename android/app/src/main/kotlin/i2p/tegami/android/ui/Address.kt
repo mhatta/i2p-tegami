@@ -124,6 +124,7 @@ fun AddressScreen(model: MainViewModel) {
                 ) { Text(stringResource(R.string.share)) }
             }
             Quiet(stringResource(R.string.address_text), Modifier.fillMaxWidth())
+            TextButton({ model.go(Place.Unwanted) }, Modifier.fillMaxWidth()) { Text(stringResource(R.string.unwanted)) }
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
                 TextButton({ model.go(Place.RenameAddress) }, Modifier.weight(1f)) {
                     Text(stringResource(R.string.contact_rename))

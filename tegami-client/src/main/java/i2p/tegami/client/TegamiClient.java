@@ -48,6 +48,7 @@ import i2p.tegami.core.HeaderFilter;
 import i2p.tegami.core.Identity;
 import i2p.tegami.core.LocalStore;
 import i2p.tegami.core.MailClient;
+import i2p.tegami.core.MailConfig;
 import i2p.tegami.core.MailException;
 import i2p.tegami.core.MessageTooLargeException;
 import i2p.tegami.core.ReceivedMessage;
@@ -98,6 +99,8 @@ public final class TegamiClient implements AutoCloseable {
     private static final int LARGE = 1 << 20;
     /** The most messages named in a References header. */
     private static final int MAX_REFERENCES = 20;
+    private static final String BLOCKED = "blocked";
+    private static final String NO_ANONYMOUS = "noAnonymous";
     private static final String NEW_ADDRESSES_SEEN = "newAddressesSeen";
     private static final Pattern MESSAGE_ID = Pattern.compile("<[!-;=?-~]{1,200}>");
     static final long RETRY_START_MS = 60_000;
@@ -113,6 +116,11 @@ public final class TegamiClient implements AutoCloseable {
     public static final int AUTO_LOCK_DEFAULT_MINUTES = 30;
     /** How long a received mail may stay in the DHT before it is deleted, at random up to this (spec 9.8). */
     static final Duration DELETION_DELAY = Duration.ofHours(6);
+
+    /** The work asked of strangers unless the user wants more, in bits. */
+    public static final int USUAL_WORK = MailConfig.DEFAULT.bundlePow();
+    /** The most that senders do. */
+    public static final int MOST_WORK = MailClient.MAX_POW;
 
     private final ClientConfig config;
     private final Path dataDir;
@@ -137,6 +145,9 @@ public final class TegamiClient implements AutoCloseable {
     private final Map<String, Outgoing> outgoing = new HashMap<>();
     private volatile RelayMode relayMode = RelayMode.AUTO;
     private volatile boolean confirmDelivery;
+    /** What {@link #unwanted} goes by; the mail client asks under its own lock, so this is replaced, not changed. */
+    private volatile Set<String> blocked = Set.of();
+    private volatile Set<String> noAnonymous = Set.of();
     private long lastActivity;
     private int autoLockMinutes = AUTO_LOCK_DEFAULT_MINUTES;
     private int failedUnlocks;
@@ -503,6 +514,8 @@ public final class TegamiClient implements AutoCloseable {
             }
             folders.setMoved(moved);
             applyPrivacySettings();
+            mail.setUnwanted(this::unwanted);
+            readUnwanted();
             startUpkeep();
         } catch (IOException | MailException e) {
             LOG.log(Level.SEVERE, "cannot start the mail client", e);
@@ -760,6 +773,80 @@ public final class TegamiClient implements AutoCloseable {
         }
     }
 
+    // ---- mail the user does not want
+
+    private boolean unwanted(Identity id, Address signer) {
+        return signer == null ? noAnonymous.contains(id.address().toString()) : blocked.contains(signer.toString());
+    }
+
+    /** If the lists cannot be read, all mail is taken: better too much than too little. */
+    private synchronized void readUnwanted() {
+        try {
+            blocked = Set.copyOf(folders.addresses(BLOCKED));
+            noAnonymous = Set.copyOf(folders.addresses(NO_ANONYMOUS));
+        } catch (IOException | RuntimeException e) {
+            LOG.log(Level.WARNING, "cannot read whom not to take mail from; all of it is taken", e);
+            blocked = Set.of();
+            noAnonymous = Set.of();
+        }
+    }
+
+    /** The addresses whose mail is dropped, the last blocked first. */
+    public List<String> blocked() throws IOException {
+        List<String> out = new ArrayList<>(folders().addresses(BLOCKED));
+        java.util.Collections.reverse(out);
+        return out;
+    }
+
+    /**
+     * Drops mail signed by {@code address} from now on, for every identity, or
+     * takes it again. What came before stays. The sender cannot tell; but
+     * nothing keeps them from writing under another address.
+     *
+     * @param address {@code tg1...}, with or without the domain
+     */
+    public void setBlocked(String address, boolean block) throws IOException {
+        Folders f = folders();
+        synchronized (this) {
+            f.setAddress(BLOCKED, Recipients.parse(address).toString(), block);
+            readUnwanted();
+        }
+    }
+
+    /** Whether the identity takes mail that is not signed. */
+    public boolean takesAnonymous(String identity) throws IOException {
+        return !folders().addresses(NO_ANONYMOUS).contains(identity(identity).address().toString());
+    }
+
+    /** Drops anonymous mail to the identity from now on, or takes it again. The sender cannot tell. */
+    public void setTakesAnonymous(String identity, boolean take) throws IOException {
+        String a = identity(identity).address().toString();
+        Folders f = folders();
+        synchronized (this) {
+            f.setAddress(NO_ANONYMOUS, a, !take);
+            readUnwanted();
+        }
+    }
+
+    /**
+     * Asks more or less work of those who write to the identity's public
+     * mailbox, that is, of everybody it has not answered. See
+     * {@link MailClient#changePow}.
+     *
+     * @param bits from {@link #USUAL_WORK} to {@link #MOST_WORK}
+     */
+    public void setWork(String identity, int bits) {
+        if (bits < USUAL_WORK || bits > MOST_WORK) {
+            throw new ClientException(Reason.BAD_SETTING, "the work is " + USUAL_WORK + " to " + MOST_WORK + " bits");
+        }
+        MailClient m = mail();
+        Identity id = identity(identity);
+        if (id.pow() != bits) {
+            m.changePow(id, bits);
+            publish(m, id);
+        }
+    }
+
     // ---- the address book, and documents of the application
 
     /** The address book, by name. */
@@ -899,6 +986,8 @@ public final class TegamiClient implements AutoCloseable {
                 }
             }
             m.deleteIdentity(id);
+            f.setAddress(NO_ANONYMOUS, id.address().toString(), false);
+            readUnwanted();
             summaries.keySet().removeIf(k -> k.startsWith(prefix));
         }
         for (String k : f.seen()) {

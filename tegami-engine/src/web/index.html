@@ -95,6 +95,7 @@
           <button id="reply">Reply</button>
           <button id="reply-all" class="quiet" hidden>Reply to all</button>
           <button id="add-sender" class="quiet">Add sender to contacts</button>
+          <button id="block" class="quiet" hidden>Block sender</button>
           <button id="delete" class="danger">Delete</button>
         </div>
         <h2 id="m-subject"></h2>
@@ -201,6 +202,15 @@
         <p class="muted">Tegami then asks the network now and then whether the recipient has deleted your mail,
           which happens after they read it. The recipient's Tegami delays that deletion by up to six hours, but
           you still learn roughly when they were online; they learn nothing of it.</p>
+
+        <h3>Blocked senders</h3>
+        <p class="muted">Mail from these addresses is deleted when it arrives. To block one, open a mail from it.
+          Whether an identity takes anonymous mail is set under Identities.</p>
+        <p id="s-blocked-none">Nobody is blocked.</p>
+        <table class="list" id="s-blocked">
+          <thead><tr><th>Name</th><th>Address</th><th></th></tr></thead>
+          <tbody id="s-blocked-rows"></tbody>
+        </table>
 
         <h3>Mail programs</h3>
         <p class="muted">A mail program such as Thunderbird can read and send Tegami mail on this

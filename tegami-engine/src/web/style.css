@@ -112,3 +112,7 @@ code.big { font-size: 18px; letter-spacing: 0.05em; user-select: all; }
 #qr-address { overflow-wrap: anywhere; user-select: all; }
 .ident-card .bar { flex-wrap: wrap; margin-bottom: 0; }
 .ident-card button { white-space: nowrap; }
+.unwanted { margin-top: 10px; }
+.unwanted summary { cursor: pointer; font-size: 13px; }
+.unwanted label { margin: 10px 0 4px; }
+.unwanted p { margin: 0 0 8px; }

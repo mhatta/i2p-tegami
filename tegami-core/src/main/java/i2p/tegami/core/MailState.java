@@ -42,9 +42,10 @@ import i2p.tegami.protocol.data.KeyBundle;
  * implementation's format (spec 10 leaves it open).
  *
  * <pre>
- * "TGst" ‖ u8 version 2
+ * "TGst" ‖ u8 version 3
  * u16 identities, each:  var16 name, var16 signing key, bytes[32] reserve seed, bytes[48] reserve public key,
- *                        var16 old address (version 1; may be empty), u8 POW, u64 published,
+ *                        var16 old address (version 1; may be empty), u8 POW, u8 POW before, u32 the day POW was published,
+ *                        u64 published,
  *                        u16 keys, each: bytes[32] seed, u64 FROM, u64 UNTIL
  *   u16 contacts, each:  var16 address, var32 bundle (may be empty), u64 fetched,
  *                        u8 flags (1 = myPair, 2 = theirPair), [bytes[32] P, u32 FROM, u64 given],
@@ -53,14 +54,15 @@ import i2p.tegami.protocol.data.KeyBundle;
  *   u32 handled entries, each: bytes[32] KEY, u64 time
  * </pre>
  *
- * Version 1, written until 0.3.0, had no reserve keys and no old address.
+ * Version 2, written by 0.4.0, had POW alone. Version 1, written until 0.3.0, had no reserve keys and no old address.
  * Reading it gives each identity a reserve key, and with it a new address;
  * what is known of contacts and mailboxes belongs to the old addresses and is
  * dropped.
  */
 final class MailState {
     private static final byte[] MAGIC = {'T', 'G', 's', 't'};
-    private static final int VERSION = 2;
+    private static final int VERSION = 3;
+    private static final int VERSION_2 = 2;
     private static final int VERSION_1 = 1;
 
     /** Far below the 65,535 that the file can hold. */
@@ -121,7 +123,7 @@ final class MailState {
             w.var16(id.signingKey().encoded()).bytes(id.reserveKey().seed()).bytes(id.reserveKey().publicKey());
             w.var16(id.oldAddress() == null ? new byte[0]
                     : id.oldAddress().toString().getBytes(java.nio.charset.StandardCharsets.US_ASCII));
-            w.u8(id.pow()).u64(id.published());
+            w.u8(id.pow()).u8(id.powBefore()).u32(id.powEpoch()).u64(id.published());
             List<Identity.KemKey> keys = id.keys();
             w.u16(keys.size());
             for (Identity.KemKey k : keys) {
@@ -158,7 +160,7 @@ final class MailState {
             r.expect(b & 0xFF, "state magic");
         }
         int version = r.u8("state version");
-        if (version != VERSION && version != VERSION_1) {
+        if (version != VERSION && version != VERSION_2 && version != VERSION_1) {
             throw new MalformedPacketException("unknown state version " + version);
         }
         MailState s = new MailState();
@@ -181,6 +183,8 @@ final class MailState {
                 old = o.length == 0 ? null : address(o);
             }
             int pow = r.u8("POW");
+            int powBefore = version == VERSION ? r.u8("POW before") : pow;
+            long powEpoch = version == VERSION ? r.u32("POW epoch") : 0;
             long published = r.u64("published");
             int nk = r.u16("keys");
             List<Identity.KemKey> keys = new ArrayList<>();
@@ -188,6 +192,7 @@ final class MailState {
                 keys.add(new Identity.KemKey(r.bytes(32, "seed"), r.u64("FROM"), r.u64("UNTIL")));
             }
             Account acc = new Account(new Identity(name, key, reserve, old, pow, keys, s.converted ? 0 : published));
+            acc.identity.setPowHistory(powBefore, powEpoch);
             int nc = r.u16("contacts");
             for (int j = 0; j < nc; j++) {
                 Address a = address(r.bytes(r.length16("address", 0xFF), "address"));

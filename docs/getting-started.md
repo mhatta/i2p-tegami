@@ -253,10 +253,15 @@ there, and nobody can find out for you who sent an anonymous one. What there is:
   of attachments, not more.
 - **You see what it is.** Anonymous mail is marked **Anonymous** in the inbox. Nothing in it
   proves who wrote it, whatever it says.
+- **You can block a sender** (from 0.5.0): open a mail from them and press **Block sender**.
+  Their mail is then deleted when it arrives, and they are not told. But an address costs nothing,
+  so they can make another.
+- **You can refuse anonymous mail** (from 0.5.0), for each identity: **Identities**, **Unwanted
+  mail**. There you can also ask strangers for more work, if you get much junk.
 - **You can walk away.** Use one address for the public and another for friends. If the public
   one attracts abuse, delete that identity and make a new one.
 
-There is no spam filter yet, and no way to block a sender or to refuse all anonymous mail.
+There is no filter that recognizes spam.
 
 ### Can I write to ordinary e-mail addresses, such as Gmail?
 

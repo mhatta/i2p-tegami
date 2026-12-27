@@ -264,4 +264,24 @@
         <item quantity="one">%1$d hour</item>
         <item quantity="other">%1$d hours</item>
     </plurals>
+    <string name="block">Block sender</string>
+    <string name="unblock">Unblock</string>
+    <string name="block_title">Block this sender?</string>
+    <string name="block_text">Mail from this address is deleted when it arrives, for all your addresses, and you do not see it. The sender is not told. What you have already stays. Anyone can make another address and write from that.</string>
+    <string name="blocked">Blocked senders</string>
+    <string name="blocked_none">Nobody is blocked</string>
+    <string name="blocked_text">Mail from these addresses is deleted when it arrives. To block one, open a mail from it.</string>
+    <string name="blocked_note">This sender is blocked. New mail from this address is deleted when it arrives.</string>
+    <string name="unwanted">Unwanted mail</string>
+    <string name="take_anonymous">Take anonymous mail</string>
+    <string name="take_anonymous_note">If not, mail that is not signed is deleted when it arrives, and you do not see it. The sender is not told.</string>
+    <string name="work">Work asked of strangers</string>
+    <string name="work_text">A sender\'s device has to solve a puzzle for each piece of a mail, so that sending masses of it is costly. It does not concern those you have answered.</string>
+    <string name="work_usual">Usual</string>
+    <string name="work_usual_note">A sender hardly notices it</string>
+    <string name="work_more">More</string>
+    <string name="work_more_note">4 times as much</string>
+    <string name="work_most">Most</string>
+    <string name="work_most_note">16 times as much. Honest strangers wait longer, too, above all with a phone or attachments</string>
+    <string name="work_note">Until all senders know of a change, for a day or two, mail with less work still arrives.</string>
 </resources>

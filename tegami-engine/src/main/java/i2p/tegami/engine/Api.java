@@ -64,6 +64,9 @@ import i2p.tegami.crypto.Address;
  * POST /identities/rename {identity, name}   POST /identities/delete {identity, password}
  * GET  /identities/new                 {name, old, address} of those whose address changed with 0.4.0
  * POST /identities/new/seen            the user knows: that list is empty from now on
+ * POST /identities/unwanted {identity, anonymous?, work?}   whether it takes anonymous mail, and the bits
+ *     of work it asks of strangers
+ * GET  /blocked   POST /blocked {address, blocked}     whose mail is dropped
  * GET  /contacts   POST /contacts {name, address}   POST /contacts/delete {address}
  * GET  /messages?identity=A            summaries, newest first
  * GET  /message?identity=A&amp;id=M        headers, text, attachments
@@ -174,6 +177,31 @@ final class Api {
                 case "POST /identities/new/seen" -> {
                     client.newAddressesSeen();
                     result = Map.of("ok", true);
+                }
+                case "POST /identities/unwanted" -> {
+                    Map<String, Object> j = json(body);
+                    String address = str(j, "identity", true);
+                    Boolean anonymous = bool(j, "anonymous");
+                    Object work = j.get("work");
+                    if (work != null && !(work instanceof Number n && n.doubleValue() == n.intValue())) {
+                        throw new ApiException(400, "work must be a whole number");
+                    }
+                    if (anonymous == null && work == null) {
+                        throw new ApiException(400, "nothing to set");
+                    }
+                    if (work != null) {
+                        client.setWork(address, ((Number) work).intValue()); // first: it checks the range
+                    }
+                    if (anonymous != null) {
+                        client.setTakesAnonymous(address, anonymous);
+                    }
+                    result = identity(client.identity(address));
+                }
+                case "GET /blocked" -> result = client.blocked();
+                case "POST /blocked" -> {
+                    Map<String, Object> j = json(body);
+                    client.setBlocked(str(j, "address", true), !Boolean.FALSE.equals(bool(j, "blocked")));
+                    result = client.blocked();
                 }
                 case "GET /contacts" -> result = contacts();
                 case "POST /contacts" -> {
@@ -500,13 +528,15 @@ final class Api {
         return name;
     }
 
-    private static Map<String, Object> identity(Identity id) {
+    private Map<String, Object> identity(Identity id) throws IOException {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("name", id.name());
         m.put("address", id.address().toString());
         m.put("mailAddress", id.address() + "@" + Address.MAIL_DOMAIN);
         m.put("published", id.published());
         m.put("oldAddress", id.oldAddress() == null ? null : id.oldAddress().toString());
+        m.put("anonymous", client.takesAnonymous(id.address().toString()));
+        m.put("work", id.pow());
         return m;
     }
 

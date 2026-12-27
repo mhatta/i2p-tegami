@@ -249,7 +249,8 @@ class HostileNodesTest {
     void aBundleCannotAskForEndlessWork() throws Exception {
         MailClient mallory = net.client(tmp.resolve("mallory"), 1);
         Identity m = mallory.createIdentity("Mallory");
-        m.setPow(60);
+        net.run(1);
+        m.changePow(60, net.config, net.scheduler.now(), MailNet.R);
         net.await(mallory.publishBundle(m));
         MailClient alice = net.client(tmp.resolve("alice"), 0);
         Throwable t = assertTimeoutPreemptively(Duration.ofSeconds(30),

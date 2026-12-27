@@ -35,6 +35,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -294,6 +295,62 @@ class AppTest {
         assertTrue(scheduler.runUntil({ !app.sending() }, 7_200_000))
         assertEquals("SENT", app.sent().single().state().name)
         assertEquals(null, app.sent().single().from())
+    }
+
+    @Test
+    fun unwantedMail() {
+        val r = ready()
+        val f = r.friend
+        fun deliver() {
+            assertTrue(scheduler.runUntil({ !f.sending() }, 7_200_000))
+            app.check()
+            assertTrue(scheduler.runUntil({ !app.checking() }, 7_200_000))
+        }
+        f.send(r.hayashi, r.me, "一通目", "x", listOf(), true)
+        deliver()
+        val model = show(r.host)
+        see("一通目")
+        ui.onNodeWithText("一通目").performClick()
+        settle()
+        tap(R.string.block)
+        see(text(R.string.block_title))
+        picture("45-block")
+        ui.onAllNodesWithText(text(R.string.block)).onLast().performClick()
+        settle()
+        see(text(R.string.blocked_note))
+        assertEquals(listOf(r.hayashi), app.blocked())
+        f.send(r.hayashi, r.me, "二通目", "x", listOf(), true)
+        deliver()
+        assertEquals(1, app.messages(r.me).size)
+
+        model.back()
+        settle()
+        tab(R.string.settings)
+        ui.onNodeWithText(text(R.string.blocked)).performScrollTo().performClick()
+        settle()
+        see(text(R.string.blocked_text))
+        picture("46-blocked")
+        tap(R.string.unblock)
+        see(text(R.string.blocked_none))
+        assertTrue(app.blocked().isEmpty())
+    }
+
+    @Test
+    fun whatStrangersHaveToDo() {
+        val r = ready()
+        val model = show(r.host)
+        see(text(R.string.inbox_empty))
+        model.go(Place.Address)
+        settle()
+        tap(R.string.unwanted)
+        see(text(R.string.work))
+        picture("47-unwanted")
+        ui.onNodeWithText(text(R.string.take_anonymous)).performClick()
+        settle()
+        assertFalse(app.takesAnonymous(r.me))
+        ui.onNodeWithText(text(R.string.work_more)).performScrollTo().performClick()
+        settle()
+        assertEquals(18, app.identity(r.me).pow())
     }
 
     @Test

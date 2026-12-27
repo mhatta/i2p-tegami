@@ -60,6 +60,11 @@ MAY look more often while the program is on the screen, but only through relays.
 In the public mailbox it asks with MINPOW set to its own bundle's `POW`,
 and MUST ignore entries with less.
 
+After it raised `POW` ([3.3](03-identities.md#33-rotation)), senders still use the bundle
+they have, for up to 24 hours. So in the mailboxes up to and including that of the day after
+the new bundle was published, the recipient SHOULD take what the bundle before asked for;
+otherwise their mail is lost without anybody knowing. A lower `POW` counts at once.
+
 A program with several addresses MUST treat each as if it were alone: what it has
 fetched, or looked for in vain, for one address must not change what it asks for
 another. Otherwise someone who puts one entry into the mailboxes of both can tell
@@ -85,6 +90,12 @@ its own clock*, at growing intervals, before it gives up. It MUST NOT decide
 by the entry's TIME, which any storage node can make up.
 
 A second mail with an `MSID` that is there already MUST NOT replace the first.
+
+A recipient MAY drop mail that its user does not want, such as that of a certain
+signer, or all that is not signed. Who signed is known only when the mail is
+complete. It SHOULD fetch and delete such mail exactly like any other (8.5), so that
+neither the sender nor the storage nodes learn of it, and SHOULD ignore the `PAIRSEC` in
+it.
 
 ## 8.4. Private mailboxes
 

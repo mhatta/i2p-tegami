@@ -104,7 +104,7 @@ public final class MailClient implements AutoCloseable {
      * a second. A bundle can ask for up to 255, which would keep the node
      * busy for hours; mail to one that asks for more is refused.
      */
-    static final int MAX_POW = 20;
+    public static final int MAX_POW = 20;
 
     private final MailNetwork dht;
     private final Scheduler scheduler;
@@ -115,6 +115,7 @@ public final class MailClient implements AutoCloseable {
     private final MailState state;
     private final Map<String, Scheduler.Cancellable> timers = new HashMap<>();
     private boolean closed;
+    private volatile java.util.function.BiPredicate<Identity, Address> unwanted = (id, signer) -> false;
     /** Index entries whose Email packet was not found, by KEY; not kept over a restart. */
     private final Map<Wanted, Missing> missing = new java.util.LinkedHashMap<>();
     static final int MAX_MISSING = 20_000;
@@ -241,10 +242,39 @@ public final class MailClient implements AutoCloseable {
         }
         return storeWithRetry(b.withWork(config.powFloor() == 0 ? 0 : Protocol.BUNDLE_POW), 0, () -> { }).thenRun(() -> {
             synchronized (this) {
-                id.setPublished(scheduler.now());
+                id.published(b, scheduler.now());
                 save();
             }
         });
+    }
+
+    /**
+     * Changes how much work the identity asks of those who write to its
+     * public mailbox, in bits: twice as much with each. Publish its bundle
+     * then. Mail from senders who do not know of it yet still arrives for a
+     * day or two.
+     *
+     * @throws IllegalArgumentException if it is less than the network wants or more than a sender does
+     */
+    public synchronized void changePow(Identity id, int bits) {
+        if (bits < config.powFloor() || bits > MAX_POW) {
+            throw new IllegalArgumentException("not an amount of work to ask for: " + bits);
+        }
+        Identity i = account(id).identity;
+        if (i.pow() != bits) {
+            i.changePow(bits, config, scheduler.now(), random);
+            save();
+        }
+    }
+
+    /**
+     * Says which mail the user does not take: given the identity it is for,
+     * and who signed it or {@code null}. Such mail is dropped once it is all
+     * there; until then it is treated like any other, so that the sender and the
+     * storage nodes see no difference. It is called under this object's lock.
+     */
+    public void setUnwanted(java.util.function.BiPredicate<Identity, Address> unwanted) {
+        this.unwanted = unwanted;
     }
 
     // ---- sending
@@ -603,7 +633,7 @@ public final class MailClient implements AutoCloseable {
                         return CompletableFuture.completedFuture(null);
                     }
                 }
-                return readMailbox(id, b.at(d.epoch()), b.pub(), IndexCursor.START, 0, got).handle((ok, x) -> {
+                return readMailbox(id, b.at(d.epoch()), b.pub(), d.epoch(), IndexCursor.START, 0, got).handle((ok, x) -> {
                     synchronized (failures) {
                         if (x == null) {
                             failures[0] = 0;
@@ -645,9 +675,12 @@ public final class MailClient implements AutoCloseable {
      * times or too little work then cannot hide new mail. At most
      * {@code maxIndexRounds} pages per check.
      */
-    private CompletableFuture<Void> readMailbox(Identity id, Bytes32 mbx, boolean pub, IndexCursor after,
+    private CompletableFuture<Void> readMailbox(Identity id, Bytes32 mbx, boolean pub, long epoch, IndexCursor after,
             int round, List<ReceivedMessage> got) {
-        int minPow = pub ? id.pow() : 0;
+        int minPow;
+        synchronized (this) {
+            minPow = pub ? id.powIn(epoch) : 0;
+        }
         return dht.retrieveIndex(mbx, minPow, after).thenCompose(page -> {
             List<IndexPacket.Entry> entries = page.entries();
             List<IndexPacket.Entry> todo = new ArrayList<>();
@@ -657,7 +690,7 @@ public final class MailClient implements AutoCloseable {
                     if (acc.handled.containsKey(e.key())) {
                         continue;
                     }
-                    if (pub && e.pow().difficulty() < id.pow()) {
+                    if (pub && e.pow().difficulty() < minPow) {
                         continue; // spec 8.4: not enough work for the public mailbox
                     }
                     Missing m = missing.get(new Wanted(id.address(), e.key()));
@@ -672,7 +705,7 @@ public final class MailClient implements AutoCloseable {
             CompletableFuture<Void> next = page.next().isPresent() && round + 1 < config.maxIndexRounds()
                     ? null : CompletableFuture.completedFuture(null);
             if (todo.isEmpty()) {
-                return next != null ? next : readMailbox(id, mbx, pub, page.next().get(), round + 1, got);
+                return next != null ? next : readMailbox(id, mbx, pub, epoch, page.next().get(), round + 1, got);
             }
             Deletions del = new Deletions();
             List<CompletableFuture<Void>> lanes = new ArrayList<>();
@@ -692,7 +725,7 @@ public final class MailClient implements AutoCloseable {
                     })
                     .thenCompose(v -> del.send(mbx))
                     .thenCompose(v -> next != null ? next
-                            : readMailbox(id, mbx, pub, page.next().get(), round + 1, got));
+                            : readMailbox(id, mbx, pub, epoch, page.next().get(), round + 1, got));
         });
     }
 
@@ -1009,6 +1042,13 @@ public final class MailClient implements AutoCloseable {
             }
             MailHeader h = a.header();
             Address signer = h.isSigned() ? h.senderAddress() : null;
+            if (unwanted.test(id, signer)) {
+                LOG.log(Level.INFO, "dropping a mail that the user does not take");
+                for (String n : names) {
+                    store.delete(n);
+                }
+                return;
+            }
             ReceivedMessage m = new ReceivedMessage(msid, scheduler.now(), signer,
                     HeaderFilter.incoming(a.message(), signer));
             String name = "mail/" + owner(id) + "_" + msid.toHex();
@@ -1105,7 +1145,7 @@ public final class MailClient implements AutoCloseable {
             for (MailState.Account a : state.accounts) {
                 Identity id = a.identity;
                 boolean rotated = id.rotate(config, now, random);
-                if (rotated || now - id.published() >= config.bundleRepublish().toMillis()) {
+                if (rotated || id.powUnpublished() || now - id.published() >= config.bundleRepublish().toMillis()) {
                     publish.add(id);
                 }
             }

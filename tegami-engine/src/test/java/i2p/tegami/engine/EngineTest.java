@@ -334,6 +334,36 @@ class EngineTest {
     }
 
     @Test
+    void unwantedMailThroughTheApi() throws Exception {
+        a = engine("a", "");
+        ok(a, "POST", "/setup", null, body("password", "correct horse"));
+        String alice = (String) map(ok(a, "POST", "/identities", null, body("name", "Alice"))).get("address");
+        Map<String, Object> id = list(ok(a, "GET", "/identities", null, null)).get(0);
+        assertEquals(true, id.get("anonymous"));
+        assertEquals(16, ((Number) id.get("work")).intValue());
+
+        id = map(ok(a, "POST", "/identities/unwanted", null, body("identity", alice, "anonymous", false, "work", 20)));
+        assertEquals(false, id.get("anonymous"));
+        assertEquals(20, ((Number) id.get("work")).intValue());
+        for (Map<String, Object> bad : List.of(body("identity", alice), body("identity", alice, "work", 21),
+                body("identity", alice, "work", 16.5), body("identity", alice, "anonymous", "no"),
+                body("identity", alice, "work", 12, "anonymous", true))) {
+            assertEquals(400, call(a, "POST", "/identities/unwanted", null, bad, true)[0], () -> "" + bad);
+        }
+        assertEquals(id, list(ok(a, "GET", "/identities", null, null)).get(0));
+
+        byte[] ah = new byte[32];
+        R.nextBytes(ah);
+        String x = i2p.tegami.crypto.Address.fromHash(ah).toString();
+        assertEquals(List.of(), ok(a, "GET", "/blocked", null, null));
+        assertEquals(List.of(x), ok(a, "POST", "/blocked", null, body("address", x + "@tegami", "blocked", true)));
+        assertEquals(400, call(a, "POST", "/blocked", null, body("address", "x"), true)[0]);
+        assertEquals(400, call(a, "POST", "/blocked", null, body("address", x, "blocked", "no"), true)[0]);
+        assertEquals(List.of(x), ok(a, "GET", "/blocked", null, null));
+        assertEquals(List.of(), ok(a, "POST", "/blocked", null, body("address", x, "blocked", false)));
+    }
+
+    @Test
     void theApiWantsTheToken() throws Exception {
         a = engine("a", "");
         assertEquals(200, call(a, "GET", "/status", null, null, false)[0]);

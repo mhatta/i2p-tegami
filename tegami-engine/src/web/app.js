@@ -7,7 +7,7 @@
 const $ = (id) => document.getElementById(id);
 /** About what fits in MAX_FRAGMENTS (3000) fragments once Base64-encoded and compressed. */
 const MAX_ATTACHMENTS = 18 * 1024 * 1024;
-const state = { token: null, status: null, identities: [], identity: null, contacts: [], current: null,
+const state = { token: null, status: null, identities: [], identity: null, contacts: [], blocked: [], current: null,
   /** The message that the mail being written answers. */ answers: null };
 
 // ---- API
@@ -279,7 +279,39 @@ function renderIdentities() {
         notice('Publishing the key bundle of ' + i.name + ' again.');
       } }, 'Publish again'),
       el('button', { class: 'quiet', onclick: () => renameIdentity(i) }, 'Rename'),
-      el('button', { class: 'danger', onclick: () => deleteIdentity(i) }, 'Delete')))));
+      el('button', { class: 'danger', onclick: () => deleteIdentity(i) }, 'Delete')),
+    unwantedOf(i))));
+}
+
+/** What strangers have to do to write to an identity. */
+function unwantedOf(i) {
+  const set = async (change, done) => {
+    try {
+      await api('POST', '/identities/unwanted', { identity: i.address, ...change });
+      notice(done);
+    } catch (e) {
+      notice(e.message);
+    }
+    await loadIdentities();
+    renderIdentities();
+  };
+  return el('details', { class: 'unwanted', open: state.unwantedOpen === i.address,
+    ontoggle: (e) => { if (e.target.open) state.unwantedOpen = i.address; } },
+    el('summary', null, 'Unwanted mail'),
+    el('label', { class: 'check' },
+      el('input', { type: 'checkbox', checked: i.anonymous, onchange: (e) => set({ anonymous: e.target.checked },
+        e.target.checked ? i.name + ' takes anonymous mail.' : 'Anonymous mail to ' + i.name + ' is deleted when it arrives.') }),
+      ' Take anonymous mail'),
+    el('p', { class: 'muted' }, 'When this is off, mail that is not signed is deleted when it arrives, and you do not see it. '
+      + 'The sender is not told.'),
+    el('label', null, 'Work asked of strangers ',
+      el('select', { onchange: (e) => set({ work: Number(e.target.value) },
+        'The change is being published. Until all senders know of it, for a day or two, mail with less work still arrives.') },
+      ...[[16, 'usual'], [18, '4 times as much'], [20, '16 times as much']].map(([bits, text]) =>
+        el('option', { value: String(bits), selected: bits === i.work }, text)))),
+    el('p', { class: 'muted' }, 'A sender\'s computer has to solve a puzzle for each piece of a mail, so that sending '
+      + 'masses of it is costly. Ask for more if you get much junk; but an honest stranger then waits longer, too, '
+      + 'above all with a phone or attachments. It does not concern those you have answered.'));
 }
 
 // the address as a QR code, for the camera of a phone
@@ -364,6 +396,7 @@ async function showNewAddresses() {
 
 async function loadContacts() {
   state.contacts = await api('GET', '/contacts');
+  state.blocked = await api('GET', '/blocked');
   const writable = state.contacts.filter((c) => !c.old);
   $('contact-list').replaceChildren(...writable.map((c) =>
     el('option', { value: c.address + '@tegami' }, c.name)));
@@ -386,9 +419,10 @@ function addressesIn(name) {
 /** Whose addresses they are, as far as the contacts say. */
 function showRecipients() {
   for (const name of FIELDS) {
-    const names = addressesIn(name).map((a) => nameOf(a.toLowerCase().replace(/@tegami$/, '')));
-    $('c-' + name + '-names').textContent = names.some((n) => n !== null)
-      ? names.map((n) => n === null ? 'not in your contacts' : n).join(', ') : '';
+    const names = addressesIn(name).map((a) => a.toLowerCase().replace(/@tegami$/, ''));
+    $('c-' + name + '-names').textContent = names.some((a) => nameOf(a) !== null || isBlocked(a))
+      ? names.map((a) => (nameOf(a) || 'not in your contacts') + (isBlocked(a) ? ' (blocked: you will not see an answer)' : ''))
+        .join(', ') : '';
   }
 }
 
@@ -399,9 +433,30 @@ function addRecipient(address) {
   showRecipients();
 }
 
+function isBlocked(address) {
+  return state.blocked.includes(address);
+}
+
+/** Blocks an address, after asking, or takes its mail again. */
+async function block(address, blocked) {
+  const who = nameOf(address) || short(address);
+  if (blocked && !confirm('Block ' + who + '?\n\nMail from this address is deleted when it arrives, for all your '
+    + 'identities, and you do not see it. The sender is not told. What you have already stays.\n\n'
+    + 'Anyone can make another address and write from that.')) return false;
+  try {
+    state.blocked = await api('POST', '/blocked', { address, blocked });
+  } catch (e) {
+    notice(e.message);
+    return false;
+  }
+  notice(blocked ? who + ' is blocked. You can undo this under Settings.' : who + ' is no longer blocked.');
+  return true;
+}
+
 function renderContacts() {
   $('contact-rows').replaceChildren(...state.contacts.map((c) => el('tr', null,
-    el('td', null, c.name, c.old ? el('div', { class: 'muted', title: 'Nothing can be sent to it. Ask for the new one.' }, 'Old address, not usable') : null),
+    el('td', null, c.name, c.old ? el('div', { class: 'muted', title: 'Nothing can be sent to it. Ask for the new one.' }, 'Old address, not usable') : null,
+      isBlocked(c.address) ? el('div', { class: 'muted' }, 'Blocked') : null),
     el('td', { class: 'addr', title: c.address }, c.address),
     el('td', null, c.old ? null : el('button', { class: 'quiet', onclick: () => compose({ to: c.address + '@tegami' }) }, 'Write'),
       ' ', el('button', { class: 'danger', onclick: async () => {
@@ -467,7 +522,14 @@ async function openMessage(id) {
   $('reply').disabled = !m.signer || m.oldSigner;
   $('reply-all').hidden = !m.signer || m.oldSigner || !all.some((a) => !isMine(a) && a !== m.signer);
   $('add-sender').hidden = !m.signer || m.oldSigner || !!nameOf(m.signer);
+  showBlock();
   api('POST', '/message/seen', { identity: state.identity, id, seen: true }).catch(() => {});
+}
+
+function showBlock() {
+  const m = state.current;
+  $('block').hidden = !m.signer || m.oldSigner || state.identities.some((i) => i.address === m.signer);
+  $('block').textContent = m.signer && isBlocked(m.signer) ? 'Unblock sender' : 'Block sender';
 }
 
 /** Fills To, Cc or Bcc of the message shown: addresses with their names, or the text if there are none. */
@@ -514,6 +576,7 @@ async function openSent(id) {
   $('reply').hidden = true;
   $('reply-all').hidden = true;
   $('add-sender').hidden = true;
+  $('block').hidden = true;
 }
 
 // ---- settings
@@ -532,8 +595,20 @@ async function showSettings() {
   $('s-relays-status').textContent = r.mode === 'off' ? 'Relays are off.'
     : (r.inUse ? 'In use: ' : 'Not in use yet: ') + r.known + ' relays known, ' + r.needed + ' needed.'
       + (r.relaying ? ' This router relays for others too.' : '');
+  showBlocked();
   $('mp-new').hidden = true;
   await showMailPrograms();
+}
+
+function showBlocked() {
+  $('s-blocked-none').hidden = state.blocked.length > 0;
+  $('s-blocked').hidden = state.blocked.length === 0;
+  $('s-blocked-rows').replaceChildren(...state.blocked.map((a) => el('tr', null,
+    el('td', null, nameOf(a) || '—'),
+    el('td', { class: 'addr', title: a }, a),
+    el('td', null, el('button', { class: 'quiet', onclick: async () => {
+      if (await block(a, false)) showBlocked();
+    } }, 'Unblock')))));
 }
 
 async function showMailPrograms() {
@@ -894,6 +969,9 @@ function wire() {
     await api('POST', '/contacts', { name, address: m.signer });
     await loadContacts();
     $('add-sender').hidden = true;
+  });
+  $('block').addEventListener('click', async () => {
+    if (await block(state.current.signer, !isBlocked(state.current.signer))) showBlock();
   });
   $('contact-form').addEventListener('submit', async (e) => {
     e.preventDefault();
