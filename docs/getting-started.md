@@ -9,7 +9,7 @@ There is no account to register: you make an address on your own computer.
 This is an early, 0.x release, and the network is tiny.
 
 - **Do not count on anonymity yet.** The design aims at it, but it needs many
-  nodes run by different people. Today there are three built-in nodes, all run
+  nodes run by different people. Today there are four built-in nodes, all run
   by the author, who can see when packets of which size arrive for which
   mailbox. What the mail says is encrypted from end to end.
 - Nobody outside the project has reviewed the protocol or the code.

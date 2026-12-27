@@ -15,7 +15,7 @@ with Bote.
 
 **Status: early.** Releases are numbered 0.x: the protocol may still change,
 and then all have to update together. It has had no outside review, so do
-not rely on it where a mistake would hurt someone. Mail travels through three
+not rely on it where a mistake would hurt someone. Mail travels through four
 built-in nodes, all run by the author, and whoever else runs Tegami. While
 there are so few nodes, their operators can see when packets of which size
 arrive for which mailbox identifier, though not the mail or who writes to
