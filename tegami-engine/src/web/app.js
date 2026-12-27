@@ -145,7 +145,7 @@ function wipe() {
   state.current = null;
   state.contacts = [];
   state.identities = [];
-  for (const i of ['m-subject', 'm-from', 'm-signer', 'm-to', 'm-cc', 'm-bcc', 'm-date', 'm-atts', 'm-text', 'inbox-rows', 'sent-rows',
+  for (const i of ['m-subject', 'm-from', 'm-signer', 'm-to', 'm-cc', 'm-bcc', 'm-date', 'm-atts', 'm-text', 'm-poses', 'inbox-rows', 'sent-rows',
     'contact-rows', 'contact-list', 'identity-list', 'mp-rows', 'mp-user', 'mp-new-for', 'mp-new-user', 'mp-new-pw',
     'qr-name', 'qr', 'qr-address', 'unread', 'new-address-list', 'notice', 'identity', 'c-from', 'c-contact',
     'c-to-names', 'c-cc-names', 'c-bcc-names']) $(i).replaceChildren();
@@ -453,6 +453,11 @@ async function openMessage(id) {
   const all = [...m.toAddresses, ...m.ccAddresses];
   m.blind = !all.some(isMine);
   $('m-blind').hidden = !m.blind;
+  const claimed = m.signer && !nameOf(m.signer) ? claimedName(m.from) : '';
+  const posed = claimed ? state.contacts.find((c) => plain(c.name) === plain(claimed)) : null;
+  $('m-poses').hidden = !posed;
+  $('m-poses').textContent = posed ? 'The sender goes by the name of ' + posed.name + ', who is in your contacts, but wrote from '
+    + 'another address. It may be someone else. Ask ' + posed.name + ' in another way whether this address is theirs.' : '';
   $('m-date').textContent = m.date || when(m.received);
   $('m-text').textContent = m.text;
   $('m-atts').replaceChildren(...m.attachments.map((a) => el('li', null,
@@ -499,6 +504,7 @@ async function openSent(id) {
       ({ address: r.address, state: stateOf(r), look: r.delivered ? 'delivered' : r.status })), kind === 'to' ? '—' : '');
   }
   $('m-blind').hidden = true;
+  $('m-poses').hidden = true;
   $('m-date').textContent = m.date || when(m.time);
   $('m-notkept').hidden = m.kept;
   $('m-text').textContent = m.kept ? m.text : '';
@@ -562,6 +568,15 @@ function showMailUser() {
   $('mp-user').textContent = address ? address + '@tegami' : '—';
   $('mp-user-copy').disabled = !address;
 }
+
+// the name in a From header, which holds whatever the sender wrote
+function claimedName(from) {
+  const at = (from || '').lastIndexOf('<');
+  return at < 0 ? '' : from.slice(0, at).trim().replace(/^"(.*)"$/, '$1').replace(/\\([\\"])/g, '$1').trim();
+}
+
+/** A name without case, width, spaces and invisible characters, to see whether two look alike. */
+const plain = (s) => s.normalize('NFKC').replace(/[\s\p{Cf}]/gu, '').toLowerCase();
 
 // whether a From header names the address that signed the mail
 function headerMatches(from, signer) {

@@ -67,7 +67,8 @@ Entries with the same `KEY` and different `DV` are kept side by side.
 > be open to improvement, and why the comparison includes `DV`.
 
 **Key bundle.** Check it as in [3.2](03-identities.md#32-key-bundles), and refuse
-it if `FROM` is more than one day in the future. Of two bundles for one
+it if its work is too little or wrong, `FROM` is more than one day in the future, or
+`UNTIL` has passed. Of two bundles for one
 `BKEY`, keep the one with the larger `FROM`; status 7 for the other.
 
 A node MUST limit what it stores, and answers status 6 when it is full. If a
@@ -76,8 +77,8 @@ with more difficulty than the weakest one takes its place; among the weakest
 the oldest goes first.
 
 Email packets and Index entries are kept for `RETENTION` from TIME, deletion
-records for `RETENTION` from the deletion, and bundles MAY be dropped
-`RETENTION` after `UNTIL`.
+records for `RETENTION` from the deletion, and bundles SHOULD be dropped
+at `UNTIL`: nobody may use them after that.
 
 ## 6.5. Retrieving
 

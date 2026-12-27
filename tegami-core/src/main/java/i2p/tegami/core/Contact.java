@@ -61,6 +61,11 @@ public final class Contact {
                 && Protocol.epoch(now) >= theirPairFrom;
     }
 
+    /** Whether this is someone who wrote to us and got no signed mail from us: anyone can become that. */
+    boolean onlyWrote() {
+        return myPair == null && bundle == null;
+    }
+
     /** Whether we still watch the private mailbox we gave this contact (spec 9.1). */
     boolean watchesMyPair(MailConfig config, long now) {
         return myPair != null

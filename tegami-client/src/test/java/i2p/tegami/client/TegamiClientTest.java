@@ -302,6 +302,52 @@ class TegamiClientTest {
         a.unlock(utf8("correct horse"));
     }
 
+    /** The log of the router lies on the disk in the clear (audit before 0.4.0). */
+    @Test
+    void theLogDoesNotSayToWhomAMailWas() throws Exception {
+        StringBuilder log = new StringBuilder();
+        java.util.logging.Handler h = new java.util.logging.Handler() {
+            @Override
+            public void publish(java.util.logging.LogRecord r) {
+                log.append(r.getMessage()).append('\n');
+                for (Throwable t = r.getThrown(); t != null; t = t.getCause()) {
+                    log.append(t).append('\n');
+                }
+            }
+
+            @Override
+            public void flush() {
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        java.util.logging.Logger all = java.util.logging.Logger.getLogger("i2p.tegami");
+        all.addHandler(h);
+        try {
+            a = client("a");
+            a.startNode(net.addNode());
+            Files.copy(tmp.resolve("a/node/destination.txt"), tmp.resolve("nodes.txt"));
+            b = client("b");
+            b.startNode(net.addNode());
+            assertTrue(s.runUntil(() -> a.status().peers() > 0, 600_000));
+            a.setup(utf8("correct horse"));
+            String alice = a.createIdentity("Alice").address().toString();
+            byte[] ah = new byte[32];
+            R.nextBytes(ah);
+            String nobody = Address.fromHash(ah).toString();
+            String id = a.send(alice, nobody, "x", "x", List.of(), true);
+            assertTrue(s.runUntil(() -> state(a, id) == SentMail.State.FAILED, 3_600_000));
+            assertTrue(error(a, id).contains(nobody), "the user is told");
+        } finally {
+            all.removeHandler(h);
+        }
+        assertTrue(log.toString().contains("failed"), log.toString());
+        assertFalse(log.toString().contains("tg1"), log.toString());
+        assertFalse(log.toString().contains("Alice"), log.toString());
+    }
+
     @Test
     void aKeyKeptElsewhereOpensTheStore() throws Exception {
         a = client("a");

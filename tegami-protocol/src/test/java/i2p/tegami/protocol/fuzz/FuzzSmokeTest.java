@@ -55,7 +55,7 @@ class FuzzSmokeTest {
                     run(target, mutate(seed, seeds, rnd), e.getKey());
                 }
             }
-            for (int len : new int[] {0, 1, 2, 37, 38, 39, 448, 6632, 8192}) {
+            for (int len : new int[] {0, 1, 2, 37, 38, 39, 448, 6642, 8192}) {
                 run(target, new byte[len], e.getKey());
                 byte[] r = new byte[len];
                 rnd.nextBytes(r);

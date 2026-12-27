@@ -124,6 +124,7 @@ In a store request NP is 1 and TIME is 0.
 
     for an Index entry:    H("tegami/pow/v1", MBX | KEY | u8(DIFF) | NONCE)
     for an Email packet:   H("tegami/email-pow/v1", KEY | u8(DIFF) | NONCE)
+    for a key bundle:      H("tegami/bundle-pow/v1", BKEY | u64(FROM) | u8(DIFF) | NONCE)
 
 Other values are invalid. The difficulty of a proof is DIFF for ALG 1, and 0
 for ALG 0.
@@ -131,13 +132,17 @@ for ALG 0.
 Entries in the public mailbox MUST have at least the difficulty that the
 recipient's bundle asks for (`POW`). Storage nodes cannot tell public from
 private mailboxes. They MUST ask for `POW_FLOOR`, 12 bits, for every Index entry
-and every Email packet, and a sender MUST do at least that much.
+and every Email packet, and `BUNDLE_POW`, 18 bits, for every key bundle; a sender
+MUST do at least that much.
 
 > The floor is set by what an honest sender can bear, not by what stops an
 > attacker, since a graphics card does the work a thousand times faster than a
 > phone. The largest mail has 3000 fragments, with two proofs each. At 12 bits
 > that is 25 million hashes: about 15 seconds on a PC, and 41 on a fast phone of
 > 2023 (Sony XQ-DQ44, 598,000 hashes a second).
+> A key bundle is made once a day, so it can cost more: half a second on that phone.
+> Without it, a node could be filled with bundles of made-up identities, at the price
+> of a signature each, until it takes none from new users.
 
 ## 5.6. Deletion records (T)
 

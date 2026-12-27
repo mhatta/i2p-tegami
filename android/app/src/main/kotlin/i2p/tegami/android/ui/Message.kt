@@ -66,6 +66,7 @@ import i2p.tegami.android.Sender
 import i2p.tegami.android.shortAddress
 import i2p.tegami.client.ContactEntry
 import i2p.tegami.client.Mime
+import i2p.tegami.client.Recipients
 
 @Composable
 fun MessageScreen(model: MainViewModel) {
@@ -94,7 +95,8 @@ fun MessageScreen(model: MainViewModel) {
                     },
                 )
                 Column(Modifier.navigationBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp)) {
-                    if (model.others(open).isNotEmpty()) {
+                    // the sender chose them, and can name thousands
+                    if (model.others(open).size in 1..<Recipients.MAX) {
                         TextButton({ if (open.blind) revealing = quote else model.reply(quote, all = true) }, Modifier.fillMaxWidth(), !model.working) {
                             Text(stringResource(R.string.reply_all))
                         }
@@ -173,8 +175,8 @@ private fun Content(model: MainViewModel, open: OpenMail, snackbar: SnackbarHost
             Quiet(stringResource(R.string.to_at, model.currentIdentity?.name.orEmpty(), time))
             val others = model.others(open)
             if (others.isNotEmpty()) {
-                val names = model.names(others)
-                Quiet(stringResource(R.string.also_to, others.joinToString { names[it] ?: shortAddress(it) }))
+                val names = model.names(others.take(SHOWN))
+                Quiet(stringResource(R.string.also_to, others.take(SHOWN).joinToString { names[it] ?: shortAddress(it) } + if (others.size > SHOWN) " + ${others.size - SHOWN}" else ""))
             }
         }
     }
@@ -217,6 +219,9 @@ private fun Content(model: MainViewModel, open: OpenMail, snackbar: SnackbarHost
         OutlinedButton({ model.go(Place.Contact(s.address, name, warn = true)) }, Modifier.fillMaxWidth()) { Text(stringResource(R.string.add_contact)) }
     }
 }
+
+/** How many of the others that a mail went to are named. */
+private const val SHOWN = 20
 
 @Composable
 private fun Attachments(model: MainViewModel, all: List<Mime.AttachmentInfo>, snackbar: SnackbarHostState) {

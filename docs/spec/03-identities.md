@@ -57,8 +57,9 @@ regularly. The key bundle binds it to the address. It is stored in the DHT at
 | UNTIL | u64 | and up to, not including, this one |
 | POW | u8 | proof of work asked for in the public mailbox, in bits |
 | SIG | [3373] | composite signature, `CTX` = `"bundle"`, over all fields above |
+| WORK | [10] | proof of work for storage nodes ([5.5](05-data-packets.md#55-proof-of-work)) |
 
-A bundle is 6632 bytes.
+A bundle is 6642 bytes.
 
 Whoever uses or stores a bundle MUST check that
 
@@ -68,7 +69,8 @@ Whoever uses or stores a bundle MUST check that
 3. `SIG` is valid;
 4. `FROM` < `UNTIL`, and `UNTIL` - `FROM` is at most 90 days.
 
-A sender MUST also check that the current time is in [`FROM`, `UNTIL`), and
+A storage node MUST also check `WORK`, and SHOULD do so first; others need not. A
+sender MUST also check that the current time is in [`FROM`, `UNTIL`), and
 SHOULD refuse a bundle that asks for more work than it can do in reasonable
 time. The reference implementation refuses more than 20 bits.
 

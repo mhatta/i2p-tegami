@@ -74,6 +74,11 @@ public record DhtConfig(int k, int alpha, int siblings, Duration lookupTimeout, 
         }
     }
 
+    /** The least work for a key bundle: {@code BUNDLE_POW}, or none if none is asked for the rest either. */
+    public int bundlePow() {
+        return powFloor == 0 ? 0 : Protocol.BUNDLE_POW;
+    }
+
     /**
      * Index entries kept for all mailboxes together. Each Email packet is
      * named by one entry, so twice {@link #maxEmails} leaves room for

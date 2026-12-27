@@ -63,6 +63,9 @@ final class MailState {
     private static final int VERSION = 2;
     private static final int VERSION_1 = 1;
 
+    /** Far below the 65,535 that the file can hold. */
+    static final int MAX_CONTACTS = 10_000;
+
     /** Per-identity data. */
     static final class Account {
         final Identity identity;
@@ -76,8 +79,24 @@ final class MailState {
             this.identity = identity;
         }
 
+        /**
+         * What is known of {@code a}, or a new entry. Whoever writes a signed
+         * mail gets one, and can do so under any number of addresses: from
+         * {@link #MAX_CONTACTS} on, the one heard of longest ago makes room,
+         * of those the user has never written to.
+         */
         Contact contact(Address a) {
-            return contacts.computeIfAbsent(a, Contact::new);
+            Contact c = contacts.get(a);
+            if (c == null) {
+                if (contacts.size() >= MAX_CONTACTS) {
+                    contacts.values().stream().filter(Contact::onlyWrote)
+                            .min(java.util.Comparator.comparingLong(x -> x.theirPairReceived))
+                            .ifPresent(x -> contacts.remove(x.address()));
+                }
+                c = new Contact(a);
+                contacts.put(a, c);
+            }
+            return c;
         }
     }
 
@@ -174,7 +193,11 @@ final class MailState {
                 Address a = address(r.bytes(r.length16("address", 0xFF), "address"));
                 Contact c = new Contact(a);
                 byte[] b = r.bytes(r.length32("bundle", KeyBundle.SIZE), "bundle");
-                c.bundle = b.length == 0 || s.converted ? null : KeyBundle.decode(b);
+                try {
+                    c.bundle = b.length == 0 || s.converted ? null : KeyBundle.decode(b);
+                } catch (MalformedPacketException e) {
+                    c.bundle = null; // of another version of the protocol: fetched again when it is needed
+                }
                 c.bundleFetched = r.u64("fetched");
                 int flags = r.u8("flags");
                 if ((flags & 1) != 0) {

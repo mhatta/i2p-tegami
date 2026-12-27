@@ -67,6 +67,11 @@ public record ProofOfWork(int alg, int diff, long nonce) {
         return find(Bytes.concat(Bytes.ascii(Labels.EMAIL_POW), key.bytes(), Bytes.u8(diff)), diff, 0);
     }
 
+    /** As {@link #compute(Bytes32, Bytes32, int)}, for the key bundle at {@code bkey} that is valid from {@code from} (spec 3.2). */
+    public static ProofOfWork computeBundle(Bytes32 bkey, long from, int diff) {
+        return find(Bytes.concat(Bytes.ascii(Labels.BUNDLE_POW), bkey.bytes(), Bytes.u64(from), Bytes.u8(diff)), diff, 0);
+    }
+
     private static ProofOfWork find(byte[] prefix, int diff, long start) {
         if (diff < 1 || diff > 64) {
             throw new IllegalArgumentException("difficulty must be 1..64");
@@ -107,6 +112,11 @@ public record ProofOfWork(int alg, int diff, long nonce) {
         return alg == ALG_HASHCASH ? leadingZeros(emailHash(key, diff, nonce), diff) : isNone();
     }
 
+    /** As {@link #verify}, for a key bundle. */
+    public boolean verifyBundle(Bytes32 bkey, long from) {
+        return alg == ALG_HASHCASH ? leadingZeros(bundleHash(bkey, from, diff, nonce), diff) : isNone();
+    }
+
     private boolean isNone() {
         return alg == ALG_NONE && diff == 0 && nonce == 0;
     }
@@ -128,6 +138,13 @@ public record ProofOfWork(int alg, int diff, long nonce) {
         byte[] n = new byte[8];
         write64(n, nonce);
         return i2p.tegami.crypto.Hashes.h(Labels.EMAIL_POW, key.bytes(), Bytes.u8(diff), n);
+    }
+
+    /** {@code H("tegami/bundle-pow/v1", BKEY ‖ FROM ‖ u8(DIFF) ‖ NONCE)}. */
+    public static byte[] bundleHash(Bytes32 bkey, long from, int diff, long nonce) {
+        byte[] n = new byte[8];
+        write64(n, nonce);
+        return i2p.tegami.crypto.Hashes.h(Labels.BUNDLE_POW, bkey.bytes(), Bytes.u64(from), Bytes.u8(diff), n);
     }
 
     public byte[] encode() {

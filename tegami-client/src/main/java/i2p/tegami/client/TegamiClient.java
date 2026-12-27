@@ -862,7 +862,7 @@ public final class TegamiClient implements AutoCloseable {
         }
         m.publishBundle(id).whenComplete((v, e) -> {
             if (e != null) {
-                LOG.log(Level.WARNING, "could not publish the key bundle of " + id
+                LOG.log(Level.WARNING, "could not publish a key bundle"
                         + "; trying again at the next hourly maintenance", e);
             }
         });
@@ -1534,7 +1534,8 @@ public final class TegamiClient implements AutoCloseable {
     private void finished(Outgoing o, Map<String, Object> recipient, MailClient.SendResult r, Throwable e) {
         if (e != null) {
             Throwable c = e instanceof CompletionException && e.getCause() != null ? e.getCause() : e;
-            LOG.log(Level.WARNING, "sending " + o.id + " failed: " + c.getMessage());
+            // the reason names the recipient: it is for the store, not for the log
+            LOG.log(Level.WARNING, "sending " + o.id + " failed (" + c.getClass().getSimpleName() + ")");
             failed(recipient, c.getMessage());
             return;
         }

@@ -253,6 +253,7 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
         }
         String name = u;
         String[] address = new String[1];
+        boolean locked = !client.status().unlocked();
         boolean open = client.unlockWithKey(() -> {
             AppPasswords.Opened o = appPasswords.open(password);
             if (o == null) {
@@ -272,6 +273,9 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
             client.identity(address[0]);
         } catch (ClientException e) {
             dropOldAppPasswords();
+            if (locked) {
+                client.lock(); // a password that opens nothing must not leave the store open
+            }
             return null; // the identity was deleted, or has another address since 0.4.0
         }
         return address[0];

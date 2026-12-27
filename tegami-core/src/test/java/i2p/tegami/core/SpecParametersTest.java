@@ -80,6 +80,7 @@ class SpecParametersTest {
         code.put("ALPHA", (long) d.alpha());
         code.put("SIBLINGS", (long) d.siblings());
         code.put("STORE_MIN_ACK", (long) d.storeMinAck());
+        code.put("BUNDLE_POW", (long) d.bundlePow());
         code.put("POW_FLOOR", (long) d.powFloor());
         code.put("POW_DEFAULT", (long) c.bundlePow());
         code.put("POW_MAX_SEND", (long) MailClient.MAX_POW);

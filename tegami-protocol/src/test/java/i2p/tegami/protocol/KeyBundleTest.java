@@ -43,7 +43,7 @@ class KeyBundleTest {
     void layoutAndChecks() throws Exception {
         KeyBundle b = F.bobBundle();
         byte[] enc = b.encode();
-        assertEquals(6632, enc.length);
+        assertEquals(6642, enc.length);
         assertEquals('B', enc[0]);
         assertEquals(2, enc[1]);
         b.verify();
@@ -54,6 +54,20 @@ class KeyBundleTest {
         assertTrue(b.isUsableAt(NOW));
         assertFalse(b.isUsableAt(NOW + 29 * DAY));
         assertFalse(b.isUsableAt(NOW - DAY - 1));
+    }
+
+    /** The work is for one address and one FROM; it is not under the signature, which readers check. */
+    @Test
+    void work() throws Exception {
+        KeyBundle b = F.bobBundle();
+        assertEquals(ProofOfWork.NONE, b.work());
+        KeyBundle w = KeyBundle.decode(b.withWork(10).encode());
+        w.verifyFor(b.address());
+        assertEquals(10, w.work().difficulty());
+        assertTrue(w.work().verifyBundle(b.bkey(), b.from()));
+        ProofOfWork hard = ProofOfWork.computeBundle(b.bkey(), b.from(), 14);
+        assertFalse(hard.verifyBundle(b.bkey(), b.from() + 1));
+        assertFalse(hard.verifyBundle(Bytes32.random(F.random), b.from()));
     }
 
     @Test
@@ -116,6 +130,6 @@ class KeyBundleTest {
         assertThrows(MalformedPacketException.class, () -> KeyBundle.decode(v));
         assertThrows(MalformedPacketException.class, () -> DataPackets.decode(v, Fixtures.P));
         assertEquals(DataPacket.TYPE_BUNDLE, assertDoesNotThrow(() -> DataPackets.decode(enc, Fixtures.P)).type());
-        assertThrows(MalformedPacketException.class, () -> KeyBundle.decode(java.util.Arrays.copyOf(enc, 6633)));
+        assertThrows(MalformedPacketException.class, () -> KeyBundle.decode(java.util.Arrays.copyOf(enc, 6643)));
     }
 }

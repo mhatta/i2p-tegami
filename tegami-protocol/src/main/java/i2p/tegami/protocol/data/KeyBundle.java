@@ -33,6 +33,7 @@ import i2p.tegami.protocol.ByteWriter;
 import i2p.tegami.protocol.Bytes32;
 import i2p.tegami.protocol.InvalidPacketException;
 import i2p.tegami.protocol.MalformedPacketException;
+import i2p.tegami.protocol.ProofOfWork;
 import i2p.tegami.protocol.Protocol;
 
 /**
@@ -41,16 +42,17 @@ import i2p.tegami.protocol.Protocol;
  *
  * <pre>
  * TYPE 'B' ‖ VER 2 ‖ SIGPK_ED[32] ‖ SIGPK_MLDSA[1952] ‖ RH[32] ‖ KEMPK[1216] ‖ KEMID[8]
- *          ‖ FROM u64 ‖ UNTIL u64 ‖ POW u8 ‖ SIG[3373]        = 6,632 bytes
+ *          ‖ FROM u64 ‖ UNTIL u64 ‖ POW u8 ‖ SIG[3373] ‖ WORK[10]        = 6,642 bytes
  * </pre>
  *
  * {@code SIG} covers {@code TYPE} through {@code POW} with context label {@code bundle}.
+ * {@code WORK} is a proof of work for storage nodes; it is made for {@code BKEY} and {@code FROM}.
  */
 public final class KeyBundle implements DataPacket {
-    public static final int SIZE = 6632;
+    public static final int SIZE = 6642;
     public static final int VERSION = 0x02;
     public static final int KEMID_SIZE = 8;
-    private static final int SIGNED_SIZE = SIZE - CompositeSignature.SIGNATURE_SIZE; // 3,259
+    private static final int SIGNED_SIZE = SIZE - CompositeSignature.SIGNATURE_SIZE - ProofOfWork.SIZE; // 3,259
 
     private final CompositeSignature.PublicKey signingKey;
     private final byte[] reserveHash;
@@ -60,9 +62,10 @@ public final class KeyBundle implements DataPacket {
     private final long until;
     private final int pow;
     private final byte[] signature;
+    private final ProofOfWork work;
 
     private KeyBundle(CompositeSignature.PublicKey signingKey, byte[] reserveHash, byte[] kemPublicKey, byte[] kemId,
-            long from, long until, int pow, byte[] signature) {
+            long from, long until, int pow, byte[] signature, ProofOfWork work) {
         this.signingKey = signingKey;
         this.reserveHash = reserveHash;
         this.kemPublicKey = kemPublicKey;
@@ -71,6 +74,7 @@ public final class KeyBundle implements DataPacket {
         this.until = until;
         this.pow = pow;
         this.signature = signature;
+        this.work = work;
     }
 
     /**
@@ -101,13 +105,19 @@ public final class KeyBundle implements DataPacket {
             throw new IllegalArgumentException("RH must be 32 bytes");
         }
         KeyBundle unsigned = new KeyBundle(identity.publicKey(), reserveHash.clone(), kemPublicKey.clone(),
-                kemIdOf(kemPublicKey), from, until, pow, null);
+                kemIdOf(kemPublicKey), from, until, pow, null, ProofOfWork.NONE);
         byte[] tbs = unsigned.signedPart();
         byte[] sig = random == null
                 ? CompositeSignature.signDeterministic(identity, Labels.CTX_BUNDLE, tbs)
                 : CompositeSignature.sign(identity, Labels.CTX_BUNDLE, tbs, random);
         return new KeyBundle(unsigned.signingKey, unsigned.reserveHash, unsigned.kemPublicKey, unsigned.kemId, from,
-                until, pow, sig);
+                until, pow, sig, ProofOfWork.NONE);
+    }
+
+    /** The same bundle with {@code bits} of work done for it; 0 for none. */
+    public KeyBundle withWork(int bits) {
+        return new KeyBundle(signingKey, reserveHash, kemPublicKey, kemId, from, until, pow, signature,
+                bits == 0 ? ProofOfWork.NONE : ProofOfWork.computeBundle(bkey(), from, bits));
     }
 
     /** {@code KEMID = H("tegami/kemid/v1", KEMPK)[0:8]}. */
@@ -120,7 +130,7 @@ public final class KeyBundle implements DataPacket {
         return Bytes32.of(Hashes.h(Labels.BUNDLE, ah));
     }
 
-    /** Parses the 6,632-byte form. Checks the layout only; call {@link #verify} before use. */
+    /** Parses the 6,642-byte form. Checks the layout only; call {@link #verify} before use. */
     public static KeyBundle decode(byte[] data) throws MalformedPacketException {
         if (data.length != SIZE) {
             throw new MalformedPacketException("key bundle must be " + SIZE + " bytes, got " + data.length);
@@ -137,8 +147,9 @@ public final class KeyBundle implements DataPacket {
         long until = r.u64("UNTIL");
         int pow = r.u8("POW");
         byte[] sig = r.bytes(CompositeSignature.SIGNATURE_SIZE, "SIG");
+        ProofOfWork work = ProofOfWork.read(r);
         r.expectEnd("bundle");
-        return new KeyBundle(CompositeSignature.PublicKey.of(ed, ml), reserve, kem, kemId, from, until, pow, sig);
+        return new KeyBundle(CompositeSignature.PublicKey.of(ed, ml), reserve, kem, kemId, from, until, pow, sig, work);
     }
 
     @Override
@@ -148,7 +159,7 @@ public final class KeyBundle implements DataPacket {
 
     @Override
     public byte[] encode() {
-        return Bytes.concat(signedPart(), signature);
+        return Bytes.concat(signedPart(), signature, work.encode());
     }
 
     private byte[] signedPart() {
@@ -249,6 +260,11 @@ public final class KeyBundle implements DataPacket {
     /** Proof-of-work difficulty required for the public mailbox. */
     public int pow() {
         return pow;
+    }
+
+    /** {@code WORK}: what storage nodes ask for; nobody else needs to check it. */
+    public ProofOfWork work() {
+        return work;
     }
 
     public byte[] signature() {

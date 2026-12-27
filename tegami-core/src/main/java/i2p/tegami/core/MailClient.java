@@ -239,7 +239,7 @@ public final class MailClient implements AutoCloseable {
         synchronized (this) {
             b = id.bundle(random);
         }
-        return storeWithRetry(b, 0, () -> { }).thenRun(() -> {
+        return storeWithRetry(b.withWork(config.powFloor() == 0 ? 0 : Protocol.BUNDLE_POW), 0, () -> { }).thenRun(() -> {
             synchronized (this) {
                 id.setPublished(scheduler.now());
                 save();
@@ -559,6 +559,7 @@ public final class MailClient implements AutoCloseable {
         synchronized (this) {
             MailState.Account acc = account(id);
             acc.handled.values().removeIf(t -> t + config.retention().toMillis() <= now);
+            acc.contacts.values().removeIf(c -> c.onlyWrote() && now - c.theirPairReceived > config.pairValid().toMillis());
             dropStalePending(id, now);
             // never read before: mail can have come since the identity was made
             long made = id.keys().stream().mapToLong(k -> Protocol.epoch(k.from())).min().orElse(current);
@@ -1113,7 +1114,7 @@ public final class MailClient implements AutoCloseable {
         List<CompletableFuture<Void>> fs = new ArrayList<>();
         for (Identity id : publish) {
             fs.add(publishBundle(id).exceptionally(e -> {
-                LOG.log(Level.WARNING, "could not publish the bundle of " + id, e);
+                LOG.log(Level.WARNING, "could not publish a key bundle", e);
                 return null;
             }));
         }

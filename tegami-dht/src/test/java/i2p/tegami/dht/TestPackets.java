@@ -64,7 +64,7 @@ final class TestPackets {
     }
 
     static KeyBundle bundle(CompositeSignature.PrivateKey id, long from) {
-        return KeyBundle.create(id, new byte[32], KEM, from, from + 30 * DAY, 0, R);
+        return KeyBundle.create(id, new byte[32], KEM, from, from + 30 * DAY, 0, R).withWork(Protocol.BUNDLE_POW);
     }
 
     static I2PDestination destination(Random random) {

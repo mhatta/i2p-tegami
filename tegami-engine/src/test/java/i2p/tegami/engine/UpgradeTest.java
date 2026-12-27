@@ -124,6 +124,9 @@ class UpgradeTest {
         // the old password opens the store, and with it converts it, but is for an address that is gone
         MailGateway gateway = new MailGateway(b);
         assertEquals(null, gateway.login(oldBob + "@tegami", oldPassword));
+        assertEquals(false, map(map(ok(b, "GET", "/status", null, null)).get("mail")).get("unlocked"),
+                "a password that opens nothing leaves the store locked");
+        ok(b, "POST", "/unlock", null, body("password", "battery staple"));
         assertEquals(List.of(), list(ok(b, "GET", "/apppasswords", null, null)));
         assertFalse(Files.readString(tmp.resolve("b/mail/apppasswords")).contains("box"));
 

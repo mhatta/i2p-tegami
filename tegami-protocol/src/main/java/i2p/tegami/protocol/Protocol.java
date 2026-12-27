@@ -52,6 +52,13 @@ public final class Protocol {
      */
     public static final int POW_FLOOR = 12;
 
+    /**
+     * {@code BUNDLE_POW}: the least proof of work, in bits, that storage nodes
+     * take for a key bundle. An identity stores one a day, so this can be more
+     * than {@link #POW_FLOOR}: half a second on a phone.
+     */
+    public static final int BUNDLE_POW = 18;
+
     /** Longest validity period of a key bundle (spec 4.3). */
     public static final Duration BUNDLE_MAX_VALIDITY = Duration.ofDays(90);
 

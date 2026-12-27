@@ -197,12 +197,19 @@ public final class LocalStorage {
     }
 
     private Status storeBundle(KeyBundle b, long now) {
+        // before the signatures: it costs a hundredth of them
+        if (!b.work().verifyBundle(b.bkey(), b.from())) {
+            return Status.INVALID_POW;
+        }
+        if (b.work().difficulty() < config.bundlePow()) {
+            return Status.INSUFFICIENT_POW;
+        }
         try {
             b.verifyForStorage(b.bkey(), now);
         } catch (InvalidPacketException ex) {
             return Status.INVALID_PACKET;
         }
-        if (b.until() + retention <= now) {
+        if (b.until() <= now) {
             return Status.INVALID_PACKET;
         }
         PacketStore.BundleMeta old = store.bundleMeta(b.bkey());
@@ -354,8 +361,8 @@ public final class LocalStorage {
     /**
      * Removes what has been kept for {@code RETENTION} (spec 7.7): Email packets
      * and Index entries from their {@code TIME}, deletion records from the
-     * deletion time, and key bundles {@code RETENTION} after {@code UNTIL}
-     * (spec 4.3).
+     * deletion time, and key bundles at {@code UNTIL}, since
+     * nobody may use them after that (spec 4.3).
      *
      * @return the number of items removed
      */
@@ -378,7 +385,7 @@ public final class LocalStorage {
             }
         }
         for (Bytes32 k : store.bundleKeys()) {
-            if (store.bundleMeta(k).until() + retention <= now) {
+            if (store.bundleMeta(k).until() <= now) {
                 store.removeBundle(k);
                 n++;
             }

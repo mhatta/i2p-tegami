@@ -132,12 +132,13 @@ def main():
     # ---- key bundle (4.3)
     kb = V["key_bundle"]
     b = bytes.fromhex(kb["bundle"])
-    check(len(b) == 6632, "bundle length")
+    check(len(b) == 6642, "bundle length")
     r = Reader(b)
     check(r.take(2) == b"B\x02", "bundle TYPE/VER")
     ed, ml, brh, kem, kemid = r.take(32), r.take(1952), r.take(32), r.take(1216), r.take(8)
     check(brh == rh["bob"], "bundle RH = bob")
     frm, until, pow_, sig = r.u64(), r.u64(), r.u8(), r.take(3373)
+    work = r.take(10)
     check(r.p == len(b), "bundle fully parsed")
     check(ed == bob[1] and ml == bob[3], "bundle SIGPK = bob")
     check(kem == bob_kem_pk, "bundle KEMPK = X-Wing(bob/kem-seed)")
@@ -145,9 +146,13 @@ def main():
     check(cc.h("tegami/bundle/v1", bob_ah).hex() == kb["bkey"], "BKEY")
     check(cc.address_of(bob_ah)[0] == kb["address"], "bundle address")
     check((frm, until, pow_) == (kb["from"], kb["until"], kb["pow"]), "bundle FROM/UNTIL/POW")
+    work_ok = lambda n: int.from_bytes(cc.h("tegami/bundle-pow/v1", cc.h("tegami/bundle/v1", bob_ah), struct.pack(">Q", frm),
+                                            work[1:2], struct.pack(">Q", n)), "big") >> (256 - 18) == 0
+    nonce = struct.unpack(">Q", work[2:])[0]
+    check(work[:2] == b"\x01\x12" and work_ok(nonce) and not any(work_ok(n) for n in range(nonce)), "bundle WORK")
     check(frm < until <= frm + 90 * 86400000, "bundle validity rule")
-    check(verify_composite(ed, ml, "bundle", b[:-3373], sig), "bundle signature verifies")
-    check(sign_det(bob[0], bob[2], "bundle", b[:-3373]) == sig, "bundle signature is the deterministic one")
+    check(verify_composite(ed, ml, "bundle", b[:-3383], sig), "bundle signature verifies")
+    check(sign_det(bob[0], bob[2], "bundle", b[:-3383]) == sig, "bundle signature is the deterministic one")
 
     # ---- email (7.1, 7.2)
     em = V["email"]

@@ -8,7 +8,7 @@ Fixed for version 1; a node that uses other values does not interoperate:
 | `MAX_DGRAM` | 30720 | largest message, bytes |
 | `EMAIL_SIZE` | 8192 | Email packet, bytes |
 | `FRAGMENT_SIZE` | 6960 | fragment inside it, bytes |
-| `BUNDLE_SIZE` | 6632 | key bundle, bytes |
+| `BUNDLE_SIZE` | 6642 | key bundle, bytes |
 | `RELAY_SIZE` | 16384 | relay request, bytes |
 | `RETURN_DATA_SIZE` | 9216 | fetched data in a relay return, bytes |
 | `RET_BLOCK_SIZE` | 1584 | block of the way back, bytes |
@@ -18,6 +18,7 @@ Fixed for version 1; a node that uses other values does not interoperate:
 | `K` | 20 | nodes that store an item; bucket size |
 | `INDEX_RESPONSE_MAX` | 100 | entries in one Index response |
 | `POW_FLOOR` | 12 | least proof of work for an Email packet and an Index entry, bits |
+| `BUNDLE_POW` | 18 | least proof of work for a key bundle, bits |
 | `RETENTION` | 100 | days that items are kept |
 | `BUNDLE_MAX_VALIDITY` | 90 | days between `FROM` and `UNTIL` |
 | `BUNDLE_MAX_FUTURE` | 1 | days that `FROM` may be ahead |

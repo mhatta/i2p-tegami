@@ -24,6 +24,7 @@ import static i2p.tegami.dht.TestPackets.P;
 import static i2p.tegami.dht.TestPackets.R;
 import static i2p.tegami.dht.TestPackets.T0;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -319,6 +320,21 @@ abstract class LocalStorageTest {
         assertEquals(Status.INVALID_PACKET, s.store(future, now), "FROM more than a day ahead");
     }
 
+    /** Bundles of made-up identities would fill a node until it takes no new user's (audit before 0.4.0). */
+    @Test
+    void bundlesNeedWork() {
+        LocalStorage floored = new LocalStorage(new MemoryPacketStore(), DhtConfig.DEFAULT);
+        KeyBundle b = TestPackets.bundle(CompositeSignature.generate(R), T0).withWork(0);
+        assertEquals(Status.INSUFFICIENT_POW, floored.store(b, T0));
+        assertEquals(Status.INSUFFICIENT_POW, floored.store(b.withWork(Protocol.POW_FLOOR), T0));
+        KeyBundle later = TestPackets.bundle(CompositeSignature.generate(R), T0);
+        assertEquals(Status.SUCCESS, floored.store(later, T0));
+        // the work of one bundle does not serve for another
+        byte[] enc = b.encode();
+        System.arraycopy(later.work().encode(), 0, enc, enc.length - 10, 10);
+        assertEquals(Status.INVALID_POW, floored.store(assertDoesNotThrow(() -> KeyBundle.decode(enc)), T0));
+    }
+
     @Test
     void everythingExpiresAfterRetention() {
         TestPackets.Mail m = TestPackets.mail();
@@ -331,10 +347,12 @@ abstract class LocalStorageTest {
         s.store(d.packet(), T0);
         s.deleteEmail(d.key(), d.da(), T0 + DAY);
         assertArrayEquals(new int[] {1, 1, 1, 1}, s.counts());
+        assertEquals(0, s.expire(T0 + 30 * DAY - 1));
+        assertEquals(1, s.expire(T0 + 30 * DAY), "the bundle, at UNTIL");
+        assertEquals(Status.INVALID_PACKET, s.store(b, T0 + 30 * DAY));
         assertEquals(0, s.expire(T0 + 100 * DAY - 1));
         assertEquals(2, s.expire(T0 + 100 * DAY));
         assertEquals(1, s.expire(T0 + 101 * DAY), "the deletion record, 100 days after the deletion");
-        assertEquals(1, s.expire(T0 + 130 * DAY), "the bundle, 100 days after UNTIL");
         assertArrayEquals(new int[] {0, 0, 0, 0}, s.counts());
     }
 

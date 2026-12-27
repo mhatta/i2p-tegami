@@ -232,6 +232,29 @@ class LocalStoreTest {
         assertArrayEquals(s.encode(), again.encode());
     }
 
+    /** Anyone can write under any number of addresses; the state must still fit its file (audit before 0.4.0). */
+    @Test
+    void strangersDoNotFillTheState() throws Exception {
+        MailConfig c = MailConfig.DEFAULT;
+        MailState.Account a = new MailState.Account(Identity.create("alice", 0, c, 1_797_400_000_000L, R));
+        Address friend = Address.fromHash(Bytes32.random(R).bytes());
+        a.contact(friend).myPair = Bytes32.random(R);
+        Address first = null;
+        for (int i = 0; i < MailState.MAX_CONTACTS + 500; i++) {
+            Address x = Address.fromHash(Bytes32.random(R).bytes());
+            first = first == null ? x : first;
+            Contact s = a.contact(x);
+            s.theirPair = Bytes32.random(R);
+            s.theirPairReceived = i + 1;
+        }
+        assertEquals(MailState.MAX_CONTACTS, a.contacts.size());
+        assertTrue(a.contacts.containsKey(friend), "whom the user has written to stays");
+        assertFalse(a.contacts.containsKey(first));
+        MailState s = new MailState();
+        s.accounts.add(a);
+        assertEquals(MailState.MAX_CONTACTS, MailState.decode(s.encode(), R).accounts.get(0).contacts.size());
+    }
+
     private static byte[] utf8(String s) {
         return s.getBytes(StandardCharsets.UTF_8);
     }

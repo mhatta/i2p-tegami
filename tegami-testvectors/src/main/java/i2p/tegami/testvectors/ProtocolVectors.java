@@ -108,7 +108,8 @@ final class ProtocolVectors {
     // ------------------------------------------------------------ key bundle
 
     private KeyBundle bundle() {
-        KeyBundle b = KeyBundle.createDeterministic(bob, bobRh, bobKemPk, T0, T0 + 30 * DAY, 12);
+        KeyBundle b = KeyBundle.createDeterministic(bob, bobRh, bobKemPk, T0, T0 + 30 * DAY, 12)
+                .withWork(Protocol.BUNDLE_POW);
         byte[] enc = b.encode();
         root.put("key_bundle", Json.obj()
                 .put("identity", "bob")
@@ -119,14 +120,15 @@ final class ProtocolVectors {
                 .put("address", b.address().toString())
                 .put("bundle", toHex(enc)));
         md.section("Key bundle (4.3)", "bob's bundle, FROM = 2026-12-01T00:00Z (" + T0
-                + "), UNTIL = FROM + 30 days, POW = 12, deterministic ML-DSA.");
+                + "), UNTIL = FROM + 30 days, POW = 12, deterministic ML-DSA. `WORK` has 18 bits, with the smallest `NONCE` that works.");
         md.table("field", "value");
         md.row("`RH`", code(b.reserveHash()));
         md.row("`KEMPK` (1,216 B)", digest(bobKemPk));
         md.row("`KEMID`", code(b.kemId()));
         md.row("`BKEY`", "`" + b.bkey().toHex() + "`");
         md.row("`SIG` (3,373 B)", digest(b.signature()));
-        md.row("bundle (6,632 B)", digest(enc));
+        md.row("`WORK`", code(b.work().encode()));
+        md.row("bundle (6,642 B)", digest(enc));
         return b;
     }
 
