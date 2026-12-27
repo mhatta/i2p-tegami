@@ -57,5 +57,13 @@ gh release create vVERSION --draft --prerelease --title "I2P-Tegami VERSION" \
     --notes-file ../../docs/releases/VERSION.md *
 ```
 
-Look at the draft, publish it, and then put the `.su3` on the I2P site as
-[m6.md](../milestones/m6.md) says. Update the built-in nodes first.
+Update the built-in nodes first. Then look at the draft and publish it:
+
+```
+gh release edit vVERSION --draft=false
+```
+
+Open the [releases page](https://github.com/mhatta/i2p-tegami/releases) in a
+browser that is not logged in, and download a file: a draft is visible only to
+its owner. Then put the `.su3` on the I2P site as
+[m6.md](../milestones/m6.md) says, and announce the release last.
