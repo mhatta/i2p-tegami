@@ -16,12 +16,12 @@
             <sha256 value="14055e6155b8a2a632a5eec6a1e5be0c0a0ba380f7e93f9cb4cb8f7e4f959bf1" origin="Maven Central, 2026-12-24"/>
          </artifact>
       </component>
-      <component group="net.i2p" name="i2p" version="2.12.0">
-         <artifact name="i2p-2.12.0.jar">
-            <sha256 value="7cc9adb83027222d5c1b93fc8d028c0a2d44b191af44bfc200ead01c015961c5" origin="Maven Central, 2026-12-24"/>
+      <component group="net.i2p" name="i2p" version="2.14.1">
+         <artifact name="i2p-2.14.1.jar">
+            <sha256 value="2ac4eede0658d82bcb939b8b54defda159be86657a10007ef133e1113c351a43" origin="Maven Central, 2026-12-27"/>
          </artifact>
-         <artifact name="i2p-2.12.0.pom">
-            <sha256 value="f402a4bebb19c58eec51f0746eb0ee6f6477be03562e76fbd3a8932b8f9f46e5" origin="Maven Central, 2026-12-24"/>
+         <artifact name="i2p-2.14.1.pom">
+            <sha256 value="1fbd386392b8b87442e31858552fc37d5af0914c7933fd84717b767d64582ad5" origin="Maven Central, 2026-12-27"/>
          </artifact>
       </component>
       <component group="net.java" name="jvnet-parent" version="3">
