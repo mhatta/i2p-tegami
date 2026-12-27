@@ -96,6 +96,10 @@ From the epoch PAIRFROM on, A writes to `MBX_pair(P, d)` as long as the last mai
 90 days ago, and to the public mailbox after that. B reads the mailbox, from
 `PAIRFROM` - 1 on, for 90 + 100 days after it last sent `P`.
 
+Signed mail can come from any number of addresses, so A MUST limit how many secrets it
+keeps, and SHOULD first drop those of senders it has never written to; mail to them goes
+to the public mailbox again. The reference implementation keeps 10000.
+
 ## 8.5. Deletion and delivery
 
 The sender knows the `KEY` and `DV` of what it sent, and can ask with `Y`, or `G`

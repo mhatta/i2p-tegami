@@ -51,6 +51,12 @@ goes; in the case of `K` two answers are encrypted with one key and nonce.
 and node records, do not rest on classical cryptography alone. The authentication
 of I2P datagrams and destinations does.
 
+**Changed addresses.** Nothing tells the recipient that a new address belongs to someone
+they know, not even when an identity moved from an address of version 0x01 to one of
+0x02. Anyone can claim it under any name, so addresses have to be exchanged in a way that is
+trusted for other reasons. Whoever has the key bundles of both versions sees that they
+have the same signing key.
+
 **A stolen signing key** can be used until its owner gives up the address: it cannot
 be revoked. The reserve key ([3.1](03-identities.md#31-addresses)) is meant to change that, but signs nothing
 yet, and will help against theft only if it is kept somewhere else than the signing
@@ -62,7 +68,10 @@ others who wrote it. Whoever does not want that has to write anonymously.
 **Spam and floods.** The proof of work a bundle asks for by default, 16 bits,
 takes a PC some 30 milliseconds, and `POW_FLOOR` two. They make a flood dearer,
 but do not stop someone with graphics cards. A storage node takes 100,000 Email
-packets; at the floor that is 400 million hashes, minutes on one PC.
+packets; at the floor that is 400 million hashes, minutes on one PC. It takes as many key
+bundles, at 26 billion hashes: hours on a PC, but seconds on a few graphics cards. A
+node that is full takes no bundle of a new identity until others end, after at most 90
+days.
 
 **Deletion.** Storage nodes may ignore it. What they keep stays encrypted, and
 cannot be opened by anyone once the recipient has erased the key.

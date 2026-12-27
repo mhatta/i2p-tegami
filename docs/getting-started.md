@@ -13,7 +13,9 @@ This is an early, 0.x release, and the network is tiny.
   by the author, who can see when packets of which size arrive for which
   mailbox. What the mail says is encrypted from end to end.
 - Nobody outside the project has reviewed the protocol or the code.
-- The protocol may change before 1.0, and then everyone has to update.
+- The protocol may change before 1.0, and then everyone has to update. 0.4.0 was such a
+  change: it does not work together with 0.3.0, and everybody got a new address. If you
+  come from 0.3.0, read [its notes](releases/0.4.0.md) before you update.
 
 So try it with mail that does not matter.
 
@@ -127,6 +129,8 @@ Good to know:
 
 - **QR code**, next to an identity, shows its address for a phone to read; the
   list under **To** takes the address from your contacts.
+- **Cc and Bcc** open more fields. Blind copies (Bcc) go out up to 15 minutes later, so that
+  the nodes cannot easily tell who got the same mail.
 - Untick **Sign** to write anonymously. The recipient then sees no sender, and
   cannot answer.
 - The first mail to someone carries about 100 KB of attachments. More fits once

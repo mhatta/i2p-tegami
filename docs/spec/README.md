@@ -29,6 +29,6 @@ Appendices, which do not concern interoperation:
 
 | Date | Change |
 |---|---|
-| 2026-12-27 | **Not compatible with what was before.** Addresses of version 2, which commit to a reserve key (3.1). Key bundles carry its hash, and so does signed mail (`SRH`), under the signature; both have VER 0x02 (3.2, 5.2). |
+| 2026-12-27 | **Not compatible with what was before.** Addresses of version 2, which commit to a reserve key (3.1). Key bundles carry its hash, and so does signed mail (`SRH`), under the signature; both have VER 0x02 (3.2, 5.2). Key bundles need proof of work (`WORK`, `BUNDLE_POW`, 5.5), and are dropped at `UNTIL` (6.4). The recipient limits what it remembers of senders (8.4). |
 | 2026-12-26 | Nothing on the wire changed. When to stop waiting for nodes that do not answer, and when to ask those left alone (6.1); an Index entry may follow its Email packet at once through relays (8.2); how often to read which day, and each address on its own (8.3); several addresses in one program (10). |
 | 2026-12-25 | First version of this text. Email packets carry random bytes (`RAND`) where they named the recipient's key (`KEMID`) up to 0.1.90. An Index entry can be improved by a second store; deletion records count only for items whose `DV` they match. Unsigned mail always goes to the public mailbox. Email packets carry proof of work of their own (`POW`), and storage nodes ask for 12 bits (`POW_FLOOR`). |
