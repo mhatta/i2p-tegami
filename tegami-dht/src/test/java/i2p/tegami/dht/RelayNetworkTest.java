@@ -197,7 +197,8 @@ class RelayNetworkTest {
                 return x.dht().handle(from, p);
             });
         }
-        for (int i = 0; i < 12; i++) {
+        // which relay comes first is drawn at random: go on until each has been
+        for (int i = 0; i < 300 && lost[0] < 3; i++) {
             try {
                 sim.await(a.retrieveEmailAt(m.key()));
             } catch (CompletionException e) {
@@ -218,7 +219,7 @@ class RelayNetworkTest {
         SimDht.Node gone = ns.get(2);
         gone.messenger().setRequestHandler((from, p) -> p instanceof RelayRequest ? null : gone.dht().handle(from, p));
         TestPackets.Mail m = TestPackets.mail();
-        for (int i = 0; i < 30 && a.relays().known() == 4; i++) {
+        for (int i = 0; i < 300 && a.relays().known() == 4; i++) {
             try {
                 sim.await(a.retrieveEmailAt(m.key()));
             } catch (CompletionException e) {
