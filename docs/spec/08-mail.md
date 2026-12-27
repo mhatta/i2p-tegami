@@ -35,7 +35,18 @@ and MUST have removed any such header that came with the mail.
    is stored; through relays, until the first relay took the packet. Repeat a store
    that failed, at growing intervals.
 
-A mail to several people is sent to each of them separately.
+A mail to several people is sent to each of them separately, with an `MSID` of its
+own for each copy. (With a common one, whoever has their copy first could send
+another recipient a mail under it, and the real one would then be ignored.) No copy
+SHOULD be sent unless the mail fits the mailbox of every recipient. A signed mail to
+several that answers none SHOULD have one random ID in `References`, the same in all
+copies: then mail programs show the answers together.
+
+A copy MUST NOT name those who get a blind one (`Bcc`), and does not tell who gets
+it that it is blind, but for the missing name. Blind copies SHOULD go out at random
+times in the quarter of an hour after the others, not together with them (see
+[10](10-security.md)). The reference implementation keeps copies that wait in its
+store, and sends them later if it was stopped.
 
 ## 8.3. Receiving
 

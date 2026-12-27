@@ -31,6 +31,12 @@ all of them, which says so at once.
 that arrive together shows how long a mail is. `SLEN` in `R` and `DLEN` in `K`
 differ from hop to hop, and can tell a relay its place in the path.
 
+**Several recipients.** Copies for those under `To` and `Cc` are sent together. Who
+runs storage nodes near their mailboxes sees entries of the same number arrive at
+the same time, and can guess that they got the same mail, though not from whom.
+Blind copies that go out later are harder to connect, but not on a network with
+little mail, nor when the mail has an unusual length.
+
 **Relays** can drop what they carry. A relay that fetches can say that it found
 nothing; the reader notices no difference and asks again later, through others.
 A relay sends in its own name what others ask for, up to its limits, so load can
