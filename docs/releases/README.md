@@ -67,3 +67,21 @@ Open the [releases page](https://github.com/mhatta/i2p-tegami/releases) in a
 browser that is not logged in, and download a file: a draft is visible only to
 its owner. Then put the `.su3` on the I2P site as
 [m6.md](../milestones/m6.md) says, and announce the release last.
+
+## After
+
+Move main on to the next version, higher than the one just released. A snapshot comes
+*before* the version it names: after 0.4.0, `0.4.0-SNAPSHOT` would be a step back. So
+after 0.4.0, in `gradle.properties`:
+
+```
+tegami.version=0.4.1-SNAPSHOT
+tegami.versionCode=401
+```
+
+If a mistake in the notes turns up later, correct `docs/releases/VERSION.md` on main, and
+then the release's page, but leave the tag and the files alone:
+
+```
+gh release edit vVERSION --notes-file docs/releases/VERSION.md
+```

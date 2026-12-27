@@ -168,6 +168,13 @@ It starts by itself, now and after a reboot. The configuration is
 **Windows:** unpack `tegami-node-VERSION-windows-x64.zip` and follow
 `windows/README.txt`. No Java is needed.
 
+The Windows package of 0.4.0 and before lacks the list of built-in nodes, and without it
+the node finds nobody. Download
+[builtin-nodes.txt](https://github.com/mhatta/i2p-tegami/raw/v0.4.0/tegami-plugin/src/plugin/builtin-nodes.txt)
+and put it next to the `tegami.conf` the node uses: in `conf\`, or in
+`%ProgramData%\tegami-node\` if the node runs as a service. Then restart the node.
+Later versions bring the list.
+
 ## tegami-mail and tegami-node together
 
 They can run on one computer, at the same time and on the same router, with
