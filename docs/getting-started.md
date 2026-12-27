@@ -1,12 +1,45 @@
 # Getting started
 
-I2P-Tegami is mail without a mail server. Your I2P router runs a small node;
-all the nodes together keep encrypted mail until its recipient fetches it.
-There is no account to register: you make an address on your own computer.
+**Tegami is mail that no company keeps for you.** You write, send and read as with
+any mail program. But there is no account and no mail server, and nobody but the
+recipient can read what you wrote.
+
+- [What am I walking into?](#what-am-i-walking-into)
+- [Before you start](#before-you-start): what not to rely on yet
+- [Which one do I want?](#which-one-do-i-want) and how to install it:
+  [the plugin](#the-plugin), [tegami-mail](#tegami-mail)
+- [Your first mail](#your-first-mail), with pictures
+- [Questions](#questions): fake senders, anonymous mail and abuse, ordinary e-mail
+- [Running a node](#running-a-node), to help the network
+- [When something goes wrong](#when-something-goes-wrong)
+
+## What am I walking into?
+
+With ordinary mail, a company such as Google keeps your letters, and knows who writes
+to whom. With Tegami, the computers of its users do that work together:
+
+1. Your Tegami locks the mail so that only the recipient's Tegami can open it.
+2. It leaves the locked mail with several other computers that run Tegami. They
+   cannot open it.
+3. The recipient's Tegami looks there from time to time, fetches the mail and opens
+   it. The two of you need not be online at the same time.
+
+All of this goes through [I2P](https://i2p.net/), a network that hides where its
+users are. So you need I2P first, and then Tegami.
+
+The words you will meet:
+
+| Word | What it means |
+| --- | --- |
+| I2P router | The program that connects you to the I2P network. It has nothing to do with the router box of your internet connection. There are two: Java I2P and i2pd |
+| Identity, address | An address looks like `tg1…@tegami` and is 63 letters and digits long. You make it yourself, on your own computer, as many as you like; Tegami calls each an identity |
+| Node, peer | A computer that runs Tegami and keeps locked mail for others. Yours is one, too, while Tegami runs |
+| Relay | A node that passes on a request for another, so that it is harder to see who asked |
 
 ## Before you start
 
-This is an early, 0.x release, and the network is tiny.
+This is an early, 0.x release, and the network is tiny. Try it with mail that does not
+matter.
 
 - **Do not count on anonymity yet.** The design aims at it, but it needs many
   nodes run by different people. Today there are four built-in nodes, all run
@@ -17,9 +50,10 @@ This is an early, 0.x release, and the network is tiny.
   change: it does not work together with 0.3.0, and everybody got a new address. If you
   come from 0.3.0, read [its notes](releases/0.4.0.md) before you update.
 
-So try it with mail that does not matter.
-
 ## Which one do I want?
+
+**New to all this?** Install Java I2P from [i2p.net](https://i2p.net/), let it run for
+some minutes, and take the plugin. You already use i2pd? Take `tegami-mail`.
 
 | | Plugin | `tegami-mail` (from 0.3.0) | `tegami-node` |
 | --- | --- | --- | --- |
@@ -34,8 +68,20 @@ without a mailbox. Few people need both: see
 The plugin runs inside Java I2P and does not work with i2pd.
 
 For Android there is an app (from 0.3.0), which needs I2P or i2pd on the same
-device. The files are on the
-[releases page](https://github.com/mhatta/i2p-tegami/releases).
+device.
+
+The files are on the [releases page](https://github.com/mhatta/i2p-tegami/releases),
+under "Assets" of the topmost release. You need only these:
+
+| For | Download |
+| --- | --- |
+| The plugin | `tegami-VERSION.su3` and `tegami_at_mail.i2p.crt` |
+| `tegami-mail` on Windows | `tegami-mail-VERSION-windows-x64.zip` |
+| `tegami-mail` on Debian or Ubuntu | `tegami-mail_VERSION-1_all.deb` |
+| Android | `tegami-android-VERSION.apk` |
+| `tegami-node` | see [Running a node](#running-a-node) |
+
+`VERSION` stands for the number of the release, such as 0.4.0.
 
 ## The plugin
 
@@ -114,25 +160,53 @@ the settings.
 
 ## Your first mail
 
-1. Under **Identities**, make an identity. It gets an address like
-   `tg1…@tegami`. This is what you give to people.
-2. Choose **Write**, paste someone's address, and send. Under **Sent** the mail
-   goes from `sending` to `sent`.
-3. It usually takes some minutes to arrive. The other side can look at once
-   with **Check now**.
+The pictures show `tegami-mail`. The plugin's page is the same, inside the router
+console and without the **Quit** button.
+
+**1. Choose a password.** It locks your mail and keys on this computer. There is no
+"forgot my password".
+
+![The first page: "Welcome to Tegami", a note on what is hidden, and two fields for the password](images/welcome.png)
+
+**2. Make an address.** Under **Identities**, type a name and press **New identity**.
+**Copy address** copies it, to give to the people who should write to you. "Key bundle
+published" means that others can write to you now; it takes a minute or so.
+
+![The page Identities, with an identity called Alice and her address](images/identity.png)
+
+**3. Write.** Press **Write**, paste the other person's address under **To**, and send.
+If you keep them under **Contacts**, you can choose them by name.
+
+![The page Write: from Alice, to the address of Bob, with a subject and a message](images/write.png)
+
+**4. Wait a little.** Under **Sent** the mail goes from `sending` to `sent`. It usually
+takes some minutes to arrive.
+
+![The page Sent: three mails to Bob, all of them "sent"](images/sent.png)
+
+**5. Read.** On the other side it appears in the **Inbox** by itself, or sooner with
+**Check now**. **Reply** answers.
+
+![Bob's inbox: a mail from Alice, one that is anonymous, and one from an unknown sender](images/inbox.png)
+
+The inbox shows who a mail is from:
+
+- **a name** you gave to an address in your contacts;
+- **Unknown sender**: signed, but by an address that is not in your contacts;
+- **Anonymous**: not signed, so nobody can tell who wrote it.
 
 Nobody to write to? Make a second identity and write to that, or ask where you
 heard of Tegami. An address posted in public is tied to the name you post it
 under, so make one just for that.
 
-Good to know:
+### Good to know
 
 - **QR code**, next to an identity, shows its address for a phone to read; the
   list under **To** takes the address from your contacts.
 - **Cc and Bcc** open more fields. Blind copies (Bcc) go out up to 15 minutes later, so that
   the nodes cannot easily tell who got the same mail.
 - Untick **Sign** to write anonymously. The recipient then sees no sender, and
-  cannot answer.
+  cannot answer. See also [the questions below](#how-do-you-prevent-abuse-of-anonymous-mail).
 - The first mail to someone carries about 100 KB of attachments. More fits once
   they have answered.
 - `delivered` can take some seven hours to show, though the mail has long
@@ -145,6 +219,60 @@ Good to know:
 - Your keys and mail are in `tegami/` in the router's configuration directory, or
   for tegami-mail in `~/.local/share/tegami` or `%LOCALAPPDATA%\Tegami`.
   To back them up, stop the plugin and copy that directory.
+
+## Questions
+
+### Can someone else send mail in my name?
+
+Not from your address. Tegami signs your mail with a secret key that never leaves
+your computer, and your address is made from the public half of that key. The recipient's
+Tegami checks that the two belong together. Nobody can make a signature that fits your
+address without the key, not even those who run the nodes.
+
+But a *name* is only a label, and anybody can call themselves "Alice". So Tegami shows
+the name from your contacts, not the one the sender claims. If a stranger uses the name of one
+of your contacts, it warns you:
+
+![A mail from "Alice" at another address, with the warning "It may be someone else"](images/warning.png)
+
+What you have to do yourself: get someone's address from them in a way you trust, such as in
+person or on their website, and then keep it in your contacts. And whoever gets hold of
+your unlocked computer, or of your files and your password, can write as you.
+
+### How do you prevent abuse of anonymous mail?
+
+We cannot prevent it altogether. Nobody can read the mail on its way, so nobody can filter it
+there, and nobody can find out for you who sent an anonymous one. What there is:
+
+- **Strangers need your address first.** There is no public list of addresses, though those
+  who run nodes can see addresses of people whose public keys they keep.
+- **Every mail costs work.** The sender's computer has to solve a small puzzle for each
+  piece of a mail. For one mail you do not notice it; for a flood it adds up. It slows
+  spammers down, but does not stop one with strong hardware.
+- **There are limits.** An anonymous mail, like the first mail to anybody, holds about 100 KB
+  of attachments, not more.
+- **You see what it is.** Anonymous mail is marked **Anonymous** in the inbox. Nothing in it
+  proves who wrote it, whatever it says.
+- **You can walk away.** Use one address for the public and another for friends. If the public
+  one attracts abuse, delete that identity and make a new one.
+
+There is no spam filter yet, and no way to block a sender or to refuse all anonymous mail.
+
+### Can I write to ordinary e-mail addresses, such as Gmail?
+
+No, only to Tegami addresses. A bridge would have to be a server that can read the mail.
+But you can use both in one mail program, such as Thunderbird: see
+[these notes](milestones/m8.md#setting-up-a-mail-program).
+
+### What is on my computer for others?
+
+Locked pieces of other people's mail, which neither you nor Tegami can open, for at most
+100 days. You cannot tell whose they are or what they say.
+
+### What if I forget my password or lose my computer?
+
+Then your mail and your addresses are gone: there is nobody who could give them back.
+Make a [backup](#good-to-know), and keep the password somewhere safe.
 
 ## Running a node
 
@@ -226,6 +354,10 @@ A later release can then carry your node. The list is public.
 
 ## When something goes wrong
 
+- **The releases page looks empty:** all releases are marked "Pre-release", and some
+  places show only finished ones. Open
+  [the full list](https://github.com/mhatta/i2p-tegami/releases), and look under "Assets".
+  If there is really nothing, please open an issue.
 - **The plugin does not install:** the `.crt` file is probably not in
   `certificates/plugin/`, or has another name.
 - **`I2P: 0 peers`:** give the router ten minutes. If it stays, open an issue.
