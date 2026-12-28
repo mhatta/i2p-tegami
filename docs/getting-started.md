@@ -218,7 +218,16 @@ under, so make one just for that.
   and [these notes](milestones/m8.md#setting-up-a-mail-program).
 - Your keys and mail are in `tegami/` in the router's configuration directory, or
   for tegami-mail in `~/.local/share/tegami` or `%LOCALAPPDATA%\Tegami`.
-  To back them up, stop the plugin and copy that directory.
+- **Make a backup** now and then: **Settings → Save a backup** (from 0.5.0) puts everything in one
+  encrypted file, which opens with your password. Keep it on another device. With 0.4.0 and
+  before, stop Tegami and copy the directory above.
+- **Do not use one address on two devices.** Whichever fetches a mail first takes it off the network.
+  To go on with another device, use **Settings → Move to another device** (from 0.5.0) and choose
+  the file on the first page there.
+- What you write is kept under **Drafts** until you send it, but for attachments, and the inbox can be
+  searched (from 0.5.0).
+- The page is in your browser's language if it has it, so far English or Japanese; the list
+  at the top changes it (from 0.5.0). [You can add yours](translating.md).
 
 ## Questions
 
@@ -276,8 +285,10 @@ Locked pieces of other people's mail, which neither you nor Tegami can open, for
 
 ### What if I forget my password or lose my computer?
 
-Then your mail and your addresses are gone: there is nobody who could give them back.
-Make a [backup](#good-to-know), and keep the password somewhere safe.
+Then your mail and your addresses are gone, unless you have a [backup](#good-to-know) and
+know its password: there is nobody who could give them back. With a backup, install Tegami on
+the new computer and choose the file on its first page (from 0.5.0). You have the same
+addresses again, and all mail but what came after the backup.
 
 ## Running a node
 

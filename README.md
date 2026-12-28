@@ -117,6 +117,8 @@ docs/milestones/m5.md; to make a release,
 docs/milestones/m6.md; on relays, docs/milestones/m7.md; to read and send
 Tegami mail with a mail program, docs/milestones/m8.md.
 
+To add a language, see [docs/translating.md](docs/translating.md).
+
 The protocol is described in [docs/spec](docs/spec/README.md), provisionally:
 packet layouts, what each node has to check, and what is known to be weak.
 

@@ -22,9 +22,12 @@ directly. Android 8.0 (API 26) or later.
 - looking for mail in the background, with notifications that say only how
   many are unread
 
-Left out on purpose: SMTP and IMAP servers, and backups. The app keeps
-everything on the device and lets Android copy nothing off it, so whoever loses
-the device loses the addresses on it and their mail.
+- a search in the inbox
+- a backup in one encrypted file, which the plugin and tegami-mail can read
+  too; restoring one at the first start; moving to another device
+
+Left out on purpose: SMTP and IMAP servers. Android copies nothing off the
+device: whoever loses it without a backup loses the addresses on it and their mail.
 
 ## The camera
 
@@ -156,4 +159,5 @@ English pictures come from the test `picturesInEnglish`, which leaves them in
 ## Strings
 
 English in `res/values`, Japanese in `res/values-ja`. In Japanese, an address
-is 「アドレス」 and a router 「ルータ」. Lint fails on a missing translation.
+is 「アドレス」 and a router 「ルータ」. Lint fails on a missing translation. To
+add a language, see [docs/translating.md](../docs/translating.md).
