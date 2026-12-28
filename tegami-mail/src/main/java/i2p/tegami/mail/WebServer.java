@@ -22,6 +22,7 @@ package i2p.tegami.mail;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.UncheckedIOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URLEncoder;
@@ -66,11 +67,15 @@ final class WebServer implements AutoCloseable {
     /** What a browser on this computer, or at the other end of an SSH tunnel, writes as the host. */
     private static final Pattern LOCAL = Pattern.compile("(127\\.0\\.0\\.1|localhost|\\[::1])(:\\d{1,5})?",
             Pattern.CASE_INSENSITIVE);
+    private static final List<String> FILES = List.of("index.html", "app.js", "lang.js", "style.css", "icon.svg");
+    /** Names the languages of the page; the texts of each are in the file beside it that is called after its code. */
+    private static final String LANGUAGES = "lang/languages.json";
     private static final Map<String, String> TYPES = Map.of(
-            "index.html", "text/html; charset=UTF-8",
-            "app.js", "text/javascript; charset=UTF-8",
-            "style.css", "text/css; charset=UTF-8",
-            "icon.svg", "image/svg+xml");
+            "html", "text/html; charset=UTF-8",
+            "js", "text/javascript; charset=UTF-8",
+            "json", JSON,
+            "css", "text/css; charset=UTF-8",
+            "svg", "image/svg+xml");
 
     private final HttpServer server;
     private final ExecutorService threads = Executors.newFixedThreadPool(16, r -> {
@@ -93,10 +98,13 @@ final class WebServer implements AutoCloseable {
         this.door = door;
         this.quit = quit;
         this.control = door.secret();
-        for (String f : TYPES.keySet()) {
-            try (InputStream in = WebServer.class.getResourceAsStream("web/" + f)) {
-                files.put(f, in.readAllBytes());
-            }
+        FILES.forEach(this::load);
+        load(LANGUAGES);
+        try {
+            Json.object(new String(files.get(LANGUAGES), StandardCharsets.UTF_8)).keySet()
+                    .forEach(code -> load("lang/" + code + ".json"));
+        } catch (Json.ParseException e) {
+            throw new IOException(LANGUAGES, e);
         }
         // not getLoopbackAddress, which can be ::1
         server = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 50);
@@ -108,6 +116,14 @@ final class WebServer implements AutoCloseable {
                 LOG.log(Level.WARNING, "cannot answer " + x.getRequestMethod() + " " + x.getRequestURI().getPath(), e);
             }
         });
+    }
+
+    private void load(String file) {
+        try (InputStream in = WebServer.class.getResourceAsStream("web/" + file)) {
+            files.put(file, in.readAllBytes());
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     void start() {
@@ -160,7 +176,7 @@ final class WebServer implements AutoCloseable {
             x.getResponseHeaders().set("Allow", "GET");
             error(x, 405, "GET only");
         } else {
-            write(x, 200, TYPES.get(name), data, null);
+            write(x, 200, TYPES.get(name.substring(name.lastIndexOf('.') + 1)), data, null);
         }
     }
 

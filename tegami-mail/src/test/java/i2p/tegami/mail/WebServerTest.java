@@ -107,13 +107,14 @@ class WebServerTest {
 
     @Test
     void thePagesAreNoSecretButCannotBeFramed() throws IOException {
-        for (String p : List.of("/", "/index.html", "/app.js", "/style.css", "/icon.svg")) {
+        for (String p : List.of("/", "/index.html", "/app.js", "/lang.js", "/style.css", "/icon.svg",
+                "/lang/languages.json", "/lang/en.json", "/lang/ja.json")) {
             Answer a = request("GET", p, null);
             assertEquals(200, a.status(), p);
             assertTrue(a.head().contains("frame-ancestors 'none'"), a.head());
             assertTrue(a.head().toLowerCase().contains("x-frame-options: deny"), a.head());
         }
-        for (String p : List.of("/WEB-INF/web.xml", "/../control", "/%2e%2e/control", "/x")) {
+        for (String p : List.of("/WEB-INF/web.xml", "/../control", "/%2e%2e/control", "/x", "/lang/", "/lang/xx.json")) {
             assertEquals(404, request("GET", p, null).status(), p);
         }
         assertEquals(405, request("POST", "/", "{}", JSON).status());

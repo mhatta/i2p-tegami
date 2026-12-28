@@ -7,6 +7,7 @@
 <title>Tegami</title>
 <link rel="icon" href="icon.svg">
 <link rel="stylesheet" href="style.css">
+<script src="lang.js" defer></script>
 <script src="app.js" defer></script>
 </head>
 <body>
@@ -14,12 +15,13 @@
   <h1><img src="icon.svg" alt="" width="22" height="22"> Tegami</h1>
   <span id="node" class="pill">…</span>
   <span class="spacer"></span>
-  <button id="lock" class="quiet" hidden>Lock</button>
-  <button id="quit" class="quiet" hidden>Quit</button>
+  <select id="language" hidden></select>
+  <button id="lock" class="quiet" hidden data-t="lock"></button>
+  <button id="quit" class="quiet" hidden data-t="quit"></button>
 </header>
 
 <main>
-  <section id="loading" class="center"><p>Loading…</p></section>
+  <section id="loading" class="center"><p data-t="loading"></p></section>
 
   <section id="closed" class="center card" hidden>
     <h2 id="closed-title"></h2>
@@ -27,234 +29,200 @@
   </section>
 
   <section id="setup" class="center card" hidden>
-    <h2>Welcome to Tegami</h2>
-    <p>Choose a password. It protects your mail and keys on this computer; nobody can
-      recover it for you.</p>
+    <h2 data-t="setup.title"></h2>
+    <p data-t="setup.text"></p>
     <div class="notice-box">
-      <p><strong>What Tegami hides, and what it does not yet.</strong> Mail is end-to-end encrypted,
-        and I2P hides your IP address. Tegami also sends its requests to the storage nodes through relays,
-        other Tegami routers, so that the storage nodes do not see which of your mailboxes this router reads.
-        But while too few relays are known, as on a young network, it goes directly, and then the storage
-        nodes can see which mailboxes this router reads, and when, though not what the mail says.
-        Settings → Privacy shows which is the case, and can require relays.</p>
+      <p><strong data-t="setup.hides-title"></strong> <span data-t="setup.hides-text"></span></p>
     </div>
     <form id="setup-form">
-      <label>Password <input type="password" name="password" minlength="8" required autocomplete="new-password"></label>
-      <label>Again <input type="password" name="again" minlength="8" required autocomplete="new-password"></label>
-      <button type="submit">Create</button>
+      <label><span data-t="password"></span> <input type="password" name="password" minlength="8" required autocomplete="new-password"></label>
+      <label><span data-t="password.again"></span> <input type="password" name="again" minlength="8" required autocomplete="new-password"></label>
+      <button type="submit" data-t="setup.create"></button>
       <p class="error" role="alert"></p>
     </form>
   </section>
 
   <section id="unlock" class="center card" hidden>
-    <h2>Unlock</h2>
+    <h2 data-t="unlock.title"></h2>
     <form id="unlock-form">
-      <label>Password <input type="password" name="password" required autocomplete="current-password"></label>
-      <button type="submit">Unlock</button>
+      <label><span data-t="password"></span> <input type="password" name="password" required autocomplete="current-password"></label>
+      <button type="submit" data-t="unlock.button"></button>
       <p class="error" role="alert"></p>
     </form>
   </section>
 
   <section id="app" hidden>
     <nav class="side">
-      <label class="ident">Identity
+      <label class="ident"><span data-t="identity"></span>
         <select id="identity"></select>
       </label>
-      <button id="compose-btn">Write</button>
-      <button id="check-btn" class="quiet">Check now</button>
+      <button id="compose-btn" data-t="nav.write"></button>
+      <button id="check-btn" class="quiet" data-t="nav.check"></button>
       <ul>
-        <li><a href="#inbox" data-view="inbox">Inbox <span id="unread"></span></a></li>
-        <li><a href="#sent" data-view="sent">Sent</a></li>
-        <li><a href="#contacts" data-view="contacts">Contacts</a></li>
-        <li><a href="#identities" data-view="identities">Identities</a></li>
-        <li><a href="#settings" data-view="settings">Settings</a></li>
+        <li><a href="#inbox" data-view="inbox"><span data-t="nav.inbox"></span> <span id="unread"></span></a></li>
+        <li><a href="#sent" data-view="sent" data-t="nav.sent"></a></li>
+        <li><a href="#contacts" data-view="contacts" data-t="nav.contacts"></a></li>
+        <li><a href="#identities" data-view="identities" data-t="nav.identities"></a></li>
+        <li><a href="#settings" data-view="settings" data-t="nav.settings"></a></li>
       </ul>
     </nav>
     <div class="content">
       <p id="notice" class="notice" hidden></p>
       <div id="new-addresses" class="notice-box" hidden>
-        <p><strong>Your address has changed.</strong> Version 0.4.0 uses a new form of address; the old one no
-          longer works. Your keys, mail and sent mail are kept. Your new address:</p>
+        <p><strong data-t="moved.title"></strong> <span data-t="moved.text"></span></p>
         <div id="new-address-list"></div>
-        <p>Give it to the people who write to you, and ask them for theirs: they need 0.4.0 too. Mail programs
-          have to be set up again with the new address and a new application password.</p>
-        <button id="new-addresses-ok">I have seen this</button>
+        <p data-t="moved.do"></p>
+        <button id="new-addresses-ok" data-t="moved.ok"></button>
       </div>
 
       <div id="v-inbox" class="view">
-        <h2>Inbox</h2>
-        <table class="list"><thead><tr><th>From</th><th>Subject</th><th>Received</th></tr></thead>
+        <h2 data-t="nav.inbox"></h2>
+        <table class="list"><thead><tr><th data-t="from"></th><th data-t="subject"></th><th data-t="inbox.received"></th></tr></thead>
           <tbody id="inbox-rows"></tbody></table>
-        <p id="inbox-empty" class="muted" hidden>No mail.</p>
+        <p id="inbox-empty" class="muted" hidden data-t="inbox.empty"></p>
       </div>
 
       <div id="v-message" class="view" hidden>
         <div class="bar">
-          <button id="back" class="quiet">← Back</button>
+          <button id="back" class="quiet" data-t="mail.back"></button>
           <span class="spacer"></span>
-          <button id="reply">Reply</button>
-          <button id="reply-all" class="quiet" hidden>Reply to all</button>
-          <button id="add-sender" class="quiet">Add sender to contacts</button>
-          <button id="block" class="quiet" hidden>Block sender</button>
-          <button id="delete" class="danger">Delete</button>
+          <button id="reply" data-t="mail.reply"></button>
+          <button id="reply-all" class="quiet" hidden data-t="mail.reply-all"></button>
+          <button id="add-sender" class="quiet" data-t="mail.add-sender"></button>
+          <button id="block" class="quiet" hidden data-t="mail.block"></button>
+          <button id="delete" class="danger" data-t="delete"></button>
         </div>
         <h2 id="m-subject"></h2>
         <dl class="headers">
-          <dt>From</dt><dd id="m-from"></dd>
-          <dt id="m-signer-label">From header</dt><dd id="m-signer"></dd>
-          <dt>To</dt><dd id="m-to"></dd>
-          <dt id="m-cc-label">Cc</dt><dd id="m-cc"></dd>
-          <dt id="m-bcc-label">Bcc</dt><dd id="m-bcc"></dd>
-          <dt>Date</dt><dd id="m-date"></dd>
+          <dt data-t="from"></dt><dd id="m-from"></dd>
+          <dt id="m-signer-label" data-t="mail.from-header"></dt><dd id="m-signer"></dd>
+          <dt data-t="to"></dt><dd id="m-to"></dd>
+          <dt id="m-cc-label" data-t="cc"></dt><dd id="m-cc"></dd>
+          <dt id="m-bcc-label" data-t="bcc"></dt><dd id="m-bcc"></dd>
+          <dt data-t="mail.date"></dt><dd id="m-date"></dd>
         </dl>
         <p id="m-poses" class="notice-box" hidden></p>
-        <p id="m-blind" class="notice-box" hidden>This is a blind copy (Bcc): your address is not under To or Cc,
-          so the others do not know that you got it.</p>
+        <p id="m-blind" class="notice-box" hidden data-t="mail.blind"></p>
         <ul id="m-atts" class="atts"></ul>
-        <p id="m-notkept" class="muted" hidden>The content of this mail was not kept (see Settings).</p>
+        <p id="m-notkept" class="muted" hidden data-t="mail.not-kept"></p>
         <pre id="m-text" class="body"></pre>
       </div>
 
       <div id="v-sent" class="view" hidden>
-        <h2>Sent</h2>
-        <table class="list"><thead><tr><th>To</th><th>Subject</th><th>Time</th><th>Status</th><th></th></tr></thead>
+        <h2 data-t="nav.sent"></h2>
+        <table class="list"><thead><tr><th data-t="to"></th><th data-t="subject"></th><th data-t="sent.time"></th><th data-t="sent.status"></th><th></th></tr></thead>
           <tbody id="sent-rows"></tbody></table>
-        <p id="sent-empty" class="muted" hidden>Nothing sent yet.</p>
+        <p id="sent-empty" class="muted" hidden data-t="sent.empty"></p>
       </div>
 
       <div id="v-compose" class="view" hidden>
-        <h2>Write</h2>
+        <h2 data-t="nav.write"></h2>
         <form id="compose-form">
-          <label>From <select name="identity" id="c-from"></select></label>
+          <label><span data-t="from"></span> <select name="identity" id="c-from"></select></label>
           <label class="check"><input type="checkbox" name="signed" id="c-signed" checked>
-            Sign (the recipients see it is from you, and can reply privately)</label>
-          <label>To <input name="to" list="contact-list" placeholder="tg1…@tegami, several with commas" autocomplete="off">
+            <span data-t="write.sign"></span></label>
+          <label><span data-t="to"></span> <input name="to" list="contact-list" data-t-placeholder="write.to-hint" autocomplete="off">
             <span id="c-to-names" class="names"></span></label>
           <datalist id="contact-list"></datalist>
-          <p><button type="button" id="c-more" class="quiet">Cc and Bcc</button></p>
+          <p><button type="button" id="c-more" class="quiet" data-t="write.copies"></button></p>
           <div id="c-copies" hidden>
-            <label>Cc <input name="cc" autocomplete="off"><span id="c-cc-names" class="names"></span></label>
-            <label>Bcc <input name="bcc" autocomplete="off"><span id="c-bcc-names" class="names"></span></label>
-            <p class="muted">Everybody sees who is under To and Cc. Nobody is told of those under Bcc; their copies go
-              out up to 15 minutes later, so that the network cannot tell either. Until then keep Tegami running and
-              unlocked, or they go out the next time.</p>
+            <label><span data-t="cc"></span> <input name="cc" autocomplete="off"><span id="c-cc-names" class="names"></span></label>
+            <label><span data-t="bcc"></span> <input name="bcc" autocomplete="off"><span id="c-bcc-names" class="names"></span></label>
+            <p class="muted" data-t="write.copies-text"></p>
           </div>
-          <label id="c-contact-row">Add a contact <select id="c-contact"></select></label>
-          <label>Subject <input name="subject" maxlength="500"></label>
-          <label>Message <textarea name="text" rows="14"></textarea></label>
-          <label>Attachments <input type="file" name="files" multiple></label>
-          <div class="bar"><button type="submit">Send</button><span class="spacer"></span>
-            <button type="button" id="c-cancel" class="quiet">Cancel</button></div>
+          <label id="c-contact-row"><span data-t="write.add-contact"></span> <select id="c-contact"></select></label>
+          <label><span data-t="subject"></span> <input name="subject" maxlength="500"></label>
+          <label><span data-t="write.text"></span> <textarea name="text" rows="14"></textarea></label>
+          <label><span data-t="write.attachments"></span> <input type="file" name="files" multiple></label>
+          <div class="bar"><button type="submit" data-t="write.send"></button><span class="spacer"></span>
+            <button type="button" id="c-cancel" class="quiet" data-t="cancel"></button></div>
           <p class="error" role="alert"></p>
         </form>
       </div>
 
       <div id="v-contacts" class="view" hidden>
-        <h2>Contacts</h2>
-        <table class="list"><thead><tr><th>Name</th><th>Address</th><th></th></tr></thead>
+        <h2 data-t="nav.contacts"></h2>
+        <table class="list"><thead><tr><th data-t="name"></th><th data-t="address"></th><th></th></tr></thead>
           <tbody id="contact-rows"></tbody></table>
         <form id="contact-form" class="inline">
-          <input name="name" placeholder="Name" maxlength="64">
+          <input name="name" data-t-placeholder="name" maxlength="64">
           <input name="address" placeholder="tg1…" required size="40">
-          <button type="submit">Add</button>
+          <button type="submit" data-t="contacts.add"></button>
           <p class="error" role="alert"></p>
         </form>
       </div>
 
       <div id="v-settings" class="view" hidden>
-        <h2>Settings</h2>
+        <h2 data-t="nav.settings"></h2>
         <label class="check"><input type="checkbox" id="s-keep-sent">
-          Keep the content of sent mail</label>
-        <p class="muted">When this is off, a mail that has been sent keeps only its recipient, subject,
-          time and status under Sent; its text and attachments are removed from this computer. Mail that
-          could not be sent keeps its content, so that it can be sent again.</p>
-        <label>Lock after
-          <select id="s-autolock">
-            <option value="0">never</option>
-            <option value="5">5 minutes</option>
-            <option value="15">15 minutes</option>
-            <option value="30">30 minutes</option>
-            <option value="60">1 hour</option>
-            <option value="240">4 hours</option>
-            <option value="1440">1 day</option>
-          </select>
-          without use</label>
-        <p class="muted">While Tegami is locked it does not fetch mail; the storage nodes keep it for
-          100 days. A mail program logged in through IMAP keeps it in use.</p>
+          <span data-t="settings.keep-sent"></span></label>
+        <p class="muted" data-t="settings.keep-sent-text"></p>
+        <label><span data-t="settings.autolock"></span>
+          <select id="s-autolock"></select></label>
+        <p class="muted" data-t="settings.autolock-text"></p>
 
-        <h3>Privacy</h3>
-        <label>Relays
+        <h3 data-t="settings.privacy"></h3>
+        <label><span data-t="relays"></span>
           <select id="s-relays">
-            <option value="auto">through relays when there are enough of them</option>
-            <option value="always">always through relays (nothing is sent while there are too few)</option>
-            <option value="off">off: directly from this router</option>
+            <option value="auto" data-t="relays.auto"></option>
+            <option value="always" data-t="relays.always"></option>
+            <option value="off" data-t="relays.off"></option>
           </select></label>
         <p class="muted" id="s-relays-status"></p>
-        <p class="muted">Through relays, the storage nodes do not see which destination stores, reads or deletes
-          mail: two relays carry each request, and two more bring the answer back, so that none of them sees both
-          who asks and what. It is slower, by a few seconds a request.</p>
+        <p class="muted" data-t="relays.text"></p>
         <label class="check"><input type="checkbox" id="s-delay-deletions">
-          Wait a while before deleting mail from the network after reading it</label>
-        <p class="muted">Mail read is deleted from the storage nodes at a random time up to six hours later, so
-          that the time of the deletion does not tell the sender when you were online.</p>
+          <span data-t="deletions"></span></label>
+        <p class="muted" data-t="deletions.text"></p>
         <label class="check"><input type="checkbox" id="s-confirm">
-          Show when mail I send has been delivered</label>
-        <p class="muted">Tegami then asks the network now and then whether the recipient has deleted your mail,
-          which happens after they read it. The recipient's Tegami delays that deletion by up to six hours, but
-          you still learn roughly when they were online; they learn nothing of it.</p>
+          <span data-t="confirm"></span></label>
+        <p class="muted" data-t="confirm.text"></p>
 
-        <h3>Blocked senders</h3>
-        <p class="muted">Mail from these addresses is deleted when it arrives. To block one, open a mail from it.
-          Whether an identity takes anonymous mail is set under Identities.</p>
-        <p id="s-blocked-none">Nobody is blocked.</p>
+        <h3 data-t="blocked.title"></h3>
+        <p class="muted" data-t="blocked.text"></p>
+        <p id="s-blocked-none" data-t="blocked.none"></p>
         <table class="list" id="s-blocked">
-          <thead><tr><th>Name</th><th>Address</th><th></th></tr></thead>
+          <thead><tr><th data-t="name"></th><th data-t="address"></th><th></th></tr></thead>
           <tbody id="s-blocked-rows"></tbody>
         </table>
 
-        <h3>Mail programs</h3>
-        <p class="muted">A mail program such as Thunderbird can read and send Tegami mail on this
-          computer. Set it up with the user name and an application password from below, and these
-          servers, both with STARTTLS:</p>
+        <h3 data-t="programs"></h3>
+        <p class="muted" data-t="programs.text"></p>
         <dl class="kv" id="mp-servers"></dl>
-        <p class="muted">The servers use a certificate Tegami made for itself; your mail program asks you
-          once to accept it. Accept it only if its SHA-256 fingerprint is the one above.</p>
+        <p class="muted" data-t="programs.certificate-text"></p>
         <table class="list">
-          <thead><tr><th>Identity</th><th>For</th><th>Made</th><th></th></tr></thead>
+          <thead><tr><th data-t="identity"></th><th data-t="programs.for"></th><th data-t="programs.made"></th><th></th></tr></thead>
           <tbody id="mp-rows"></tbody>
         </table>
         <form id="mp-form">
-          <label>Identity <select id="mp-identity"></select></label>
-          <div class="copy-line"><span class="muted">User name</span>
+          <label><span data-t="identity"></span> <select id="mp-identity"></select></label>
+          <div class="copy-line"><span class="muted" data-t="user-name"></span>
             <code id="mp-user"></code>
-            <button type="button" class="quiet" id="mp-user-copy">Copy</button></div>
-          <label>For <input id="mp-label" maxlength="64" placeholder="Thunderbird on this laptop"></label>
-          <button type="submit">Make an application password</button>
+            <button type="button" class="quiet" id="mp-user-copy" data-t="copy"></button></div>
+          <label><span data-t="programs.for"></span> <input id="mp-label" maxlength="64" data-t-placeholder="programs.example"></label>
+          <button type="submit" data-t="programs.make"></button>
           <p class="error" role="alert"></p>
         </form>
         <div id="mp-new" class="notice-box" hidden>
-          <p>The application password for <strong id="mp-new-for"></strong>. It is shown only now: type
-            or paste it into your mail program.</p>
-          <div class="copy-line"><span class="muted">User name</span>
+          <p id="mp-new-text"></p>
+          <div class="copy-line"><span class="muted" data-t="user-name"></span>
             <code id="mp-new-user"></code>
-            <button type="button" class="quiet" id="mp-new-user-copy">Copy</button></div>
-          <div class="copy-line"><span class="muted">Password</span>
+            <button type="button" class="quiet" id="mp-new-user-copy" data-t="copy"></button></div>
+          <div class="copy-line"><span class="muted" data-t="password"></span>
             <code id="mp-new-pw" class="big"></code>
-            <button type="button" class="quiet" id="mp-new-pw-copy">Copy</button></div>
+            <button type="button" class="quiet" id="mp-new-pw-copy" data-t="copy"></button></div>
         </div>
 
-        <h3>About</h3>
+        <h3 data-t="about"></h3>
         <p id="s-version"></p>
       </div>
 
       <div id="v-identities" class="view" hidden>
-        <h2>Identities</h2>
-        <p class="muted">An identity is an address you receive mail at. Give your address to the people
-          who should write to you.</p>
+        <h2 data-t="nav.identities"></h2>
+        <p class="muted" data-t="identities.text"></p>
         <div id="identity-list"></div>
         <form id="identity-form" class="inline">
-          <input name="name" placeholder="Name" maxlength="64" required>
-          <button type="submit">New identity</button>
+          <input name="name" data-t-placeholder="name" maxlength="64" required>
+          <button type="submit" data-t="identities.new"></button>
           <p class="error" role="alert"></p>
         </form>
       </div>
@@ -266,18 +234,17 @@
       <p><strong id="qr-name"></strong></p>
       <div id="qr"></div>
       <p id="qr-address" class="addr"></p>
-      <p class="muted">Scan this with the Tegami app to write to this address, or to keep it as a contact.
-        It holds the address and nothing else.</p>
-      <p><button>Close</button></p>
+      <p class="muted" data-t="qr.text"></p>
+      <p><button data-t="close"></button></p>
     </form>
   </dialog>
   <dialog id="pw-dialog">
     <form method="dialog">
       <p id="pw-text"></p>
-      <label>Password <input type="password" id="pw-input" autocomplete="current-password"></label>
+      <label><span data-t="password"></span> <input type="password" id="pw-input" autocomplete="current-password"></label>
       <p>
-        <button value="cancel" formnovalidate>Cancel</button>
-        <button value="ok">OK</button>
+        <button value="cancel" formnovalidate data-t="cancel"></button>
+        <button value="ok" data-t="ok"></button>
       </p>
     </form>
   </dialog>

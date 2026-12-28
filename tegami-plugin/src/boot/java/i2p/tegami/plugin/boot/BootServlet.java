@@ -26,6 +26,8 @@ import java.io.OutputStream;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import javax.servlet.http.HttpServlet;
 import javax.servlet.http.HttpServletRequest;
@@ -45,11 +47,15 @@ public final class BootServlet extends HttpServlet {
             "/", "index.html",
             "/index.html", "index.html",
             "/app.js", "app.js",
+            "/lang.js", "lang.js",
             "/style.css", "style.css",
             "/icon.svg", "icon.svg");
+    /** The texts of the pages in one language, or the list of the languages. */
+    private static final Pattern LANGUAGE = Pattern.compile("/(lang/[A-Za-z0-9-]{1,35}\\.json)");
     private static final Map<String, String> TYPES = Map.of(
             "html", "text/html; charset=UTF-8",
             "js", "text/javascript; charset=UTF-8",
+            "json", "application/json; charset=UTF-8",
             "css", "text/css; charset=UTF-8",
             "svg", "image/svg+xml");
 
@@ -75,7 +81,8 @@ public final class BootServlet extends HttpServlet {
             resp.sendError(405);
             return;
         }
-        String file = FILES.get(path);
+        Matcher language = LANGUAGE.matcher(path);
+        String file = language.matches() ? language.group(1) : FILES.get(path);
         InputStream in = file == null ? null : getServletContext().getResourceAsStream("/" + file);
         if (in == null) {
             resp.sendError(404);

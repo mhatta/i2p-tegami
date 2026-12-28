@@ -22,6 +22,7 @@ dependencies {
 }
 
 tasks.withType<Test>().configureEach {
+    inputs.dir("src/web").withPathSensitivity(PathSensitivity.RELATIVE) // WebTextsTest reads it
     systemProperty("i2p.dir.base", layout.buildDirectory.dir("i2p").get().asFile.absolutePath)
     // EngineI2cpTest runs only against a router; see its comment for the variables
     for (v in listOf("TEGAMI_I2CP", "TEGAMI_I2CP_B", "TEGAMI_MAIL_KB", "TEGAMI_SEND_RATE", "TEGAMI_REPORT",

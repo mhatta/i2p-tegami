@@ -84,6 +84,11 @@ import i2p.tegami.crypto.Address;
  *     delayDeletions?, confirmDelivery?}
  * A request with {@code background=1} in its query does not count as activity for the auto-lock.
  * </pre>
+ *
+ * What goes wrong is answered with {@code error}, a text in English, and, if
+ * the user can do something about it, with {@code reason}, a
+ * {@link ClientException.Reason}, and the number that belongs to it in
+ * {@code detail}: the page has a text for each in its language.
  */
 final class Api {
     static final String JSON = "application/json; charset=UTF-8";
@@ -296,12 +301,12 @@ final class Api {
             }
             return ok(result);
         } catch (ApiException e) {
-            return error(e.status(), e.getMessage());
+            return error(e.status(), Map.of(), e.getMessage());
         } catch (ClientException e) {
-            return error(status(e.reason()), e.getMessage());
+            return error(status(e.reason()), Map.of("reason", e.reason().name(), "detail", e.detail()), e.getMessage());
         } catch (IOException | RuntimeException e) {
             Logger.getLogger(Api.class.getName()).log(Level.WARNING, "API " + path + " failed", e);
-            return error(500, e.getClass().getSimpleName() + ": " + e.getMessage());
+            return error(500, Map.of(), e.getClass().getSimpleName() + ": " + e.getMessage());
         }
     }
 
@@ -650,8 +655,9 @@ final class Api {
         return new Object[] {200, JSON, Json.write(result).getBytes(StandardCharsets.UTF_8), null};
     }
 
-    private static Object[] error(int status, String message) {
-        return new Object[] {status, JSON, Json.write(Map.of("error", String.valueOf(message)))
-                .getBytes(StandardCharsets.UTF_8), null};
+    private static Object[] error(int status, Map<String, Object> more, String message) {
+        Map<String, Object> m = new LinkedHashMap<>(more);
+        m.put("error", String.valueOf(message));
+        return new Object[] {status, JSON, Json.write(m).getBytes(StandardCharsets.UTF_8), null};
     }
 }

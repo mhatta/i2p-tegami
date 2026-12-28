@@ -1,7 +1,7 @@
 // I2P-Tegami web interface. Copyright (C) 2026 Masayuki Hatta. GPL-3.0-or-later.
 //
 // Plain DOM, no libraries. Text from mail is only ever set with textContent;
-// attachments are downloaded, never displayed.
+// attachments are downloaded, never displayed. The words are in lang/ (see lang.js).
 'use strict';
 
 const $ = (id) => document.getElementById(id);
@@ -30,7 +30,8 @@ async function api(method, path, body) {
   }
   const j = await r.json();
   if (!r.ok) {
-    const e = new Error(j.error || ('HTTP ' + r.status));
+    const e = new Error(j.reason && hasText('error.' + j.reason)
+      ? t('error.' + j.reason, { n: j.detail, size: size(j.detail * 1024) }) : j.error || ('HTTP ' + r.status));
     e.status = r.status;
     throw e;
   }
@@ -71,17 +72,19 @@ async function enter() {
   return true;
 }
 
+/** Shows why the page can do no more: the keys of two texts. */
 function closed(title, text) {
   kept(null);
   state.token = null;
-  $('closed-title').textContent = title;
-  $('closed-text').textContent = text;
+  for (const [id, key] of [['closed-title', title], ['closed-text', text]]) {
+    $(id).dataset.t = key; // for another language
+    $(id).textContent = t(key);
+  }
   screen('closed');
 }
 
 function pageClosed() {
-  closed('This page is closed', 'Only the page opened last works. Start tegami-mail again to open a new one; '
-    + 'your mail is not affected.');
+  closed('closed.title', 'closed.text');
 }
 
 const q = (o) => '?' + new URLSearchParams(o).toString();
@@ -106,8 +109,8 @@ function when(ms) {
   const d = new Date(ms);
   const now = new Date();
   return d.toDateString() === now.toDateString()
-    ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    : d.toLocaleDateString() + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    ? d.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' })
+    : d.toLocaleDateString(locale()) + ' ' + d.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
 }
 
 function short(addr) {
@@ -146,7 +149,7 @@ function wipe() {
   state.contacts = [];
   state.identities = [];
   for (const i of ['m-subject', 'm-from', 'm-signer', 'm-to', 'm-cc', 'm-bcc', 'm-date', 'm-atts', 'm-text', 'm-poses', 'inbox-rows', 'sent-rows',
-    'contact-rows', 'contact-list', 'identity-list', 'mp-rows', 'mp-user', 'mp-new-for', 'mp-new-user', 'mp-new-pw',
+    'contact-rows', 'contact-list', 'identity-list', 'mp-rows', 'mp-user', 'mp-new-text', 'mp-new-user', 'mp-new-pw',
     'qr-name', 'qr', 'qr-address', 'unread', 'new-address-list', 'notice', 'identity', 'c-from', 'c-contact',
     'c-to-names', 'c-cc-names', 'c-bcc-names']) $(i).replaceChildren();
   $('mp-new').hidden = true;
@@ -156,6 +159,7 @@ function wipe() {
 }
 
 function view(name) {
+  state.view = name;
   for (const v of document.querySelectorAll('.view')) v.hidden = v.id !== 'v-' + name;
   for (const a of document.querySelectorAll('.side a')) a.classList.toggle('active', a.dataset.view === name);
 }
@@ -164,21 +168,26 @@ async function refreshStatus() {
   const s = await api('GET', '/status');
   if (s.token) state.token = s.token;
   state.status = s;
+  showNode(s.node);
+  return s;
+}
+
+function showNode(node) {
   const n = $('node');
   n.className = 'pill';
-  if (s.node.state === 'running') {
-    n.textContent = 'I2P: ' + s.node.peers + (s.node.peers === 1 ? ' peer' : ' peers');
-    n.classList.add(s.node.peers > 0 ? 'ok' : 'warn');
-    n.title = 'This node: ' + s.node.destination;
-  } else if (s.node.state === 'failed') {
-    n.textContent = 'I2P: not connected';
+  n.title = '';
+  if (node.state === 'running') {
+    n.textContent = t('node.peers', { n: node.peers });
+    n.classList.add(node.peers > 0 ? 'ok' : 'warn');
+    n.title = t('node.this', { destination: node.destination });
+  } else if (node.state === 'failed') {
+    n.textContent = t('node.failed');
     n.classList.add('bad');
-    n.title = s.node.error || '';
+    n.title = node.error || '';
   } else {
-    n.textContent = 'I2P: connecting…';
+    n.textContent = t('node.connecting');
     n.classList.add('warn');
   }
-  return s;
 }
 
 async function start() {
@@ -186,9 +195,7 @@ async function start() {
   try {
     await enter();
   } catch (e) {
-    closed('This address no longer works', 'It opens one page, within ten minutes. Start tegami-mail again to open '
-      + 'a new one. If this was the first time you opened it, another user or program on this computer may have '
-      + 'used it before you; it has been shut out.');
+    closed('closed.code-title', 'closed.code-text');
     return;
   }
   try {
@@ -198,7 +205,7 @@ async function start() {
       pageClosed();
       return;
     }
-    $('loading').textContent = 'Tegami is not running: ' + e.message;
+    $('loading').textContent = t('not-running', { error: e.message });
     return;
   }
   if (!s.mail.initialized) screen('setup');
@@ -210,9 +217,7 @@ async function openApp() {
   screen('app');
   if (!state.status.mail.ready) {
     notice(state.standalone && state.status.node.state === 'failed'
-      ? 'No I2P router can be reached on this computer. Start i2pd or I2P, and turn on I2CP in it (in i2pd.conf: '
-        + 'enabled = true under [i2cp]). Tegami tries again every minute.'
-      : 'Connecting to I2P… mail works once the node is running.');
+      ? t('node.no-router') : t('node.wait'));
     setTimeout(async () => {
       await refreshStatus();
       if (state.status.mail.unlocked) openApp(); else screen('unlock');
@@ -226,7 +231,7 @@ async function openApp() {
   if (state.identities.length === 0) {
     view('identities');
     renderIdentities();
-    notice('Make an identity first: it is the address you send and receive mail with.');
+    notice(t('identities.first'));
   } else {
     await showInbox();
   }
@@ -245,7 +250,7 @@ async function loadIdentities() {
   const from = $('c-from');
   from.replaceChildren(...state.identities.map((i) =>
     el('option', { value: i.address, selected: i.address === state.identity }, i.name)),
-  el('option', { value: '' }, 'Anonymous'));
+  el('option', { value: '' }, t('anonymous')));
 }
 
 // copies a text and says so on the button; where the browser gives a page no
@@ -255,10 +260,10 @@ async function copy(button, text, shown) {
   button.dataset.label = label;
   try {
     await navigator.clipboard.writeText(text);
-    button.textContent = 'Copied';
+    button.textContent = t('copied');
   } catch (e) {
     getSelection().selectAllChildren(shown);
-    button.textContent = 'Press Ctrl+C';
+    button.textContent = t('copy.by-hand');
   }
   clearTimeout(button.copied);
   button.copied = setTimeout(() => { button.textContent = label; }, 2500);
@@ -270,16 +275,17 @@ function renderIdentities() {
     el('div', { class: 'addr' }, i.mailAddress),
     el('div', { class: 'bar' },
       el('button', { class: 'quiet', onclick: (e) =>
-        copy(e.target, i.mailAddress, e.target.closest('.ident-card').querySelector('.addr')) }, 'Copy address'),
-      el('button', { class: 'quiet', onclick: () => showQr(i) }, 'QR code'),
-      el('span', { class: 'muted' }, i.published ? 'Key bundle published ' + when(i.published) : 'Key bundle not published yet'),
+        copy(e.target, i.mailAddress, e.target.closest('.ident-card').querySelector('.addr')) }, t('identities.copy')),
+      el('button', { class: 'quiet', onclick: () => showQr(i) }, t('identities.qr')),
+      el('span', { class: 'muted' }, i.published ? t('identities.published', { when: when(i.published) })
+        : t('identities.unpublished')),
       el('span', { class: 'spacer' }),
       el('button', { class: 'quiet', onclick: async () => {
         await api('POST', '/identities/publish', { identity: i.address });
-        notice('Publishing the key bundle of ' + i.name + ' again.');
-      } }, 'Publish again'),
-      el('button', { class: 'quiet', onclick: () => renameIdentity(i) }, 'Rename'),
-      el('button', { class: 'danger', onclick: () => deleteIdentity(i) }, 'Delete')),
+        notice(t('identities.publishing', { name: i.name }));
+      } }, t('identities.publish')),
+      el('button', { class: 'quiet', onclick: () => renameIdentity(i) }, t('identities.rename')),
+      el('button', { class: 'danger', onclick: () => deleteIdentity(i) }, t('delete'))),
     unwantedOf(i))));
 }
 
@@ -297,21 +303,17 @@ function unwantedOf(i) {
   };
   return el('details', { class: 'unwanted', open: state.unwantedOpen === i.address,
     ontoggle: (e) => { if (e.target.open) state.unwantedOpen = i.address; } },
-    el('summary', null, 'Unwanted mail'),
+    el('summary', null, t('unwanted')),
     el('label', { class: 'check' },
       el('input', { type: 'checkbox', checked: i.anonymous, onchange: (e) => set({ anonymous: e.target.checked },
-        e.target.checked ? i.name + ' takes anonymous mail.' : 'Anonymous mail to ' + i.name + ' is deleted when it arrives.') }),
-      ' Take anonymous mail'),
-    el('p', { class: 'muted' }, 'When this is off, mail that is not signed is deleted when it arrives, and you do not see it. '
-      + 'The sender is not told.'),
-    el('label', null, 'Work asked of strangers ',
-      el('select', { onchange: (e) => set({ work: Number(e.target.value) },
-        'The change is being published. Until all senders know of it, for a day or two, mail with less work still arrives.') },
-      ...[[16, 'usual'], [18, '4 times as much'], [20, '16 times as much']].map(([bits, text]) =>
-        el('option', { value: String(bits), selected: bits === i.work }, text)))),
-    el('p', { class: 'muted' }, 'A sender\'s computer has to solve a puzzle for each piece of a mail, so that sending '
-      + 'masses of it is costly. Ask for more if you get much junk; but an honest stranger then waits longer, too, '
-      + 'above all with a phone or attachments. It does not concern those you have answered.'));
+        t(e.target.checked ? 'unwanted.anonymous-on' : 'unwanted.anonymous-off', { name: i.name })) }),
+      t('unwanted.anonymous')),
+    el('p', { class: 'muted' }, t('unwanted.anonymous-text')),
+    el('label', null, t('unwanted.work'),
+      el('select', { onchange: (e) => set({ work: Number(e.target.value) }, t('unwanted.work-set')) },
+        ...[16, 18, 20].map((bits) =>
+          el('option', { value: String(bits), selected: bits === i.work }, t('unwanted.work-' + bits))))),
+    el('p', { class: 'muted' }, t('unwanted.work-text')));
 }
 
 // the address as a QR code, for the camera of a phone
@@ -328,7 +330,7 @@ async function showQr(i) {
   svg.setAttribute('viewBox', '0 0 ' + rows.length + ' ' + rows.length);
   svg.setAttribute('shape-rendering', 'crispEdges');
   svg.setAttribute('role', 'img');
-  svg.setAttribute('aria-label', 'QR code of ' + i.mailAddress);
+  svg.setAttribute('aria-label', t('qr.label', { address: i.mailAddress }));
   const path = document.createElementNS(ns, 'path');
   path.setAttribute('fill', '#2b2622');
   path.setAttribute('d', rows.map((r, y) => [...r].map((c, x) => (c === '1' ? 'M' + x + ' ' + y + 'h1v1h-1z' : ''))
@@ -341,8 +343,7 @@ async function showQr(i) {
 }
 
 async function renameIdentity(i) {
-  const name = prompt('New name for ' + i.name + '. The address stays the same; the name shows here and in '
-    + 'the From of mail you send from now on.', i.name);
+  const name = prompt(t('identities.rename-ask', { name: i.name }), i.name);
   if (name === null || name.trim() === '' || name.trim() === i.name) return;
   try {
     await api('POST', '/identities/rename', { identity: i.address, name: name.trim() });
@@ -355,17 +356,13 @@ async function renameIdentity(i) {
 }
 
 async function deleteIdentity(i) {
-  const typed = prompt('Delete ' + i.name + ' (' + i.mailAddress + ') from this computer?\n\n'
-    + 'Its keys and the mail it received are erased, and the address can never be used again. '
-    + 'Its key bundle stays on the network until it expires (up to 30 days): mail sent to it '
-    + 'until then cannot be read by anyone. Mail you sent from it stays under Sent.\n\n'
-    + 'Type the name of the identity to delete it:');
+  const typed = prompt(t('identities.delete-ask', { name: i.name, address: i.mailAddress }));
   if (typed === null) return;
   if (typed.trim() !== i.name) {
-    notice('The name did not match; nothing was deleted.');
+    notice(t('identities.delete-mismatch'));
     return;
   }
-  const password = await askPassword('Your Tegami password, to delete ' + i.name + ':');
+  const password = await askPassword(t('identities.delete-password', { name: i.name }));
   if (password === null) return;
   try {
     await api('POST', '/identities/delete', { identity: i.address, password });
@@ -373,7 +370,7 @@ async function deleteIdentity(i) {
     notice(e.message);
     return;
   }
-  notice(i.name + ' was deleted.');
+  notice(t('identities.deleted', { name: i.name }));
   await loadIdentities();
   renderIdentities();
 }
@@ -401,10 +398,10 @@ async function loadContacts() {
   $('contact-list').replaceChildren(...writable.map((c) =>
     el('option', { value: c.address + '@tegami' }, c.name)));
   $('c-contact-row').hidden = writable.length === 0;
-  $('c-contact').replaceChildren(el('option', { value: '' }, 'Choose…'),
+  $('c-contact').replaceChildren(el('option', { value: '' }, t('write.choose')),
     ...[...writable].sort((a, b) => a.name.localeCompare(b.name)).map((c) =>
       // two contacts may have the same name
-      el('option', { value: c.address + '@tegami', title: c.address }, c.name + ' (' + short(c.address) + ')')));
+      el('option', { value: c.address + '@tegami', title: c.address }, t('named.short', { name: c.name, address: short(c.address) }))));
   showRecipients();
 }
 
@@ -421,8 +418,8 @@ function showRecipients() {
   for (const name of FIELDS) {
     const names = addressesIn(name).map((a) => a.toLowerCase().replace(/@tegami$/, ''));
     $('c-' + name + '-names').textContent = names.some((a) => nameOf(a) !== null || isBlocked(a))
-      ? names.map((a) => (nameOf(a) || 'not in your contacts') + (isBlocked(a) ? ' (blocked: you will not see an answer)' : ''))
-        .join(', ') : '';
+      ? names.map((a) => nameOf(a) || t('write.not-in-contacts')).map((name, i) =>
+        (isBlocked(names[i]) ? t('write.blocked', { name }) : name)).join(', ') : '';
   }
 }
 
@@ -440,31 +437,29 @@ function isBlocked(address) {
 /** Blocks an address, after asking, or takes its mail again. */
 async function block(address, blocked) {
   const who = nameOf(address) || short(address);
-  if (blocked && !confirm('Block ' + who + '?\n\nMail from this address is deleted when it arrives, for all your '
-    + 'identities, and you do not see it. The sender is not told. What you have already stays.\n\n'
-    + 'Anyone can make another address and write from that.')) return false;
+  if (blocked && !confirm(t('block.ask', { name: who }))) return false;
   try {
     state.blocked = await api('POST', '/blocked', { address, blocked });
   } catch (e) {
     notice(e.message);
     return false;
   }
-  notice(blocked ? who + ' is blocked. You can undo this under Settings.' : who + ' is no longer blocked.');
+  notice(t(blocked ? 'block.done' : 'block.undone', { name: who }));
   return true;
 }
 
 function renderContacts() {
   $('contact-rows').replaceChildren(...state.contacts.map((c) => el('tr', null,
-    el('td', null, c.name, c.old ? el('div', { class: 'muted', title: 'Nothing can be sent to it. Ask for the new one.' }, 'Old address, not usable') : null,
-      isBlocked(c.address) ? el('div', { class: 'muted' }, 'Blocked') : null),
+    el('td', null, c.name, c.old ? el('div', { class: 'muted', title: t('contacts.old-hint') }, t('contacts.old')) : null,
+      isBlocked(c.address) ? el('div', { class: 'muted' }, t('contacts.blocked')) : null),
     el('td', { class: 'addr', title: c.address }, c.address),
-    el('td', null, c.old ? null : el('button', { class: 'quiet', onclick: () => compose({ to: c.address + '@tegami' }) }, 'Write'),
+    el('td', null, c.old ? null : el('button', { class: 'quiet', onclick: () => compose({ to: c.address + '@tegami' }) }, t('nav.write')),
       ' ', el('button', { class: 'danger', onclick: async () => {
-        if (!confirm('Remove ' + c.name + '?')) return;
+        if (!confirm(t('contacts.remove-ask', { name: c.name }))) return;
         state.contacts = await api('POST', '/contacts/delete', { address: c.address });
         await loadContacts();
         renderContacts();
-      } }, 'Remove')))));
+      } }, t('contacts.remove'))))));
 }
 
 // ---- inbox and messages
@@ -480,10 +475,10 @@ async function showInbox(background) {
   $('inbox-empty').hidden = list.length > 0;
   $('inbox-rows').replaceChildren(...list.map((m) => {
     // only the signature says who sent it: the From header is whatever the sender wrote
-    const from = m.signer ? (nameOf(m.signer) || 'Unknown sender ' + short(m.signer)) : 'Anonymous';
+    const from = m.signer ? (nameOf(m.signer) || t('inbox.unknown', { address: short(m.signer) })) : t('anonymous');
     return el('tr', { class: 'click' + (m.seen ? '' : ' unread'), onclick: () => openMessage(m.id) },
-      el('td', { title: m.signer ? m.signer + (m.from ? ' — header: ' + m.from : '') : '' }, from),
-      el('td', null, (m.subject || '(no subject)') + (m.attachments ? '  📎' : '')),
+      el('td', { title: !m.signer ? '' : m.from ? t('inbox.header', { address: m.signer, from: m.from }) : m.signer }, from),
+      el('td', null, (m.subject || t('no-subject')) + (m.attachments ? '  📎' : '')),
       el('td', null, when(m.received)));
   }));
 }
@@ -494,13 +489,14 @@ async function openMessage(id) {
   state.currentKind = 'inbox';
   view('message');
   $('m-notkept').hidden = true;
-  $('m-subject').textContent = m.subject || '(no subject)';
+  $('m-subject').textContent = m.subject || t('no-subject');
   $('m-from').textContent = m.signer
-    ? (nameOf(m.signer) || 'Not in your contacts') + ' — ' + m.signer + (m.oldSigner ? '  (old address, cannot be written to)' : '')
-    : 'Anonymous (not signed)';
-  $('m-signer-label').textContent = 'From header';
+    ? t('named', { name: nameOf(m.signer) || t('mail.not-in-contacts'), address: m.signer })
+      + (m.oldSigner ? '  ' + t('mail.old-address') : '')
+    : t('mail.not-signed');
+  $('m-signer-label').textContent = t('mail.from-header');
   $('m-signer').textContent = (m.from || '—') + (m.signer && m.from && !headerMatches(m.from, m.signer)
-    ? '  ⚠ not the address that signed this mail' : '');
+    ? '  ' + t('mail.header-differs') : '');
   // whom the sender says it went to
   people('to', m.toAddresses, m.to || '—');
   people('cc', m.ccAddresses, m.cc);
@@ -511,8 +507,7 @@ async function openMessage(id) {
   const claimed = m.signer && !nameOf(m.signer) ? claimedName(m.from) : '';
   const posed = claimed ? state.contacts.find((c) => plain(c.name) === plain(claimed)) : null;
   $('m-poses').hidden = !posed;
-  $('m-poses').textContent = posed ? 'The sender goes by the name of ' + posed.name + ', who is in your contacts, but wrote from '
-    + 'another address. It may be someone else. Ask ' + posed.name + ' in another way whether this address is theirs.' : '';
+  $('m-poses').textContent = posed ? t('mail.poses', { name: posed.name }) : '';
   $('m-date').textContent = m.date || when(m.received);
   $('m-text').textContent = m.text;
   $('m-atts').replaceChildren(...m.attachments.map((a) => el('li', null,
@@ -529,14 +524,14 @@ async function openMessage(id) {
 function showBlock() {
   const m = state.current;
   $('block').hidden = !m.signer || m.oldSigner || state.identities.some((i) => i.address === m.signer);
-  $('block').textContent = m.signer && isBlocked(m.signer) ? 'Unblock sender' : 'Block sender';
+  $('block').textContent = m.signer && isBlocked(m.signer) ? t('mail.unblock') : t('mail.block');
 }
 
 /** Fills To, Cc or Bcc of the message shown: addresses with their names, or the text if there are none. */
 function people(kind, addresses, text) {
   const rows = addresses.map((a) => {
     const r = typeof a === 'string' ? { address: a } : a;
-    return el('div', null, (nameOf(r.address) ? nameOf(r.address) + ' — ' : '') + r.address,
+    return el('div', null, nameOf(r.address) ? t('named', { name: nameOf(r.address), address: r.address }) : r.address,
       r.state ? el('span', { class: 'status-' + r.look }, '  ' + r.state) : null);
   });
   $('m-' + kind).replaceChildren(...rows);
@@ -546,9 +541,18 @@ function people(kind, addresses, text) {
 
 /** How far the copy for one recipient got. */
 function stateOf(r) {
-  if (r.delivered) return 'delivered ' + when(r.delivered);
-  if (r.status === 'waiting') return r.due > Date.now() ? 'goes out ' + when(r.due) : 'waiting';
-  return r.status + (r.error ? ': ' + r.error : '');
+  if (r.delivered) return t('state.delivered', { when: when(r.delivered) });
+  if (r.status === 'waiting' && r.due > Date.now()) return t('state.due', { when: when(r.due) });
+  return withError(t('state.' + r.status), r.error);
+}
+
+/** The commonest of the reasons in the records of sent mail, which are in English. */
+const FAILURES = [[/^no key bundle found/, 'no-keys'], [/^store failed/, 'not-stored'], [/more proof of work/, 'work'],
+  [/^interrupted$/, 'interrupted'], [/address of the old form/, 'old-address']];
+
+function withError(text, error) {
+  const known = FAILURES.find(([words]) => words.test(error || ''));
+  return error ? t('state.error', { state: text, error: known ? t('failure.' + known[1]) : error }) : text;
 }
 
 async function openSent(id) {
@@ -557,10 +561,11 @@ async function openSent(id) {
   state.currentKind = 'sent';
   view('message');
   const fromId = state.identities.find((i) => i.address === m.from);
-  $('m-subject').textContent = m.subject || '(no subject)';
-  $('m-from').textContent = m.from ? (fromId ? fromId.name + ' — ' : '') + m.from : 'Anonymous';
-  $('m-signer-label').textContent = 'Signed';
-  $('m-signer').textContent = m.signed ? 'Yes' : 'No';
+  $('m-subject').textContent = m.subject || t('no-subject');
+  $('m-from').textContent = !m.from ? t('anonymous')
+    : fromId ? t('named', { name: fromId.name, address: m.from }) : m.from;
+  $('m-signer-label').textContent = t('mail.signed');
+  $('m-signer').textContent = t(m.signed ? 'mail.yes' : 'mail.no');
   for (const kind of FIELDS) {
     people(kind, m.recipients.filter((r) => r.kind === kind).map((r) =>
       ({ address: r.address, state: stateOf(r), look: r.delivered ? 'delivered' : r.status })), kind === 'to' ? '—' : '');
@@ -581,9 +586,17 @@ async function openSent(id) {
 
 // ---- settings
 
+/** A time in minutes, in the largest unit that fits. */
+function duration(minutes) {
+  if (minutes % 1440 === 0) return t('settings.days', { n: minutes / 1440 });
+  return minutes % 60 === 0 ? t('settings.hours', { n: minutes / 60 }) : t('settings.minutes', { n: minutes });
+}
+
 async function showSettings() {
   view('settings');
   const s = await api('GET', '/settings');
+  $('s-autolock').replaceChildren(...[0, 5, 15, 30, 60, 240, 1440].map((m) =>
+    el('option', { value: String(m) }, m ? duration(m) : t('settings.never'))));
   $('s-keep-sent').checked = s.keepSentContent;
   $('s-autolock').value = String(s.autoLockMinutes);
   $('s-relays').value = s.relays;
@@ -592,9 +605,9 @@ async function showSettings() {
   const status = await refreshStatus();
   $('s-version').textContent = 'I2P-Tegami ' + status.version;
   const r = status.relays;
-  $('s-relays-status').textContent = r.mode === 'off' ? 'Relays are off.'
-    : (r.inUse ? 'In use: ' : 'Not in use yet: ') + r.known + ' relays known, ' + r.needed + ' needed.'
-      + (r.relaying ? ' This router relays for others too.' : '');
+  $('s-relays-status').textContent = r.mode === 'off' ? t('relays.is-off')
+    : t(r.inUse ? 'relays.in-use' : 'relays.not-yet', { known: r.known, needed: r.needed })
+      + (r.relaying ? ' ' + t('relays.relaying') : '');
   showBlocked();
   $('mp-new').hidden = true;
   await showMailPrograms();
@@ -608,17 +621,18 @@ function showBlocked() {
     el('td', { class: 'addr', title: a }, a),
     el('td', null, el('button', { class: 'quiet', onclick: async () => {
       if (await block(a, false)) showBlocked();
-    } }, 'Unblock')))));
+    } }, t('blocked.undo'))))));
 }
 
 async function showMailPrograms() {
   const m = await api('GET', '/mailservers');
   const rows = [];
   const pair = (k, v) => [el('dt', null, k), el('dd', null, v)];
-  if (m.error) rows.push(...pair('Problem', m.error));
-  rows.push(...pair('IMAP (reading)', m.imapPort ? '127.0.0.1, port ' + m.imapPort + ', STARTTLS' : 'off'));
-  rows.push(...pair('SMTP (sending)', m.smtpPort ? '127.0.0.1, port ' + m.smtpPort + ', STARTTLS' : 'off'));
-  if (m.fingerprint) rows.push(...pair('Certificate', m.fingerprint));
+  const server = (port) => (port ? t('programs.server', { host: '127.0.0.1', port: String(port) }) : t('programs.off'));
+  if (m.error) rows.push(...pair(t('programs.problem'), m.error));
+  rows.push(...pair(t('programs.imap'), server(m.imapPort)));
+  rows.push(...pair(t('programs.smtp'), server(m.smtpPort)));
+  if (m.fingerprint) rows.push(...pair(t('programs.certificate'), m.fingerprint));
   $('mp-servers').replaceChildren(...rows);
   const name = (a) => (state.identities.find((i) => i.address === a) || {}).name || short(a);
   const list = await api('GET', '/apppasswords');
@@ -627,13 +641,13 @@ async function showMailPrograms() {
     el('td', null, p.label || '—'),
     el('td', null, when(p.created)),
     el('td', null, el('button', { class: 'danger', onclick: async () => {
-      if (!confirm('Withdraw this application password? Mail programs using it can no longer log in.')) return;
+      if (!confirm(t('programs.withdraw-ask'))) return;
       await api('POST', '/apppasswords/delete', { id: p.id });
       showMailPrograms();
-    } }, 'Withdraw')))));
+    } }, t('programs.withdraw'))))));
   const chosen = $('mp-identity').value || state.identity;
   $('mp-identity').replaceChildren(...state.identities.map((i) =>
-    el('option', { value: i.address, selected: i.address === chosen }, i.name + ' (' + short(i.address) + ')')));
+    el('option', { value: i.address, selected: i.address === chosen }, t('named.short', { name: i.name, address: short(i.address) }))));
   showMailUser();
 }
 
@@ -676,7 +690,8 @@ function askPassword(text) {
 }
 
 function size(n) {
-  return n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KiB' : (n / 1048576).toFixed(1) + ' MiB';
+  const [value, unit] = n < 1024 ? [n, 'B'] : n < 1048576 ? [n / 1024, 'KiB'] : [n / 1048576, 'MiB'];
+  return value.toLocaleString(locale(), { maximumFractionDigits: 1 }) + ' ' + unit;
 }
 
 async function download(path, name) {
@@ -699,34 +714,34 @@ async function showSent() {
     if (e.target.closest('button')) return;
     openSent(s.id);
   } },
-    el('td', { title: s.recipients.map((r) => r.address).join('\n') }, (nameOf(s.to) || short(s.to))
-      + (s.recipients.length > 1 ? ' + ' + (s.recipients.length - 1) : '')),
-    el('td', null, s.subject || '(no subject)'),
+    el('td', { title: s.recipients.map((r) => r.address).join('\n') }, s.recipients.length > 1
+      ? t('sent.more', { to: nameOf(s.to) || short(s.to), n: s.recipients.length - 1 }) : nameOf(s.to) || short(s.to)),
+    el('td', null, s.subject || t('no-subject')),
     el('td', null, when(s.time)),
     el('td', { class: 'status-' + (s.delivered ? 'delivered' : s.status), title: s.error || '' },
-      s.delivered ? 'delivered ' + when(s.delivered) : progress(s) + (s.error ? ': ' + s.error : '')),
+      s.delivered ? t('state.delivered', { when: when(s.delivered) }) : withError(progress(s), s.error)),
     el('td', null, s.status === 'failed'
-      ? el('button', { class: 'quiet', onclick: async () => { await api('POST', '/sent/retry', { id: s.id }); showSent(); } }, 'Send again')
+      ? el('button', { class: 'quiet', onclick: async () => { await api('POST', '/sent/retry', { id: s.id }); showSent(); } }, t('sent.again'))
       : null, ' ',
     el('button', { class: 'danger', onclick: async () => {
       if (!confirm(deleteQuestion(s))) return;
       await api('POST', '/sent/delete', { id: s.id });
       showSent();
-    } }, 'Delete')))));
+    } }, t('delete'))))));
 }
 
 /** How far a mail got, counting the copies if there are several. */
 function progress(s) {
   const n = s.recipients.length;
-  if (n === 1 || s.status === 'sent') return s.status;
+  if (n === 1 || s.status === 'sent') return t('state.' + s.status);
   const of = (status) => s.recipients.filter((r) => r.status === status).length;
-  return s.status === 'failed' ? of('failed') + ' of ' + n + ' failed' : 'sending, ' + of('sent') + ' of ' + n + ' sent';
+  return s.status === 'failed' ? t('state.some-failed', { failed: of('failed'), n })
+    : t('state.some-sent', { sent: of('sent'), n });
 }
 
 function deleteQuestion(s) {
   const waiting = (s.recipients || []).filter((r) => r.status === 'waiting').length;
-  return waiting ? 'Delete this mail? The copies for ' + waiting + ' of its recipients have not gone out yet, and will not.'
-    : 'Delete this copy?';
+  return waiting ? t('sent.delete-waiting', { n: waiting }) : t('sent.delete-ask');
 }
 
 // ---- compose
@@ -755,8 +770,7 @@ function showCopies(shown) {
 
 function answer(all) {
   const m = state.current;
-  if (all && m.blind && !confirm('This mail came to you as a blind copy. If you reply to all, the others learn that '
-    + 'you got it. Go on?')) return;
+  if (all && m.blind && !confirm(t('mail.reply-blind'))) return;
   const others = (list) => list.filter((a) => a !== m.signer && !isMine(a)).map((a) => a + '@tegami');
   const quoted = (m.text || '').split('\n').map((l) => '> ' + l).join('\n');
   compose({
@@ -787,14 +801,13 @@ async function send(e) {
     let total = 0;
     for (const file of f.elements.files.files) total += file.size;
     if (total > MAX_ATTACHMENTS) {
-      throw new Error('Attachments are limited to about ' + (MAX_ATTACHMENTS >> 20) + ' MiB in total ('
-        + size(total) + ' chosen).');
+      throw new Error(t('write.too-large', { limit: size(MAX_ATTACHMENTS), chosen: size(total) }));
     }
     const attachments = [];
     for (const file of f.elements.files.files) {
       attachments.push({ name: file.name, type: file.type || 'application/octet-stream', data: await readFile(file) });
     }
-    if (!FIELDS.some((name) => addressesIn(name).length)) throw new Error('Whom is it for? Fill in To.');
+    if (!FIELDS.some((name) => addressesIn(name).length)) throw new Error(t('write.no-recipient'));
     const identity = f.elements.identity.value || null;
     await api('POST', '/send', {
       identity, to: addressesIn('to'), cc: addressesIn('cc'), bcc: addressesIn('bcc'), answers: state.answers,
@@ -809,14 +822,58 @@ async function send(e) {
   }
 }
 
+// ---- the language
+
+/** Shows the page in another language; what is being written stays as it is. */
+async function changeLanguage(code) {
+  try {
+    await setLanguage(code);
+  } catch (e) {
+    $('language').value = language.code;
+    notice(e.message);
+    return;
+  }
+  chosenLanguage(code);
+  $('language').title = t('language');
+  for (const e of document.querySelectorAll('.error')) e.textContent = '';
+  if (state.status) showNode(state.status.node);
+  if ($('app').hidden) return;
+  notice('');
+  const from = $('c-from').value;
+  await loadIdentities();
+  $('c-from').value = from;
+  await loadContacts();
+  const m = state.current;
+  if (state.view === 'message' && m) await (state.currentKind === 'sent' ? openSent(m.id) : openMessage(m.id));
+  else if (VIEWS[state.view]) await VIEWS[state.view]();
+}
+
+function languageChoice() {
+  const all = Object.entries(language.names);
+  $('language').hidden = all.length < 2;
+  $('language').title = t('language');
+  $('language').replaceChildren(...all.map(([code, name]) =>
+    el('option', { value: code, lang: code, selected: code === language.code }, name)));
+  $('language').addEventListener('change', (e) => changeLanguage(e.target.value));
+}
+
 // ---- wiring
+
+/** What the list at the side leads to. */
+const VIEWS = {
+  inbox: () => showInbox(),
+  sent: () => showSent(),
+  contacts: () => { view('contacts'); renderContacts(); },
+  identities: () => { view('identities'); renderIdentities(); },
+  settings: () => showSettings(),
+};
 
 function wire() {
   $('setup-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const f = e.target;
     showError(f);
-    if (f.elements.password.value !== f.elements.again.value) { showError(f, 'The passwords differ.'); return; }
+    if (f.elements.password.value !== f.elements.again.value) { showError(f, t('setup.differ')); return; }
     try {
       await api('POST', '/setup', { password: f.elements.password.value });
       f.reset();
@@ -836,14 +893,14 @@ function wire() {
     } catch (err) { showError(f, err); }
   });
   $('quit').addEventListener('click', async () => {
-    if (!confirm('Stop Tegami? It gets no mail until you start it again.')) return;
+    if (!confirm(t('quit.ask'))) return;
     try {
       await api('POST', '/quit');
     } catch (e) {
       notice(e.message);
       return;
     }
-    closed('Tegami has stopped', 'You can close this page.');
+    closed('quit.title', 'quit.text');
   });
   $('lock').addEventListener('click', async () => {
     await api('POST', '/lock');
@@ -872,8 +929,8 @@ function wire() {
     void b.offsetWidth; // restart the animation
     b.classList.add('flash');
     b.disabled = true;
-    b.textContent = 'Checking…';
-    const done = () => { b.disabled = false; b.textContent = 'Check now'; };
+    b.textContent = t('nav.checking');
+    const done = () => { b.disabled = false; b.textContent = t('nav.check'); };
     try {
       await api('POST', '/check');
     } catch (err) {
@@ -881,7 +938,7 @@ function wire() {
       notice(err.message);
       return;
     }
-    notice('Checking for new mail…');
+    notice(t('check.running'));
     const wait = async () => {
       let incomplete = false;
       try {
@@ -890,7 +947,7 @@ function wire() {
         incomplete = s.mail.checkIncomplete;
       } catch (err) { /* router restarting */ }
       done();
-      notice(incomplete ? 'Not every mailbox could be read, so there may be more mail. Try again in a moment.' : '');
+      notice(incomplete ? t('check.incomplete') : '');
       if (!$('v-inbox').hidden) showInbox();
     };
     setTimeout(wait, 2000);
@@ -903,7 +960,7 @@ function wire() {
       showSent();
       return;
     }
-    if (!confirm('Delete this mail from this computer?')) return;
+    if (!confirm(t('mail.delete-ask'))) return;
     await api('POST', '/message/delete', { identity: state.identity, id: state.current.id });
     showInbox();
   });
@@ -917,7 +974,8 @@ function wire() {
     err.textContent = '';
     try {
       const r = await api('POST', '/apppasswords', { identity: $('mp-identity').value, label: $('mp-label').value });
-      $('mp-new-for').textContent = (state.identities.find((i) => i.address === r.identity) || {}).name || r.identity;
+      const name = (state.identities.find((i) => i.address === r.identity) || {}).name || r.identity;
+      $('mp-new-text').replaceChildren(...parts('programs.new', { name: el('strong', null, name) }));
       $('mp-new-user').textContent = r.identity + '@tegami';
       $('mp-new-pw').textContent = r.password;
       $('mp-new').hidden = false;
@@ -931,28 +989,25 @@ function wire() {
     .then(() => { notice(done); showSettings(); })
     .catch((err) => { notice(err.message); showSettings(); });
   $('s-relays').addEventListener('change', (e) => privacy('relays', e.target.value,
-    { auto: 'Mail goes through relays when enough are known.', always: 'Mail goes through relays only.',
-      off: 'Mail goes directly from this router.' }[e.target.value]));
+    t('relays.set-' + e.target.value)));
   $('s-delay-deletions').addEventListener('change', (e) => privacy('delayDeletions', e.target.checked,
-    e.target.checked ? 'Deletions wait up to six hours.' : 'Mail read is deleted from the network at once.'));
+    t(e.target.checked ? 'deletions.on' : 'deletions.off')));
   $('s-confirm').addEventListener('change', (e) => privacy('confirmDelivery', e.target.checked,
-    e.target.checked ? 'Mail you send from now on shows when it is delivered.' : 'Delivery is no longer asked about.'));
+    t(e.target.checked ? 'confirm.on' : 'confirm.off')));
   $('s-autolock').addEventListener('change', async (e) => {
     try {
       const s = await api('POST', '/settings', { autoLockMinutes: Number(e.target.value) });
-      notice(s.autoLockMinutes ? 'Tegami locks itself after ' + s.autoLockMinutes + ' minutes without use.'
-        : 'Tegami stays unlocked until you lock it or it stops.');
+      notice(s.autoLockMinutes ? t('settings.autolock-on', { time: duration(s.autoLockMinutes) }) : t('settings.autolock-off'));
     } catch (err) {
       notice(err.message);
     }
   });
   $('s-keep-sent').addEventListener('change', async (e) => {
     const keep = e.target.checked;
-    const forgetOld = !keep && confirm('Also remove the content of the mail already sent?');
+    const forgetOld = !keep && confirm(t('settings.keep-sent-ask'));
     try {
       await api('POST', '/settings', { keepSentContent: keep, forgetOld });
-      notice(keep ? 'The content of sent mail will be kept.'
-        : 'Sent mail will keep only its recipient, subject and time' + (forgetOld ? '; removed from earlier mail too.' : '.'));
+      notice(t(keep ? 'settings.keep-sent-on' : forgetOld ? 'settings.keep-sent-forgot' : 'settings.keep-sent-off'));
     } catch (err) {
       e.target.checked = !keep;
       notice(err.message);
@@ -963,8 +1018,7 @@ function wire() {
   $('add-sender').addEventListener('click', async () => {
     const m = state.current;
     // no name taken from the From header: anyone can write any name there
-    const name = prompt('Name for ' + m.signer + '\n\nThis is the address that signed the mail. '
-      + 'Give it a name only if you know whose it is.', '');
+    const name = prompt(t('mail.name-ask', { address: m.signer }), '');
     if (name === null) return;
     await api('POST', '/contacts', { name, address: m.signer });
     await loadContacts();
@@ -1000,12 +1054,7 @@ function wire() {
   for (const a of document.querySelectorAll('.side a')) {
     a.addEventListener('click', (e) => {
       e.preventDefault();
-      const v = a.dataset.view;
-      if (v === 'inbox') showInbox();
-      else if (v === 'sent') showSent();
-      else if (v === 'contacts') { view('contacts'); renderContacts(); }
-      else if (v === 'identities') { view('identities'); renderIdentities(); }
-      else if (v === 'settings') showSettings();
+      VIEWS[a.dataset.view]();
     });
   }
   // keep the node status and the inbox fresh
@@ -1021,6 +1070,9 @@ function wire() {
   }, 30000);
 }
 
-wire();
-window.addEventListener('hashchange', () => { if (location.hash.startsWith('#open=')) start(); });
-start();
+startLanguage().then(() => {
+  languageChoice();
+  wire();
+  window.addEventListener('hashchange', () => { if (location.hash.startsWith('#open=')) start(); });
+  return start();
+}).catch((e) => { $('loading').textContent = e.message; });

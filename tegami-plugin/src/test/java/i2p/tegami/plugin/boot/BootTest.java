@@ -133,7 +133,8 @@ class BootTest {
             assertTrue(old.stream().noneMatch(e -> e.getName().endsWith(".class")));
         }
         try (ZipFile war = new ZipFile(plugin.resolve("console/webapps/tegami.war").toFile())) {
-            for (String n : new String[] {"WEB-INF/web.xml", "index.html", "app.js", "style.css", "icon.svg",
+            for (String n : new String[] {"WEB-INF/web.xml", "index.html", "app.js", "lang.js", "lang/languages.json",
+                "lang/en.json", "lang/ja.json", "style.css", "icon.svg",
                 "WEB-INF/classes/i2p/tegami/plugin/boot/BootServlet.class",
                 "WEB-INF/classes/i2p/tegami/plugin/boot/BootListener.class",
                 "WEB-INF/classes/i2p/tegami/plugin/boot/EngineLoader.class"}) {
@@ -350,8 +351,13 @@ class BootTest {
         assertTrue(headers.get("Content-Security-Policy").contains("script-src 'self'"));
         assertEquals("nosniff", headers.get("X-Content-Type-Options"));
         assertEquals("SAMEORIGIN", headers.get("X-Frame-Options"));
-        request(s, "GET", "/WEB-INF/web.xml", null, null, null, Map.of());
-        assertEquals(404, status);
+        request(s, "GET", "/lang/ja.json", null, null, null, Map.of());
+        assertEquals(200, status);
+        assertEquals("application/json; charset=UTF-8", contentType);
+        for (String p : List.of("/WEB-INF/web.xml", "/lang/", "/lang/xx.json", "/lang/../app.js", "/lang/ja.json/")) {
+            request(s, "GET", p, null, null, null, Map.of());
+            assertEquals(404, status, p);
+        }
         request(s, "GET", "/../plugin.config", null, null, null, Map.of());
         assertEquals(404, status);
         request(s, "POST", "/index.html", null, null, null, Map.of());
