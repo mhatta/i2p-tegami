@@ -56,3 +56,47 @@ These are the inputs of `slh_keygen_internal` in FIPS 205, 24 bytes each.
 
 An identity of version 0x01 keeps its signing and encryption keys, and gets a
 reserve key and with it a new address when the store is first opened.
+
+## A.4. Backups
+
+A backup is one file that holds everything in the store, under a password of its own.
+
+| Field | Size | Content |
+|---|---|---|
+| SOB | [4] | `"TGbk"` |
+| VER | u8 | 0x01 |
+| KDF | [34] | the same as `derivparams` (A.1), with a new SALT |
+| FSALT | [32] | random |
+| PIECES | the rest | the content in pieces of 65536 bytes, the last one of 0 to 65536 |
+
+    MK = Argon2id(password, KDF)
+    BK = HKDF-SHA256(MK, salt = FSALT, info = "tegami/backup/v1")
+    piece i = ChaCha20-Poly1305(BK, 0^3 | u64(i) | u8(last), AAD, content i)
+
+`i` counts from 0, `last` is 1 for the last piece and 0 for the others, and `AAD` is everything before the
+pieces. So pieces cannot be exchanged or left out, nor the file cut off, without notice. A reader MUST refuse
+M > 262144, since the file may come from anywhere. If the first piece does not open, the password is wrong.
+
+The content is
+
+| Field | Size | Content |
+|---|---|---|
+| MADE | u64 | when it was made, Unix time in milliseconds |
+| MOVED | u8 | 1 if the store it was made of has stopped using the network since, else 0 |
+
+and then, for each file of the store,
+
+| Field | Size | Content |
+|---|---|---|
+| NAME | u8 length, bytes | the name (A.2); `state`, with the identities and their keys, comes first |
+| TIME | u64 | when it was last written, Unix time in milliseconds |
+| DATA | u32 length, bytes | the file, not encrypted again |
+
+The destination's private key is not in it: a restored store is on another node. Nor are the application
+passwords for mail programs, which open only the store they were made for.
+
+Whoever restores a store MUST give each identity a new encryption key, with a FROM later than any it has, and publish
+its bundle: the bundle on the network may be of a key made after the backup. Without that, mail would be encrypted
+to a lost key until that bundle expires. Two copies of one store MUST NOT use the network at the same time, since
+each deletes mail that the other has not seen. If MOVED is 0, copies of mail that were waiting to be sent are not sent
+again, because the other store has probably sent them.

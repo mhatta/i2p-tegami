@@ -410,4 +410,34 @@ class BootTest {
         assertTrue(cd.startsWith("attachment; filename=\"____x_.txt\"; filename*=UTF-8''"), cd);
         assertFalse(cd.substring(cd.indexOf("*=")).contains("\""), cd);
     }
+
+    @Test
+    void passesFilesWithoutReadingThemIntoMemory() throws Exception {
+        BootServlet s = servlet();
+        Path made = Files.createTempFile("backup", ".tmp");
+        Files.write(made, new byte[] {1, 2, 3});
+        List<Object> bodies = new ArrayList<>();
+        Function<Object[], Object[]> api = r -> {
+            if ("CHECK".equals(r[0])) {
+                return new Object[] {"tok".equals(r[4]) ? 200 : 403, "application/json", "{}".getBytes(), null};
+            }
+            bodies.add(r[3]);
+            return new Object[] {200, "application/octet-stream", made, "x.tgbk"};
+        };
+        attributes.put(BootListener.ENGINE, new BootListener.Handle(api, () -> { }, null, null));
+        String bytes = "application/octet-stream";
+        request(s, "POST", "/api/restore/file", null, bytes, new byte[5], Map.of("X-Tegami-Token", "wrong"));
+        assertEquals(403, status);
+        request(s, "POST", "/api/restore/file", null, "application/json", new byte[5], Map.of("X-Tegami-Token", "tok"));
+        assertEquals(415, status);
+        request(s, "POST", "/api/restore", null, bytes, new byte[5], Map.of("X-Tegami-Token", "tok"));
+        assertEquals(415, status);
+        assertTrue(bodies.isEmpty());
+        out.reset();
+        request(s, "POST", "/api/restore/file", null, bytes, new byte[5], Map.of("X-Tegami-Token", "tok"));
+        assertEquals(200, status);
+        assertTrue(bodies.get(0) instanceof java.io.InputStream);
+        assertArrayEquals(new byte[] {1, 2, 3}, out.toByteArray());
+        assertTrue(Files.notExists(made), "deleted once it is sent");
+    }
 }

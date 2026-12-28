@@ -59,6 +59,12 @@ public final class ClientException extends RuntimeException {
         TOO_LARGE,
         /** As {@link #TOO_LARGE}; more fits in signed mail once the recipient has written a signed mail. */
         TOO_LARGE_FIRST_MAIL,
+        /** The file is no backup, or it is damaged. */
+        BAD_BACKUP,
+        /** The backup comes from a newer version of Tegami. */
+        NEWER_BACKUP,
+        /** The mail has moved to another device; see {@link TegamiClient#useHereAgain}. */
+        MOVED_AWAY,
         BAD_SETTING
     }
 

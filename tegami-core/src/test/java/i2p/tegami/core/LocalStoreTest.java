@@ -36,6 +36,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import i2p.tegami.crypto.Address;
 import i2p.tegami.crypto.CompositeSignature;
+import i2p.tegami.crypto.store.BackupException;
 import i2p.tegami.crypto.store.KdfParameters;
 import i2p.tegami.crypto.store.MasterKey;
 import i2p.tegami.crypto.store.PasswordIncorrectException;
@@ -294,6 +295,105 @@ class LocalStoreTest {
         }
         try (LocalStore s = LocalStore.open(d, PW, R)) {
             assertArrayEquals(utf8("two"), s.read("pending/p"));
+        }
+    }
+
+    private static byte[] backup(LocalStore s, boolean moved) throws Exception {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        try (Backup.Writer w = new Backup.Writer(out, PW, cheap(), R, 1234, moved)) {
+            s.backUp(w);
+        }
+        return out.toByteArray();
+    }
+
+    private static Backup.Reader read(byte[] backup) throws Exception {
+        return new Backup.Reader(new java.io.ByteArrayInputStream(backup), PW);
+    }
+
+    @Test
+    void aBackupBecomesAStoreWithAllThatWasInTheOther() throws Exception {
+        java.nio.file.attribute.FileTime old = java.nio.file.attribute.FileTime.fromMillis(1_700_000_000_000L);
+        byte[] large = new byte[300_000];
+        R.nextBytes(large);
+        byte[] raw;
+        byte[] file;
+        byte[] state;
+        MasterKey key = MasterKey.random(R);
+        try (LocalStore s = LocalStore.withKey(dir.resolve("a/mail"), key, R)) {
+            s.write("mail/x", large);
+            s.write("empty", new byte[0]);
+            s.write("pending/p", utf8("手紙"));
+            Files.setLastModifiedTime(dir.resolve("a/mail").resolve(LocalStore.FILES).resolve(
+                    StoreCipher.diskName(MasterKey.ofBytes(s.masterKeyBytes()), "pending/p")), old);
+            state = s.read("state");
+            file = backup(s, true);
+        }
+        Path d = dir.resolve("b/mail");
+        Files.createDirectories(d); // empty, as a stop at the wrong moment may leave it
+        try (Backup.Reader r = read(file)) {
+            assertEquals(1234, r.made());
+            assertTrue(r.moved());
+            LocalStore s = LocalStore.restore(d, r, PW, cheap(), R);
+            assertFalse(Files.exists(d.resolve(LocalStore.STATE)), "not there yet");
+            s.write("empty", utf8("no more"));
+            s.install(d);
+            assertOnly(d);
+            s.write("new", new byte[] {1});
+            s.close();
+        }
+        try (LocalStore s = LocalStore.open(d, PW, R)) {
+            assertArrayEquals(large, s.read("mail/x"));
+            assertArrayEquals(utf8("no more"), s.read("empty"));
+            assertArrayEquals(utf8("手紙"), s.read("pending/p"));
+            assertArrayEquals(state, s.read("state"));
+            assertTrue(s.exists("new"));
+            assertEquals(old.toMillis(), s.modified("pending/p"));
+        }
+        try (Backup.Reader r = read(file)) {
+            LocalStore s = LocalStore.restore(d, r, PW, cheap(), R);
+            assertThrows(java.io.IOException.class, () -> s.install(d), "a store is never replaced");
+            s.discard();
+            assertOnly(d);
+        }
+    }
+
+    @Test
+    void aBadBackupLeavesNothing() throws Exception {
+        Path d = dir.resolve("b/mail");
+        Files.createDirectories(d.getParent());
+        byte[] state = new MailState().encode();
+        byte[] newer = state.clone();
+        newer[4]++;
+        Backup.Entry good = new Backup.Entry("state", 5, state);
+        Backup.Entry x = new Backup.Entry("mail/x", 5, new byte[] {1});
+        Object[][] cases = {{List.of(), false}, {List.of(x), false}, {List.of(x, good), false}, {List.of(good, x, x), false},
+            {List.of(good, good), false}, {List.of(new Backup.Entry("state", 5, new byte[5])), false},
+            {List.of(new Backup.Entry("state", 5, newer)), true}};
+        for (Object[] c : cases) {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            try (Backup.Writer w = new Backup.Writer(out, PW, cheap(), R, 0, false)) {
+                for (Object e : (List<?>) c[0]) {
+                    Backup.Entry b = (Backup.Entry) e;
+                    w.add(new Backup.Entry(b.name(), b.time(), b.data().clone()));
+                }
+            }
+            try (Backup.Reader r = read(out.toByteArray())) {
+                assertEquals(c[1], assertThrows(BackupException.class, () -> LocalStore.restore(d, r, PW, cheap(), R),
+                        "" + c[0]).newer());
+            }
+            try (java.util.stream.Stream<Path> l = Files.list(d.getParent())) {
+                assertEquals(List.of(), l.toList());
+            }
+        }
+        // stopped before it was in its place: the next start removes it
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        try (Backup.Writer w = new Backup.Writer(out, PW, cheap(), R, 0, false)) {
+            w.add(good);
+        }
+        LocalStore.restore(d, read(out.toByteArray()), PW, cheap(), R).close();
+        LocalStore.recover(d);
+        try (java.util.stream.Stream<Path> l = Files.list(d.getParent())) {
+            assertEquals(List.of(), l.toList());
         }
     }
 

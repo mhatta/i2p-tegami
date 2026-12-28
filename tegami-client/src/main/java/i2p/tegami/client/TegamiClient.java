@@ -20,6 +20,8 @@
 package i2p.tegami.client;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -44,6 +46,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import i2p.tegami.client.ClientException.Reason;
+import i2p.tegami.core.Backup;
 import i2p.tegami.core.HeaderFilter;
 import i2p.tegami.core.Identity;
 import i2p.tegami.core.LocalStore;
@@ -57,6 +60,7 @@ import i2p.tegami.crypto.Bytes;
 import i2p.tegami.crypto.InvalidAddressException;
 import i2p.tegami.crypto.OldAddressException;
 import i2p.tegami.crypto.PrivateFile;
+import i2p.tegami.crypto.store.BackupException;
 import i2p.tegami.crypto.store.MasterKey;
 import i2p.tegami.crypto.store.PasswordIncorrectException;
 import i2p.tegami.dht.MailNetwork;
@@ -102,6 +106,10 @@ public final class TegamiClient implements AutoCloseable {
     private static final String BLOCKED = "blocked";
     private static final String NO_ANONYMOUS = "noAnonymous";
     private static final String NEW_ADDRESSES_SEEN = "newAddressesSeen";
+    /** The store was given up for its backup: nothing is fetched or sent. */
+    private static final String MOVED_AWAY = "movedAway";
+    /** The store was restored, and its identities need new encryption keys before anything else. */
+    private static final String RENEW_KEYS = "renewKeys";
     private static final Pattern MESSAGE_ID = Pattern.compile("<[!-;=?-~]{1,200}>");
     static final long RETRY_START_MS = 60_000;
     /** How often to look for peers before the upkeep starts. */
@@ -148,6 +156,8 @@ public final class TegamiClient implements AutoCloseable {
     /** What {@link #unwanted} goes by; the mail client asks under its own lock, so this is replaced, not changed. */
     private volatile Set<String> blocked = Set.of();
     private volatile Set<String> noAnonymous = Set.of();
+    private boolean movedAway;
+    private boolean restoring;
     private long lastActivity;
     private int autoLockMinutes = AUTO_LOCK_DEFAULT_MINUTES;
     private int failedUnlocks;
@@ -305,7 +315,7 @@ public final class TegamiClient implements AutoCloseable {
                 store != null && screenLocked, mail != null && node != null && !screenLocked, hasPassword(),
                 !checking.isDone(), checkIncomplete, new Status.RelayStatus(relayMode, node == null ? 0 : node.relays().known(),
                         Relays.Settings.DEFAULT.needed(), network != null && network.relayed(),
-                        node != null && node.dht().relaying()));
+                        node != null && node.dht().relaying()), movedAway);
     }
 
     // ---- the local store
@@ -325,9 +335,7 @@ public final class TegamiClient implements AutoCloseable {
 
     /** Creates the store with a password. */
     public synchronized void setup(byte[] password) throws IOException {
-        if (initialized()) {
-            throw new ClientException(Reason.ALREADY_SET_UP, "a store exists already; unlock it");
-        }
+        checkNoStore();
         checkLength(password);
         open(LocalStore.create(mailDir(), password, config.kdf().get(), random));
         PrivateFile.restrict(mailDir());
@@ -383,9 +391,7 @@ public final class TegamiClient implements AutoCloseable {
      * @param masterKey {@value MasterKey#SIZE} random bytes; the caller wipes them
      */
     public synchronized void setupWithKey(byte[] masterKey) throws IOException {
-        if (initialized()) {
-            throw new ClientException(Reason.ALREADY_SET_UP, "a store exists already; unlock it");
-        }
+        checkNoStore();
         open(LocalStore.withKey(mailDir(), MasterKey.ofBytes(masterKey), random));
         PrivateFile.restrict(mailDir());
     }
@@ -516,6 +522,11 @@ public final class TegamiClient implements AutoCloseable {
             applyPrivacySettings();
             mail.setUnwanted(this::unwanted);
             readUnwanted();
+            if (Boolean.TRUE.equals(folders.setting(RENEW_KEYS, false))) {
+                mail.renewKeys();
+                folders.setSetting(RENEW_KEYS, false);
+            }
+            movedAway = Boolean.TRUE.equals(folders.setting(MOVED_AWAY, false));
             startUpkeep();
         } catch (IOException | MailException e) {
             LOG.log(Level.SEVERE, "cannot start the mail client", e);
@@ -532,7 +543,7 @@ public final class TegamiClient implements AutoCloseable {
      */
     private void startUpkeep() {
         MailClient m = mail;
-        if (m == null || node == null) {
+        if (m == null || node == null || movedAway) {
             return;
         }
         if (node.dht().routingTable().size() == 0) {
@@ -574,6 +585,7 @@ public final class TegamiClient implements AutoCloseable {
             store = null;
         }
         folders = null;
+        movedAway = false;
         outgoing.clear(); // what waits goes on when the store is open again
         screenLocked = false;
         summaries.clear();
@@ -606,6 +618,9 @@ public final class TegamiClient implements AutoCloseable {
     }
 
     private synchronized MailClient connected(MailClient m) {
+        if (movedAway) {
+            throw new ClientException(Reason.MOVED_AWAY, "this mail has moved to another device");
+        }
         if (node == null) {
             throw new ClientException(Reason.NOT_CONNECTED, "not connected to I2P yet");
         }
@@ -694,6 +709,163 @@ public final class TegamiClient implements AutoCloseable {
             throw new ClientException(Reason.WRONG_PASSWORD, "wrong password");
         }
         failedUnlocks = 0;
+    }
+
+    // ---- backups, and moving to another device
+
+    /**
+     * Writes everything that is in the store to one encrypted file: the
+     * identities with their keys, mail, sent mail, drafts, contacts and
+     * settings. {@link #restore} makes a store of it.
+     *
+     * <p>The addresses cannot be in use on two devices: whichever fetches a mail
+     * first takes it off the network, and the other never sees it. So to go on
+     * with another device, {@code move}: from then on this client keeps what it
+     * has, but fetches and sends nothing, until {@link #useHereAgain}. It stops
+     * before the file is written, so that no mail comes in between.
+     *
+     * @param password that of the store; one for the file if the store has none.
+     *     It opens the backup
+     * @param out not closed; whatever was written to it is no backup if this throws
+     * @throws ClientException {@link Reason#BUSY} if mail is being fetched or sent, and {@code move}
+     */
+    public void backup(byte[] password, boolean move, OutputStream out) throws IOException {
+        LocalStore s;
+        boolean before;
+        synchronized (this) {
+            s = openStore();
+            if (hasPassword()) {
+                checkPassword(password);
+            } else {
+                checkLength(password);
+            }
+            before = movedAway;
+            if (move && !movedAway) {
+                if (!checking.isDone() || outgoing.values().stream().anyMatch(o -> o.running > 0)) {
+                    throw new ClientException(Reason.BUSY, "mail is being fetched or sent; try again when it is done");
+                }
+                s = giveUp();
+            }
+        }
+        boolean done = false;
+        try (Backup.Writer w = new Backup.Writer(out, password, config.kdf().get(), random, scheduler.now(), move)) {
+            s.backUp(w);
+            done = true;
+        } finally {
+            if (!done && move && !before) {
+                synchronized (this) {
+                    if (store == s) {
+                        folders.setSetting(MOVED_AWAY, false);
+                        movedAway = false;
+                        startUpkeep();
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Stops all that uses the network for the store. What an answer still on
+     * its way would write is written before this, or not at all: the store is
+     * another object afterwards, and the old one is closed.
+     */
+    private LocalStore giveUp() throws IOException {
+        folders.setSetting(MOVED_AWAY, true);
+        byte[] mk = store.masterKeyBytes();
+        try {
+            lock();
+            open(LocalStore.withKey(mailDir(), MasterKey.ofBytes(mk), random));
+        } finally {
+            Arrays.fill(mk, (byte) 0);
+        }
+        return store;
+    }
+
+    /**
+     * Fetches and sends mail here again after {@link #backup} moved it away.
+     * Only right if the other copy is no longer used, or never was. Mail that
+     * came to that one is not here.
+     */
+    public synchronized void useHereAgain() throws IOException {
+        openStore();
+        if (movedAway && mail != null) {
+            mail.renewKeys(); // the bundles that are published may be of keys that only the other copy has
+            folders.setSetting(MOVED_AWAY, false);
+            movedAway = false;
+            startUpkeep();
+        }
+    }
+
+    /**
+     * Makes a store of a backup, and opens it. Its password is that of the
+     * backup. There must be no store yet; if this throws, there is none.
+     *
+     * <p>Every identity gets a new encryption key, since what was published last
+     * may be of a key that was made after the backup. Mail that was
+     * waiting to be sent goes out if the store was moved here; otherwise it
+     * has probably gone out from there, and is shown as interrupted.
+     *
+     * @param from not closed
+     */
+    public void restore(byte[] password, InputStream from) throws IOException {
+        synchronized (this) {
+            checkNoStore();
+            if (restoring) {
+                throw new ClientException(Reason.BUSY, "a backup is being restored");
+            }
+            restoring = true;
+        }
+        LocalStore s = null;
+        try (Backup.Reader r = new Backup.Reader(from, password)) {
+            s = LocalStore.restore(mailDir(), r, password, config.kdf().get(), random);
+            Folders f = new Folders(s);
+            f.setSetting(MOVED_AWAY, false);
+            f.setSetting(RENEW_KEYS, true);
+            if (!r.moved()) {
+                forgetOutbox(f);
+            }
+            synchronized (this) {
+                checkNoStore();
+                if (closed) {
+                    throw new IOException("closed");
+                }
+                s.install(mailDir());
+                open(s);
+                s = null;
+            }
+        } catch (PasswordIncorrectException e) {
+            throw new ClientException(Reason.WRONG_PASSWORD, "wrong password, or the file is damaged");
+        } catch (BackupException e) {
+            throw new ClientException(e.newer() ? Reason.NEWER_BACKUP : Reason.BAD_BACKUP, e.getMessage());
+        } finally {
+            if (s != null) {
+                s.discard();
+            }
+            synchronized (this) {
+                restoring = false;
+            }
+        }
+    }
+
+    private void checkNoStore() {
+        if (initialized()) {
+            throw new ClientException(Reason.ALREADY_SET_UP, "a store exists already; unlock it");
+        }
+    }
+
+    private static void forgetOutbox(Folders f) throws IOException {
+        for (String id : f.outbox()) {
+            Map<String, Object> rec = f.sent(id);
+            if (rec != null) {
+                for (Map<String, Object> r : Folders.recipients(rec)) {
+                    if (!"sent".equals(r.get("status")) && !"failed".equals(r.get("status"))) {
+                        failed(r, "interrupted");
+                    }
+                }
+                f.putSent(id, rec);
+            }
+            f.setInOutbox(id, false);
+        }
     }
 
     // ---- settings
@@ -963,7 +1135,7 @@ public final class TegamiClient implements AutoCloseable {
      */
     private void publish(MailClient m, Identity id) {
         synchronized (this) {
-            if (closed || mail != m) {
+            if (closed || mail != m || movedAway) {
                 return;
             }
             if (node == null || node.dht().routingTable().size() == 0) {
@@ -1154,7 +1326,8 @@ public final class TegamiClient implements AutoCloseable {
      * screen is locked.
      *
      * @return completes when every mailbox was read, or could not be read
-     *     twice: then {@link Status#checkIncomplete} says so
+     *     twice: then {@link Status#checkIncomplete} says so; at once if the mail
+     *     has moved to another device
      */
     public CompletableFuture<Void> check() {
         return check(false);
@@ -1166,7 +1339,14 @@ public final class TegamiClient implements AutoCloseable {
      * a check that is repeated every few minutes.
      */
     public CompletableFuture<Void> check(boolean quick) {
-        MailClient m = connected(mailBehindTheScreen());
+        MailClient m;
+        synchronized (this) {
+            m = mailBehindTheScreen();
+            if (movedAway) {
+                return CompletableFuture.completedFuture(null);
+            }
+            connected(m);
+        }
         CompletableFuture<Void> done;
         Folders f;
         synchronized (this) {

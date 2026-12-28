@@ -40,6 +40,16 @@
       <button type="submit" data-t="setup.create"></button>
       <p class="error" role="alert"></p>
     </form>
+    <details id="restore">
+      <summary data-t="restore"></summary>
+      <p data-t="restore.text"></p>
+      <form id="restore-form">
+        <label><span data-t="restore.file"></span> <input type="file" name="file" required></label>
+        <label><span data-t="restore.password"></span> <input type="password" name="password" required autocomplete="current-password"></label>
+        <button type="submit" data-t="restore.do"></button>
+        <p class="error" role="alert"></p>
+      </form>
+    </details>
   </section>
 
   <section id="unlock" class="center card" hidden>
@@ -69,6 +79,11 @@
     </nav>
     <div class="content">
       <p id="notice" class="notice" hidden></p>
+      <div id="away" class="notice-box" hidden>
+        <p><strong data-t="away.title"></strong> <span data-t="away.text"></span></p>
+        <div class="bar"><button id="away-again" class="quiet" data-t="away.again"></button>
+          <button id="away-undo" class="quiet" data-t="away.undo"></button></div>
+      </div>
       <div id="new-addresses" class="notice-box" hidden>
         <p><strong data-t="moved.title"></strong> <span data-t="moved.text"></span></p>
         <div id="new-address-list"></div>
@@ -197,6 +212,12 @@
           <thead><tr><th data-t="name"></th><th data-t="address"></th><th></th></tr></thead>
           <tbody id="s-blocked-rows"></tbody>
         </table>
+
+        <h3 data-t="backup"></h3>
+        <p class="muted" data-t="backup.text"></p>
+        <p><button id="s-backup" data-t="backup.do"></button></p>
+        <p class="muted" data-t="backup.move-text"></p>
+        <p><button id="s-move" class="quiet" data-t="backup.move"></button></p>
 
         <h3 data-t="programs"></h3>
         <p class="muted" data-t="programs.text"></p>

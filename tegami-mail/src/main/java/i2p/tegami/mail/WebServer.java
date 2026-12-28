@@ -27,6 +27,8 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -43,6 +45,7 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
 import i2p.tegami.client.Json;
+import i2p.tegami.engine.Engine;
 
 /**
  * The web interface on 127.0.0.1, and nowhere else.
@@ -64,6 +67,7 @@ final class WebServer implements AutoCloseable {
     static final String CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:;"
             + " connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'";
     private static final String JSON = "application/json; charset=UTF-8";
+    private static final String BYTES = "application/octet-stream";
     /** What a browser on this computer, or at the other end of an SSH tunnel, writes as the host. */
     private static final Pattern LOCAL = Pattern.compile("(127\\.0\\.0\\.1|localhost|\\[::1])(:\\d{1,5})?",
             Pattern.CASE_INSENSITIVE);
@@ -199,8 +203,9 @@ final class WebServer implements AutoCloseable {
         }
         boolean post = method.equals("POST");
         String type = x.getRequestHeaders().getFirst("Content-Type");
-        if (post && (type == null || !type.toLowerCase(Locale.ROOT).startsWith("application/json"))) {
-            error(x, 415, "JSON only"); // a form of another site cannot send it
+        boolean file = post && path.equals(Engine.BACKUP_UPLOAD);
+        if (post && (type == null || !type.toLowerCase(Locale.ROOT).startsWith(file ? BYTES : "application/json"))) {
+            error(x, 415, file ? "a file only" : "JSON only"); // a form of another site cannot send either
             return;
         }
         if (post && path.equals("/enter")) {
@@ -217,9 +222,18 @@ final class WebServer implements AutoCloseable {
             quit.run();
             return;
         }
-        byte[] body = post ? x.getRequestBody().readNBytes(MAX_BODY + 1) : null;
+        Object body = file ? x.getRequestBody() : post ? x.getRequestBody().readNBytes(MAX_BODY + 1) : null;
         Object[] r = engine.apply(new Object[] {method, path, x.getRequestURI().getRawQuery(), body, engineToken});
-        write(x, (Integer) r[0], (String) r[1], (byte[]) r[2], (String) r[3]);
+        if (r[2] instanceof Path made) {
+            try (InputStream in = Files.newInputStream(made)) {
+                head(x, (Integer) r[0], (String) r[1], Files.size(made), (String) r[3]);
+                in.transferTo(x.getResponseBody());
+            } finally {
+                Files.deleteIfExists(made);
+            }
+        } else {
+            write(x, (Integer) r[0], (String) r[1], (byte[]) r[2], (String) r[3]);
+        }
     }
 
     private void enter(HttpExchange x) throws IOException {
@@ -250,6 +264,15 @@ final class WebServer implements AutoCloseable {
 
     private static void write(HttpExchange x, int status, String type, byte[] body, String filename)
             throws IOException {
+        head(x, status, type, body.length, filename);
+        if (body.length > 0) {
+            try (OutputStream out = x.getResponseBody()) {
+                out.write(body);
+            }
+        }
+    }
+
+    private static void head(HttpExchange x, int status, String type, long length, String filename) throws IOException {
         Headers h = x.getResponseHeaders();
         h.set("Content-Type", type);
         if (filename != null) {
@@ -258,12 +281,7 @@ final class WebServer implements AutoCloseable {
                     + URLEncoder.encode(filename, StandardCharsets.UTF_8).replace("+", "%20"));
         }
         // 0 would mean a length not known
-        x.sendResponseHeaders(status, body.length == 0 ? -1 : body.length);
-        if (body.length > 0) {
-            try (OutputStream out = x.getResponseBody()) {
-                out.write(body);
-            }
-        }
+        x.sendResponseHeaders(status, length == 0 ? -1 : length);
     }
 
     @Override

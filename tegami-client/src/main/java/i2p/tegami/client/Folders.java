@@ -45,7 +45,8 @@ import i2p.tegami.crypto.DecryptionException;
  * drafts/ID     mail being written: saved, from, signed, to, cc, bcc, subject, text, answers [address, ID]
  * settings      keepSentContent, autoLockMinutes, relays, delayDeletions, confirmDelivery,
  *               newAddressesSeen, blocked (addresses whose mail is dropped),
- *               noAnonymous (own addresses that take no anonymous mail)
+ *               noAnonymous (own addresses that take no anonymous mail),
+ *               movedAway, renewKeys (see TegamiClient.backup and restore)
  * </pre>
  */
 final class Folders {

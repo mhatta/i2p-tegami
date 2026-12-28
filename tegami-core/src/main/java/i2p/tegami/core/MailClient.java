@@ -268,6 +268,19 @@ public final class MailClient implements AutoCloseable {
     }
 
     /**
+     * Gives every identity a new encryption key, whose bundle is published by
+     * the next {@link #maintain}: to be called once after the store was
+     * restored from a backup, or left alone while another copy of it was in
+     * use. The keys that senders have now may be known to that one only.
+     */
+    public synchronized void renewKeys() {
+        for (MailState.Account a : state.accounts) {
+            a.identity.renew(config, scheduler.now(), random);
+        }
+        save();
+    }
+
+    /**
      * Says which mail the user does not take: given the identity it is for,
      * and who signed it or {@code null}. Such mail is dropped once it is all
      * there; until then it is treated like any other, so that the sender and the

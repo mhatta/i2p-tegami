@@ -33,10 +33,12 @@ package i2p.tegami.client;
  * @param password whether the store has a password; if not, a key kept elsewhere opens it
  * @param checking whether a {@link TegamiClient#check} is under way
  * @param checkIncomplete whether the last check could not read every mailbox, so that there may be mail it did not see
+ * @param movedAway whether the store was given up for a copy on another device ({@link TegamiClient#backup}), so
+ *     that nothing is fetched or sent here; false while the store is closed
  */
 public record Status(NodeState node, String nodeError, String destination, int peers, boolean initialized,
         boolean unlocked, boolean screenLocked, boolean ready, boolean password, boolean checking,
-        boolean checkIncomplete, RelayStatus relays) {
+        boolean checkIncomplete, RelayStatus relays, boolean movedAway) {
 
     /** The state of the DHT node. */
     public enum NodeState {

@@ -25,6 +25,8 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -41,6 +43,8 @@ import javax.servlet.http.HttpServletResponse;
 public final class BootServlet extends HttpServlet {
     private static final long serialVersionUID = 1L;
     static final int MAX_BODY = 40 * 1024 * 1024;
+    /** The one request whose body is a file of any length: Engine.BACKUP_UPLOAD, which this class cannot see. */
+    static final String BACKUP_UPLOAD = "/restore/file";
     static final String CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:;"
             + " connect-src 'self'; form-action 'none'; frame-ancestors 'self'; base-uri 'none'";
     private static final Map<String, String> FILES = Map.of(
@@ -108,17 +112,18 @@ public final class BootServlet extends HttpServlet {
                     null);
             return;
         }
-        byte[] body = null;
+        Object body = null;
         if (method.equals("POST")) {
-            if (req.getContentLengthLong() > MAX_BODY) {
+            boolean file = path.equals(BACKUP_UPLOAD);
+            if (!file && req.getContentLengthLong() > MAX_BODY) {
                 write(resp, 413, "application/json; charset=UTF-8",
                         "{\"error\":\"request too large\"}".getBytes(StandardCharsets.UTF_8), null);
                 return;
             }
             String ct = req.getContentType();
-            if (ct == null || !ct.toLowerCase(java.util.Locale.ROOT).startsWith("application/json")) {
+            if (ct == null || !ct.toLowerCase(java.util.Locale.ROOT).startsWith(file ? "application/octet-stream" : "application/json")) {
                 write(resp, 415, "application/json; charset=UTF-8",
-                        "{\"error\":\"JSON only\"}".getBytes(StandardCharsets.UTF_8), null);
+                        "{\"error\":\"JSON, or a file\"}".getBytes(StandardCharsets.UTF_8), null);
                 return;
             }
             // the token first: whoever does not have it does not get a body read into the router's memory
@@ -127,15 +132,31 @@ public final class BootServlet extends HttpServlet {
                 write(resp, (Integer) ok[0], (String) ok[1], (byte[]) ok[2], (String) ok[3]);
                 return;
             }
-            body = req.getInputStream().readNBytes(MAX_BODY + 1);
+            body = file ? req.getInputStream() : req.getInputStream().readNBytes(MAX_BODY + 1);
         }
         Object[] r = handle.api.apply(new Object[] {method, path, req.getQueryString(), body,
             req.getHeader("X-Tegami-Token")});
-        write(resp, (Integer) r[0], (String) r[1], (byte[]) r[2], (String) r[3]);
+        if (r[2] instanceof Path made) {
+            try (InputStream in = Files.newInputStream(made)) {
+                head(resp, (Integer) r[0], (String) r[1], Files.size(made), (String) r[3]);
+                in.transferTo(resp.getOutputStream());
+            } finally {
+                Files.deleteIfExists(made);
+            }
+        } else {
+            write(resp, (Integer) r[0], (String) r[1], (byte[]) r[2], (String) r[3]);
+        }
     }
 
     private static void write(HttpServletResponse resp, int status, String type, byte[] body, String filename)
             throws IOException {
+        head(resp, status, type, body.length, filename);
+        try (OutputStream out = resp.getOutputStream()) {
+            out.write(body);
+        }
+    }
+
+    private static void head(HttpServletResponse resp, int status, String type, long length, String filename) {
         resp.setStatus(status);
         resp.setContentType(type);
         if (filename != null) {
@@ -143,10 +164,7 @@ public final class BootServlet extends HttpServlet {
             resp.setHeader("Content-Disposition", "attachment; filename=\"" + ascii + "\"; filename*=UTF-8''"
                     + URLEncoder.encode(filename, StandardCharsets.UTF_8).replace("+", "%20"));
         }
-        resp.setContentLength(body.length);
-        try (OutputStream out = resp.getOutputStream()) {
-            out.write(body);
-        }
+        resp.setContentLengthLong(length);
     }
 
     private static String jsonEscape(String s) {

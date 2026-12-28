@@ -310,6 +310,48 @@ class EngineTest {
         assertEquals(423, call(a, "POST", "/drafts", null, body("text", "y"), true)[0]);
     }
 
+    @Test
+    void aBackupIsRestoredInAnotherEngine() throws Exception {
+        a = engine("a", "");
+        Files.write(tmp.resolve("a/backup-1.tmp"), new byte[1]);
+        a.close();
+        a = engine("a", "");
+        assertFalse(Files.exists(tmp.resolve("a/backup-1.tmp")), "of a program that was stopped");
+        ok(a, "POST", "/setup", null, body("password", "correct horse"));
+        String alice = (String) map(ok(a, "POST", "/identities", null, body("name", "Alice"))).get("address");
+        ok(a, "POST", "/apppasswords", null, body("identity", alice, "label", "Thunderbird"));
+        a.client().setDocument("draft", body("from", alice, "to", "x", "cc", "", "bcc", "", "answers", List.of(),
+                "subject", "from the phone", "text", "y", "signed", true, "attachments", List.of()));
+        assertEquals(403, call(a, "POST", "/backup", null, body("password", "wrong one"), true)[0]);
+        assertEquals(400, call(a, "POST", "/backup", null, body("password", "correct horse", "move", "yes"), true)[0]);
+        Object[] r = call(a, "POST", "/backup", null, body("password", "correct horse", "move", true), true);
+        assertEquals(200, r[0]);
+        assertTrue(((String) r[2]).matches("tegami-\\d{4}-\\d\\d-\\d\\d\\.tgbk"), (String) r[2]);
+        byte[] file = Files.readAllBytes((Path) r[1]);
+        assertEquals(true, mail(a).get("movedAway"));
+        assertEquals("MOVED_AWAY", map(call(a, "POST", "/send", null, body("identity", alice, "to", alice, "text", "x"),
+                true)[1]).get("reason"));
+
+        b = engine("b", "");
+        String token = b.token();
+        assertEquals(400, call(b, "POST", "/restore", null, body("password", "correct horse"), true)[0], "no file yet");
+        assertEquals(403, b.apply(new Object[] {"POST", "/restore/file", null, new java.io.ByteArrayInputStream(file), null})[0]);
+        assertEquals(200, b.apply(new Object[] {"POST", "/restore/file", null, new java.io.ByteArrayInputStream(file), token})[0]);
+        r = call(b, "POST", "/restore", null, body("password", "not this one"), true);
+        assertEquals("WRONG_PASSWORD", map(r[1]).get("reason"));
+        ok(b, "POST", "/restore", null, body("password", "correct horse"));
+        assertFalse(Files.exists(tmp.resolve("b/restore.tmp")));
+        assertEquals(false, mail(b).get("movedAway"));
+        assertEquals(alice, list(ok(b, "GET", "/identities", null, null)).get(0).get("address"));
+        assertEquals(List.of(), list(ok(b, "GET", "/apppasswords", null, null)), "they open the other store only");
+        assertEquals("from the phone", list(ok(b, "GET", "/drafts", null, null)).get(0).get("subject"));
+        assertEquals(409, b.apply(new Object[] {"POST", "/restore/file", null, new java.io.ByteArrayInputStream(file), token})[0]);
+
+        ok(a, "POST", "/backup/undo", null, body());
+        assertEquals(false, mail(a).get("movedAway"));
+        assertEquals(1, list(ok(a, "GET", "/apppasswords", null, null)).size());
+    }
+
     /** Too large for the mailbox: refused at once, with a reason, and nothing recorded. */
     @Test
     void tooLargeIsRefusedAtOnce() throws Exception {

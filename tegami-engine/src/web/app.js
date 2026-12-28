@@ -20,7 +20,10 @@ async function api(method, path, body) {
   const opts = { method, headers, credentials: 'same-origin' };
   // the servlet takes only JSON for POST (so that a plain form from another site cannot post)
   if (method === 'POST' && body === undefined) body = {};
-  if (body !== undefined) {
+  if (body instanceof Blob) {
+    headers['Content-Type'] = 'application/octet-stream';
+    opts.body = body;
+  } else if (body !== undefined) {
     headers['Content-Type'] = 'application/json';
     opts.body = JSON.stringify(body);
   }
@@ -225,6 +228,7 @@ async function start() {
 
 async function openApp() {
   screen('app');
+  showAway();
   if (!state.status.mail.ready) {
     notice(state.standalone && state.status.node.state === 'failed'
       ? t('node.no-router') : t('node.wait'));
@@ -719,13 +723,68 @@ function size(n) {
 }
 
 async function download(path, name) {
-  const blob = await api('GET', path);
+  save(await api('GET', path), name);
+}
+
+/** Has the browser save a file. */
+function save(blob, name) {
   const url = URL.createObjectURL(blob);
   const a = el('a', { href: url, download: name || 'attachment' });
   document.body.append(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+// ---- backups, and moving to another device
+
+/** Whether the mail has moved to another device: then it can only be read here. */
+function showAway() {
+  const away = !!state.status.mail.movedAway;
+  $('away').hidden = !away;
+  $('compose-btn').hidden = $('check-btn').hidden = away;
+  $('s-move').disabled = away;
+}
+
+async function backUp(move) {
+  const password = await askPassword(t(move ? 'backup.move-ask' : 'backup.ask'));
+  if (password === null) return;
+  await saveDraft();
+  notice(t('backup.running'));
+  try {
+    const d = new Date();
+    const day = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
+    save(await api('POST', '/backup', { password, move }), 'tegami-' + day + '.tgbk');
+    notice(t(move ? 'backup.moved' : 'backup.done'));
+  } catch (e) {
+    notice(e.message);
+  }
+  await refreshStatus();
+  showAway();
+  scrollTo(0, 0); // where this is said
+}
+
+async function restore(e) {
+  e.preventDefault();
+  const f = e.target;
+  const button = f.querySelector('button');
+  showError(f);
+  button.disabled = true;
+  button.textContent = t('restore.running');
+  try {
+    await api('POST', '/restore/file', f.elements.file.files[0]);
+    await api('POST', '/restore', { password: f.elements.password.value });
+    f.reset();
+    $('restore').open = false;
+    await refreshStatus();
+    await openApp();
+    if (state.status.mail.ready) notice(t('restore.done'));
+  } catch (err) {
+    showError(f, err);
+  } finally {
+    button.disabled = false;
+    button.textContent = t('restore.do');
+  }
 }
 
 // ---- sent
@@ -1030,6 +1089,21 @@ function wire() {
       await refreshStatus();
       await openApp();
     } catch (err) { showError(f, err); }
+  });
+  $('restore-form').addEventListener('submit', restore);
+  $('s-backup').addEventListener('click', () => backUp(false));
+  $('s-move').addEventListener('click', () => backUp(true));
+  $('away-again').addEventListener('click', () => backUp(true));
+  $('away-undo').addEventListener('click', async () => {
+    if (!confirm(t('away.undo-ask'))) return;
+    try {
+      await api('POST', '/backup/undo');
+      notice(t('away.undone'));
+    } catch (e) {
+      notice(e.message);
+    }
+    await refreshStatus();
+    showAway();
   });
   $('quit').addEventListener('click', async () => {
     if (!confirm(t('quit.ask'))) return;

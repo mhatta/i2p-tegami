@@ -21,9 +21,13 @@
 package i2p.tegami.engine;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
@@ -84,6 +88,11 @@ import i2p.tegami.crypto.Address;
  * POST /sent/search {words}
  * GET  /sent   GET /sent/message?id=S   POST /sent/retry {id}   POST /sent/delete {id}
  * GET  /sent/attachment?id=S&amp;index=N
+ * POST /backup {password, move}        everything in one encrypted file; with move, nothing is fetched or sent
+ *     here from then on
+ * POST /backup/undo                    fetches and sends mail here again
+ * POST /restore/file                   the file of a backup, not JSON but as it is; while there is no store yet
+ * POST /restore {password}             makes the store of that file, and opens it
  * GET  /mailservers                    SMTP and IMAP ports, certificate fingerprint, error
  * GET  /apppasswords   POST /apppasswords {identity, label} (the password, once)
  * POST /apppasswords/delete {id}
@@ -99,6 +108,7 @@ import i2p.tegami.crypto.Address;
  */
 final class Api {
     static final String JSON = "application/json; charset=UTF-8";
+    private static final String BYTES = "application/octet-stream";
     /** Request bodies: attachments arrive in Base64. */
     static final int MAX_BODY = 40 * 1024 * 1024;
 
@@ -110,7 +120,8 @@ final class Api {
         this.client = engine.client();
     }
 
-    Object[] handle(String method, String path, String query, byte[] body, String token) {
+    /** @param file the body where it is no JSON, else {@code null} */
+    Object[] handle(String method, String path, String query, byte[] body, InputStream file, String token) {
         try {
             if (body != null && body.length > MAX_BODY) {
                 throw new ApiException(413, "request too large");
@@ -309,6 +320,27 @@ final class Api {
                     }
                     return attachment(raw, need(q, "index"));
                 }
+                case "POST /backup" -> {
+                    Map<String, Object> j = json(body);
+                    Path made = engine.backup(password(body), Boolean.TRUE.equals(bool(j, "move")));
+                    return new Object[] {200, BYTES, made,
+                        "tegami-" + LocalDate.now(ZoneId.systemDefault()) + ".tgbk"};
+                }
+                case "POST /backup/undo" -> {
+                    client.useHereAgain();
+                    result = status();
+                }
+                case "POST /restore/file" -> {
+                    if (file == null) {
+                        throw new ApiException(415, "a file is needed");
+                    }
+                    engine.takeBackup(file);
+                    result = Map.of("ok", true);
+                }
+                case "POST /restore" -> {
+                    engine.restore(password(body));
+                    result = status();
+                }
                 case "GET /mailservers" -> result = engine.mailServers();
                 case "GET /apppasswords" -> result = engine.appPasswords();
                 case "POST /apppasswords" -> {
@@ -437,10 +469,10 @@ final class Api {
     /** The HTTP status that says what a client's exception does. */
     static int status(ClientException.Reason r) {
         return switch (r) {
-            case PASSWORD_TOO_SHORT, BAD_ID, BAD_ADDRESS, OLD_ADDRESS, TOO_MANY_RECIPIENTS, ANONYMOUS_SIGNED, BAD_SETTING -> 400;
+            case PASSWORD_TOO_SHORT, BAD_BACKUP, NEWER_BACKUP, BAD_ID, BAD_ADDRESS, OLD_ADDRESS, TOO_MANY_RECIPIENTS, ANONYMOUS_SIGNED, BAD_SETTING -> 400;
             case WRONG_PASSWORD -> 403;
             case NO_SUCH_IDENTITY, NO_SUCH_MESSAGE -> 404;
-            case ALREADY_SET_UP, NOT_SET_UP, BUSY, CONTENT_NOT_KEPT -> 409;
+            case ALREADY_SET_UP, NOT_SET_UP, BUSY, CONTENT_NOT_KEPT, MOVED_AWAY -> 409;
             case TOO_LARGE, TOO_LARGE_FIRST_MAIL -> 413;
             case LOCKED -> 423;
             case TOO_MANY_ATTEMPTS -> 429;
@@ -466,6 +498,7 @@ final class Api {
         m.put("ready", c.ready());
         m.put("checking", c.checking());
         m.put("checkIncomplete", c.checkIncomplete());
+        m.put("movedAway", c.movedAway());
         s.put("mail", m);
         s.put("sendRate", engine.sendRate());
         Map<String, Object> r = new LinkedHashMap<>();
@@ -671,7 +704,7 @@ final class Api {
             }
         }
         // always a download, never rendered: the content comes from someone else
-        return new Object[] {200, "application/octet-stream", data, name};
+        return new Object[] {200, BYTES, data, name};
     }
 
     private static byte[] password(byte[] body) {

@@ -41,10 +41,12 @@ import java.util.stream.Stream;
 
 import i2p.tegami.crypto.DecryptionException;
 import i2p.tegami.crypto.PrivateFile;
+import i2p.tegami.crypto.store.BackupException;
 import i2p.tegami.crypto.store.KdfParameters;
 import i2p.tegami.crypto.store.MasterKey;
 import i2p.tegami.crypto.store.PasswordIncorrectException;
 import i2p.tegami.crypto.store.StoreCipher;
+import i2p.tegami.protocol.MalformedPacketException;
 
 /**
  * Everything on the device, encrypted (spec 10): each file is a {@code TGef}
@@ -77,7 +79,8 @@ public final class LocalStore implements AutoCloseable {
     static final String STATE = "state";
     static final String FILES = "files";
 
-    private final Path dir;
+    /** Not final only for {@link #restore}. */
+    private Path dir;
     private MasterKey mk;
     private final SecureRandom random;
     /** The names of the files but the state; {@code null} until asked for. */
@@ -191,13 +194,7 @@ public final class LocalStore implements AutoCloseable {
             StoreCipher.decrypt(key, STATE, Files.readAllBytes(to.resolve(STATE)));
             sync(to.resolve(FILES));
             sync(to);
-            Files.move(dir, old, StandardCopyOption.ATOMIC_MOVE);
-            try {
-                Files.move(to, dir, StandardCopyOption.ATOMIC_MOVE);
-            } catch (IOException | RuntimeException e) {
-                Files.move(old, dir, StandardCopyOption.ATOMIC_MOVE);
-                throw e;
-            }
+            swap(to, dir, old);
             swapped = true;
         } catch (DecryptionException e) {
             throw new IOException("the state of the store cannot be read", e);
@@ -211,6 +208,116 @@ public final class LocalStore implements AutoCloseable {
         mk = key;
         sync(dir.toAbsolutePath().getParent());
         tryDelete(old);
+    }
+
+    /** Puts {@code to} in the place of {@code dir}, which becomes {@code old} if it is there. */
+    private static void swap(Path to, Path dir, Path old) throws IOException {
+        boolean there = Files.exists(dir);
+        if (there) {
+            Files.move(dir, old, StandardCopyOption.ATOMIC_MOVE);
+        }
+        try {
+            Files.move(to, dir, StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException | RuntimeException e) {
+            if (there) {
+                Files.move(old, dir, StandardCopyOption.ATOMIC_MOVE);
+            }
+            throw e;
+        }
+    }
+
+    // ---- backups
+
+    /** Writes everything that is in the store to a backup; nothing changes in it meanwhile. */
+    public synchronized void backUp(Backup.Writer to) throws IOException {
+        try {
+            add(to, STATE);
+        } catch (DecryptionException e) {
+            throw new IOException("the state of the store cannot be read", e);
+        }
+        for (String name : allNames()) {
+            try {
+                add(to, name);
+            } catch (DecryptionException e) {
+                LOG.log(Level.WARNING, "a damaged file is left out", e);
+            }
+        }
+    }
+
+    private void add(Backup.Writer to, String name) throws IOException, DecryptionException {
+        byte[] plain = read(name);
+        to.add(new Backup.Entry(name, modified(name), plain));
+        Arrays.fill(plain, (byte) 0);
+    }
+
+    /**
+     * Makes a store out of a backup, protected by this password. It is written
+     * beside {@code dir}, where there must be none, and can be changed there; it is
+     * in its place only after {@link #install}. If this throws, or that is never
+     * called, there is no store, and {@link #recover} removes what is left.
+     *
+     * @throws BackupException if the backup is damaged, or a newer version made it
+     */
+    public static LocalStore restore(Path dir, Backup.Reader from, byte[] password, KdfParameters params,
+            SecureRandom random) throws IOException {
+        Path to = beside(dir, ".new");
+        deleteTree(to);
+        Files.createDirectories(to.resolve(FILES));
+        PrivateFile.restrict(to);
+        writeThrough(to.resolve(DERIVPARAMS), params.encode());
+        LocalStore s = new LocalStore(to, MasterKey.derive(password, params), random);
+        boolean done = false;
+        try {
+            for (Backup.Entry e = from.next(); e != null; e = from.next()) {
+                if (e.name().equals(STATE)) {
+                    try {
+                        MailState.decode(e.data(), random);
+                    } catch (MalformedPacketException x) {
+                        throw new BackupException("the state in the backup cannot be read: " + x.getMessage(),
+                                MailState.isNewer(e.data()));
+                    }
+                } else if (!Files.exists(to.resolve(STATE))) {
+                    throw new BackupException("the backup is damaged: no state");
+                }
+                Path f = s.path(e.name());
+                if (Files.exists(f)) {
+                    throw new BackupException("the backup is damaged: a file is in it twice");
+                }
+                writeThrough(f, StoreCipher.encrypt(s.mk, e.name(), e.data(), random));
+                Arrays.fill(e.data(), (byte) 0);
+                Files.setLastModifiedTime(f, FileTime.fromMillis(e.time())); // incomplete mail is dropped by its age
+            }
+            if (!Files.exists(to.resolve(STATE))) {
+                throw new BackupException("the backup is damaged: no state");
+            }
+            done = true;
+            return s;
+        } finally {
+            if (!done) {
+                s.discard();
+            }
+        }
+    }
+
+    /** Puts a store that was made by {@link #restore} in its place. */
+    public synchronized void install(Path place) throws IOException {
+        if (Files.exists(place.resolve(STATE)) || Files.exists(place.resolve(DERIVPARAMS))) {
+            throw new IOException("a store already exists in " + place);
+        }
+        Path old = beside(place, ".old");
+        deleteTree(old);
+        sync(dir.resolve(FILES));
+        sync(dir);
+        swap(dir, place, old);
+        dir = place;
+        sync(place.toAbsolutePath().getParent());
+        tryDelete(old);
+    }
+
+    /** Closes a store that was made by {@link #restore} and not installed, and deletes it. */
+    public synchronized void discard() {
+        close();
+        tryDelete(dir);
     }
 
     /**

@@ -31,7 +31,7 @@ import org.bouncycastle.crypto.params.KeyParameter;
  * encapsulation, a one-time return-path key or a fresh per-file salt), so the
  * public methods fix the nonce at twelve zero bytes as the spec prescribes
  * (sections 5.4, 5.5, 10.2). The general form is package-private and exists for
- * the RFC test vectors.
+ * the RFC test vectors, and for {@link NoncedAead}.
  */
 public final class Aead {
     public static final int KEY_SIZE = 32;

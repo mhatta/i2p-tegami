@@ -153,6 +153,12 @@ final class MailState {
         return w.toByteArray();
     }
 
+    /** Whether a later version of this program wrote it. */
+    static boolean isNewer(byte[] data) {
+        return data.length > MAGIC.length && java.util.Arrays.equals(java.util.Arrays.copyOf(data, MAGIC.length), MAGIC)
+                && (data[MAGIC.length] & 0xFF) > VERSION;
+    }
+
     /** @param random makes the reserve keys that version 1 does not have */
     static MailState decode(byte[] data, SecureRandom random) throws MalformedPacketException {
         ByteReader r = new ByteReader(data);

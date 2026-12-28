@@ -20,8 +20,15 @@
 
 package i2p.tegami.engine;
 
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.file.DirectoryStream;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -38,6 +45,7 @@ import java.util.logging.Logger;
 import i2p.tegami.client.ClientConfig;
 import i2p.tegami.client.ClientException;
 import i2p.tegami.client.ContactEntry;
+import i2p.tegami.client.Draft;
 import i2p.tegami.client.TegamiClient;
 import i2p.tegami.core.Identity;
 import i2p.tegami.crypto.DataLock;
@@ -56,7 +64,8 @@ import i2p.tegami.transport.i2cp.I2cpConfig;
  *
  * <p>To the data directory (see {@link ClientConfig}) the engine
  * adds {@code tls/}, the mail servers' certificate, and
- * {@code mail/apppasswords}.
+ * {@code mail/apppasswords}, and for a moment {@code backup-*.tmp} and
+ * {@code restore.tmp}, which are encrypted.
  */
 public final class Engine implements Function<Object[], Object[]>, AutoCloseable {
     private static final Logger LOG = Logger.getLogger(Engine.class.getName());
@@ -140,6 +149,7 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
         random.nextBytes(t);
         this.token = HexFormat.of().formatHex(t);
         this.appPasswords = new AppPasswords(client.mailDir(), random);
+        deleteOldBackups();
         this.api = new Api(this);
     }
 
@@ -161,12 +171,15 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
     /**
      * Handles one API request.
      *
-     * @param request {method, path below /api, query string or null, body bytes or null, token header or null}
-     * @return {status (Integer), content type, body bytes, download file name or null}
+     * @param request {method, path below /api, query string or null, body or null, token header or null}. The body
+     *     is bytes, or an InputStream for {@value #BACKUP_UPLOAD}, which is not read at once
+     * @return {status (Integer), content type, body, download file name or null}. The body is bytes, or the Path of a
+     *     file that the web server deletes once it is sent
      */
     @Override
     public Object[] apply(Object[] request) {
-        return api.handle((String) request[0], (String) request[1], (String) request[2], (byte[]) request[3],
+        return api.handle((String) request[0], (String) request[1], (String) request[2],
+                request[3] instanceof byte[] b ? b : null, request[3] instanceof InputStream i ? i : null,
                 (String) request[4]);
     }
 
@@ -177,6 +190,97 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
 
     boolean tokenInStatus() {
         return tokenInStatus;
+    }
+
+    // ---- backups
+
+    /** The one request whose body can be of any length: a file, as application/octet-stream. */
+    public static final String BACKUP_UPLOAD = "/restore/file";
+    /** The backup to be restored, until its password is right. */
+    private static final String UPLOADED = "restore.tmp";
+    /** A backup until the browser has it, or the end of a program that stopped before that. */
+    private static final String MADE = "backup-";
+
+    private void deleteOldBackups() {
+        try (DirectoryStream<Path> old = Files.newDirectoryStream(dataDir, MADE + "*.tmp")) {
+            Files.deleteIfExists(dataDir.resolve(UPLOADED));
+            for (Path p : old) {
+                Files.deleteIfExists(p);
+            }
+        } catch (IOException e) {
+            LOG.log(Level.WARNING, "cannot delete a backup that was not finished", e);
+        }
+    }
+
+    /** A backup in a file of its own, for the web server to send and delete. */
+    Path backup(byte[] password, boolean move) throws IOException {
+        Path f = Files.createTempFile(dataDir, MADE, ".tmp");
+        boolean done = false;
+        try {
+            try (OutputStream out = new BufferedOutputStream(Files.newOutputStream(f), 1 << 17)) {
+                client.backup(password, move, out);
+            }
+            done = true;
+            return f;
+        } finally {
+            if (!done) {
+                Files.deleteIfExists(f);
+            }
+        }
+    }
+
+    /** Keeps an uploaded backup until {@link #restore}. */
+    synchronized void takeBackup(InputStream in) throws IOException {
+        if (client.status().initialized()) {
+            throw new ClientException(ClientException.Reason.ALREADY_SET_UP, "a store exists already");
+        }
+        Path f = dataDir.resolve(UPLOADED);
+        boolean done = false;
+        try {
+            Files.copy(in, f, StandardCopyOption.REPLACE_EXISTING);
+            PrivateFile.restrict(f);
+            done = true;
+        } finally {
+            if (!done) {
+                Files.deleteIfExists(f);
+            }
+        }
+    }
+
+    synchronized void restore(byte[] password) throws IOException {
+        Path f = dataDir.resolve(UPLOADED);
+        if (!Files.exists(f)) {
+            throw new ApiException(400, "no file was sent");
+        }
+        boolean keep = false;
+        try (InputStream in = new BufferedInputStream(Files.newInputStream(f), 1 << 17)) {
+            client.restore(password, in);
+        } catch (ClientException e) {
+            keep = e.reason() == ClientException.Reason.WRONG_PASSWORD; // the user can try again
+            throw e;
+        } finally {
+            if (!keep) {
+                Files.deleteIfExists(f);
+            }
+        }
+        // they were sealed for the store the backup was made of
+        client.setDocument(APP_PASSWORDS, null);
+        // the one draft of the Android app, which the page would not show
+        if (client.document(ANDROID_DRAFT) instanceof Map<?, ?> d) {
+            client.saveDraft(androidDraft(d));
+            client.setDocument(ANDROID_DRAFT, null);
+        }
+    }
+
+    private static final String ANDROID_DRAFT = "draft";
+
+    private static Draft androidDraft(Map<?, ?> d) {
+        Function<String, String> text = k -> d.get(k) instanceof String s ? s : "";
+        boolean signed = !Boolean.FALSE.equals(d.get("signed"));
+        TegamiClient.Answered answers = d.get("answers") instanceof List<?> l && l.size() == 2
+                ? new TegamiClient.Answered(String.valueOf(l.get(0)), String.valueOf(l.get(1))) : null;
+        return new Draft(null, 0, signed ? text.apply("from") : null, signed, text.apply("to"), text.apply("cc"),
+                text.apply("bcc"), text.apply("subject"), text.apply("text"), answers);
     }
 
     // ---- mail programs (spec 11)

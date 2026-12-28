@@ -184,6 +184,17 @@ public final class Identity {
         keys.add(newKey(config, Math.max(now, newestKey().from() + 1), random));
     }
 
+    /**
+     * Makes a new encryption key, to be published at once. For a store that
+     * comes from a backup: the published bundle may be of a key that was made
+     * after it and is lost, and nodes give up a bundle only for one with a later
+     * {@code FROM}.
+     */
+    void renew(MailConfig config, long now, SecureRandom random) {
+        keys.add(newKey(config, Math.max(now, newestKey().from() + 1), random));
+        published = 0;
+    }
+
     int powBefore() {
         return powBefore;
     }

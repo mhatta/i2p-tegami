@@ -73,6 +73,7 @@ public final class Labels {
     public static final String STORE_INDEX = "tegami/store-index/v1";
     /** File version 1, read only to convert it. */
     public static final String STORE_V1 = "tegami/store/v1";
+    public static final String BACKUP = "tegami/backup/v1";
 
     /** Context labels of the composite signature (spec 5.3, appendix B). */
     public static final String CTX_BUNDLE = "bundle";

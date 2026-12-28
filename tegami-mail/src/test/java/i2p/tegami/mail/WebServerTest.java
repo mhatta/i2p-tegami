@@ -50,11 +50,23 @@ class WebServerTest {
     final List<Object[]> seen = Collections.synchronizedList(new ArrayList<>());
     final CountDownLatch quit = new CountDownLatch(1);
     WebServer web;
+    private java.nio.file.Path made;
+    private int uploaded = -1;
 
     @BeforeEach
     void start() throws IOException {
         web = new WebServer(0, r -> {
             seen.add(r);
+            if (r[1].equals("/backup")) {
+                return new Object[] {200, "application/octet-stream", made, "x.tgbk"};
+            }
+            if (r[3] instanceof java.io.InputStream in) {
+                try {
+                    uploaded = in.readAllBytes().length;
+                } catch (IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                }
+            }
             return new Object[] {200, "application/octet-stream", "secret".getBytes(StandardCharsets.UTF_8),
                 r[1].equals("/attachment") ? "日本 \"x\".txt" : null};
         }, "engine-token", new Door(System::currentTimeMillis), quit::countDown);
@@ -118,6 +130,25 @@ class WebServerTest {
             assertEquals(404, request("GET", p, null).status(), p);
         }
         assertEquals(405, request("POST", "/", "{}", JSON).status());
+    }
+
+    @Test
+    void filesOfAnyLengthGoThrough() throws IOException {
+        String token = enter();
+        made = java.nio.file.Files.createTempFile("backup", ".tmp");
+        java.nio.file.Files.writeString(made, "x".repeat(300_000));
+        Answer a = request("POST", "/api/backup", "{}", JSON, token);
+        assertEquals("x".repeat(300_000), a.body());
+        assertTrue(a.head().contains("filename=\"x.tgbk\""), a.head());
+        assertTrue(java.nio.file.Files.notExists(made), "deleted once it is sent");
+
+        String bytes = "Content-Type: application/octet-stream";
+        assertEquals(403, request("POST", "/api/restore/file", "x", bytes).status());
+        assertEquals(415, request("POST", "/api/restore/file", "{}", JSON, token).status());
+        assertEquals(415, request("POST", "/api/restore", "x", bytes, token).status());
+        assertEquals(-1, uploaded);
+        assertEquals(200, request("POST", "/api/restore/file", "x".repeat(300_000), bytes, token).status());
+        assertEquals(300_000, uploaded);
     }
 
     @Test
