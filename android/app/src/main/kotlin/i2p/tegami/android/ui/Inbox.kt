@@ -22,6 +22,7 @@ package i2p.tegami.android.ui
 import android.Manifest
 import android.os.Build
 import android.text.format.DateUtils
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.compose.foundation.BorderStroke
@@ -30,6 +31,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -38,6 +40,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -46,6 +49,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -53,6 +57,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,6 +73,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import i2p.tegami.android.Mail
@@ -84,12 +90,18 @@ fun InboxScreen(model: MainViewModel, s: Status) {
     TabScreen(
         model,
         R.string.inbox,
-        actions = { IdentityMenu(model) },
+        actions = {
+            if (model.search == null && !model.mails.isNullOrEmpty()) {
+                IconButton({ model.search("") }) { Icon(painterResource(R.drawable.ic_search), stringResource(R.string.search)) }
+            }
+            IdentityMenu(model)
+        },
         button = {
-            MainAction(if (model.draft == null) R.string.write else R.string.write_on, R.drawable.ic_write) { model.write() }
+            if (!s.movedAway) MainAction(if (model.draft == null) R.string.write else R.string.write_on, R.drawable.ic_write) { model.write() }
         },
     ) {
-        StatusLine(model, s)
+        if (s.movedAway) MovedAway(model) else StatusLine(model, s)
+        model.search?.let { SearchField(model, it) }
         if (model.addressesChanged) {
             AddressesChanged(model)
         }
@@ -99,6 +111,8 @@ fun InboxScreen(model: MainViewModel, s: Status) {
         val mails = model.mails
         when {
             mails == null -> Waiting()
+            mails.isEmpty() && !model.search.isNullOrBlank() ->
+                Empty(stringResource(R.string.search_none), stringResource(R.string.search_none_text))
             mails.isEmpty() -> Empty(stringResource(R.string.inbox_empty), stringResource(R.string.inbox_empty_text)) {
                 OutlinedButton({ model.go(Place.Address) }) { Text(stringResource(R.string.address_title)) }
             }
@@ -107,6 +121,48 @@ fun InboxScreen(model: MainViewModel, s: Status) {
                 items(mails, { it.summary.id() }) { m -> Row(m) { model.go(Place.Message(m.summary.id())) } }
             }
         }
+    }
+}
+
+@Composable
+private fun SearchField(model: MainViewModel, words: String) {
+    BackHandler { model.search(null) }
+    OutlinedTextField(
+        words, { model.search(it) },
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        label = { Text(stringResource(R.string.search)) },
+        singleLine = true,
+        trailingIcon = {
+            IconButton({ model.search(null) }) { Icon(painterResource(R.drawable.ic_close), stringResource(R.string.search_close)) }
+        },
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+    )
+}
+
+/** The mail is used on another device now. */
+@Composable
+private fun MovedAway(model: MainViewModel) {
+    var asking by rememberSaveable { mutableStateOf(false) }
+    Surface(
+        Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        MaterialTheme.shapes.medium,
+        MaterialTheme.colorScheme.tertiaryContainer,
+    ) {
+        Column(Modifier.fillMaxWidth().padding(start = 16.dp, top = 14.dp, end = 8.dp, bottom = 4.dp)) {
+            Text(stringResource(R.string.moved_title), fontWeight = FontWeight.Bold)
+            Text(stringResource(R.string.moved_text), Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodyMedium)
+            FlowRow(Modifier.align(Alignment.End)) {
+                TextButton({ model.go(Place.Backup) }) { Text(stringResource(R.string.moved_again)) }
+                TextButton({ asking = true }, enabled = !model.working) { Text(stringResource(R.string.moved_undo)) }
+            }
+        }
+    }
+    if (asking) {
+        Ask(
+            stringResource(R.string.moved_undo_title), stringResource(R.string.moved_undo_text),
+            stringResource(R.string.moved_undo), stringResource(R.string.cancel),
+            { asking = false; model.useHereAgain() }, { asking = false },
+        )
     }
 }
 

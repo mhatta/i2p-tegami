@@ -205,6 +205,11 @@ internal fun RouterAddressDialog(model: MainViewModel, close: () -> Unit) {
 
 @Composable
 fun PasswordScreen(model: MainViewModel) {
+    var restoring by rememberSaveable { mutableStateOf(false) }
+    if (restoring) {
+        RestoreScreen(model) { restoring = false }
+        return
+    }
     // not saveable: a password does not go into the state the system keeps
     var one by remember { mutableStateOf("") }
     var two by remember { mutableStateOf("") }
@@ -239,6 +244,9 @@ fun PasswordScreen(model: MainViewModel) {
         )
         TextButton({ without = true }, Modifier.fillMaxWidth(), enabled = !model.working) {
             Text(stringResource(R.string.password_none))
+        }
+        TextButton({ model.problem = null; restoring = true }, Modifier.fillMaxWidth(), enabled = !model.working) {
+            Text(stringResource(R.string.restore))
         }
     }
     if (without) {

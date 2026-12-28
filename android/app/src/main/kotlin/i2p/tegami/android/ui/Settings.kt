@@ -127,6 +127,7 @@ fun SettingsScreen(model: MainViewModel, s: Status) {
                 if (s.password) null else stringResource(R.string.set_password_first_note),
             ) { model.go(Place.Password) }
             KeepSent(model, c.store.keepSentContent, free)
+            LinkRow(stringResource(R.string.backup), stringResource(R.string.backup_note)) { model.go(Place.Backup) }
             Line()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 LinkRow(stringResource(R.string.set_language), stringResource(R.string.set_language_note)) {

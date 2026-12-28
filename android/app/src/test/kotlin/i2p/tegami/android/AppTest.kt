@@ -336,6 +336,73 @@ class AppTest {
     }
 
     @Test
+    fun searchingAndMovingAway() {
+        val r = ready()
+        val f = r.friend
+        f.send(r.hayashi, r.me, "一通目", "金曜でどうでしょう。", listOf(), true)
+        f.send(r.hayashi, r.me, "二通目", "図書館で会いましょう。", listOf(), true)
+        assertTrue(scheduler.runUntil({ !f.sending() }, 7_200_000))
+        app.check()
+        assertTrue(scheduler.runUntil({ !app.checking() }, 7_200_000))
+        val model = show(r.host)
+        see("一通目")
+        ui.onNodeWithContentDescription(text(R.string.search)).performClick()
+        settle()
+        typeInto(R.string.search, "図書館")
+        ui.waitUntil(20_000) {
+            ui.mainClock.advanceTimeBy(500)
+            model.mails?.map { it.summary.subject() } == listOf("二通目")
+        }
+        picture("47-search")
+        ui.onNodeWithContentDescription(text(R.string.search_close)).performClick()
+        see("一通目")
+
+        tab(R.string.settings)
+        ui.onNodeWithText(text(R.string.backup)).performScrollTo().performClick()
+        settle()
+        see(text(R.string.backup_text))
+        picture("48-backup")
+        // the picker belongs to the system; what it leads to is this
+        val out = java.io.ByteArrayOutputStream()
+        model.backup("correct horse", true, context.cacheDir, { out }, {}, { model.back() })
+        settle()
+        assertTrue(app.status().movedAway)
+        assertEquals("TGbk", String(out.toByteArray(), 0, 4))
+        tab(R.string.inbox)
+        see(text(R.string.moved_title))
+        see("一通目")
+        picture("49-moved")
+        tap(R.string.moved_undo)
+        ui.onAllNodesWithText(text(R.string.moved_undo)).onLast().performClick()
+        settle()
+        assertFalse(app.status().movedAway)
+    }
+
+    @Test
+    fun startingFromABackup() {
+        val host = host()
+        app.startNode(net.addNode())
+        host.routerDone = true
+        val f = makeFriend()
+        val address = f.createIdentity("林 拓也").address().toString()
+        f.saveDraft(i2p.tegami.client.Draft(null, 0, address, true, "", "", "", "書きかけ", "x", null))
+        val out = java.io.ByteArrayOutputStream()
+        f.backup("battery staple".toByteArray(), true, out)
+        val model = show(host)
+        see(text(R.string.password_title))
+        tap(R.string.restore)
+        see(text(R.string.restore_text))
+        picture("50-restore")
+        model.restore("not this one") { out.toByteArray().inputStream() }
+        settle()
+        see(text(R.string.error_password_wrong))
+        model.restore("battery staple") { out.toByteArray().inputStream() }
+        see(text(R.string.write_on))
+        assertEquals(address, model.current)
+        assertEquals("書きかけ", model.draft!!.subject)
+    }
+
+    @Test
     fun whatStrangersHaveToDo() {
         val r = ready()
         val model = show(r.host)

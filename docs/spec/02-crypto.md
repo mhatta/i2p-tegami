@@ -64,4 +64,4 @@ shows as a failure of the tag.
 | `tegami/mbx/pub/v1`, `tegami/mbx/pair/v1` | mailboxes ([5.3](05-data-packets.md#53-mailboxes)) |
 | `tegami/pow/v1`, `tegami/email-pow/v1`, `tegami/bundle-pow/v1` | proof of work ([5.5](05-data-packets.md#55-proof-of-work)) |
 | `tegami/relay/v1`, `tegami/ret/v1`, `tegami/ret-layer/v1` | relays ([7](07-relays.md)) |
-| `tegami/store/v2`, `tegami/store-name/v1`, `tegami/store-index/v1`, `tegami/reserve/v2` | local storage ([A](a-local-storage.md)) |
+| `tegami/store/v2`, `tegami/store-name/v1`, `tegami/store-index/v1`, `tegami/backup/v1`, `tegami/reserve/v2` | local storage ([A](a-local-storage.md)) |

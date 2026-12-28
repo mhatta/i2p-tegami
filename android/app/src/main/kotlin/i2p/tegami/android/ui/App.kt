@@ -73,6 +73,7 @@ fun App(model: MainViewModel) {
                     Place.Privacy -> PrivacyScreen(model, s)
                     Place.Blocked -> BlockedScreen(model)
                     Place.Unwanted -> UnwantedScreen(model)
+                    Place.Backup -> BackupScreen(model, s)
                     Place.Address -> AddressScreen(model)
                     Place.NewIdentity -> NewIdentityScreen(model, back = { model.back() })
                     Place.RenameAddress -> RenameAddressScreen(model)
@@ -111,6 +112,9 @@ fun text(p: Problem): String = when (p) {
         Reason.TOO_LARGE -> stringResource(R.string.error_large, p.detail)
         Reason.TOO_LARGE_FIRST_MAIL -> stringResource(R.string.error_large_first, p.detail)
         Reason.CONTENT_NOT_KEPT -> stringResource(R.string.error_not_kept)
+        Reason.BAD_BACKUP -> stringResource(R.string.error_backup)
+        Reason.NEWER_BACKUP -> stringResource(R.string.error_backup_newer)
+        Reason.MOVED_AWAY -> stringResource(R.string.error_moved)
         Reason.NO_SUCH_MESSAGE -> stringResource(R.string.error_no_message)
         else -> stringResource(R.string.error_other, p.reason.name)
     }

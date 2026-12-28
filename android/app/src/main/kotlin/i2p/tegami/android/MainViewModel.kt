@@ -40,11 +40,13 @@ import i2p.tegami.client.Settings
 import i2p.tegami.client.Status
 import i2p.tegami.client.TegamiClient
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -125,6 +127,7 @@ sealed interface Place {
     data object Privacy : Place
     data object Blocked : Place
     data object Unwanted : Place
+    data object Backup : Place
     data object Address : Place
     data object NewIdentity : Place
     data object RenameAddress : Place
@@ -259,6 +262,9 @@ class MainViewModel(
         private set
     var mails by mutableStateOf<List<Mail>?>(null)
         private set
+    /** The words that must be in the [mails] shown; null while the user does not search. */
+    var search by mutableStateOf<String?>(null)
+        private set
     var open by mutableStateOf<OpenMail?>(null)
         private set
 
@@ -373,6 +379,8 @@ class MainViewModel(
     private fun forget() {
         identities = null
         mails = null
+        search = null
+        found = null
         open = null
         attachment = null
         AttachmentProvider.takeBack()
@@ -414,7 +422,7 @@ class MainViewModel(
                 val known = contacts + entries(ids)
                 Read(
                     ids, address, contacts, client.blocked(),
-                    address?.let { a -> client.messages(a).map { Mail(it, Sender.of(it.from(), it.signer(), known)) } }.orEmpty(),
+                    address?.let { a -> messages(a).map { Mail(it, Sender.of(it.from(), it.signer(), known)) } }.orEmpty(),
                     if (at == Place.Sent || at is Place.SentMessage) {
                         client.sent().map { m -> Outgoing(m, names(m.recipients.map { it.address }, known)) }
                     } else {
@@ -452,6 +460,39 @@ class MainViewModel(
             }
         } catch (e: IOException) {
             problem = Problem.Failed(e.message ?: e.toString())
+        }
+    }
+
+    /** What a search found, and in which mail: looking through all of it again at every refresh would take too long. */
+    private class Found(val words: String, val address: String, val among: List<String>, val ids: Set<String>)
+
+    @Volatile
+    private var found: Found? = null
+
+    private fun messages(address: String): List<MessageSummary> {
+        val all = client.messages(address)
+        val words = search?.takeIf { it.isNotBlank() } ?: return all
+        val among = all.map { it.id() }
+        var f = found
+        if (f == null || f.words != words || f.address != address || f.among != among) {
+            f = Found(words, address, among, client.search(address, words).map { it.id() }.toSet())
+            found = f
+        }
+        return all.filter { it.id() in f.ids }
+    }
+
+    private var searching: Job? = null
+
+    /** Shows the mail in which these words are, a moment after the last key; or all of it, for null. */
+    fun search(words: String?) {
+        search = words
+        touch()
+        searching?.cancel()
+        searching = viewModelScope.launch {
+            delay(300)
+            if (status?.unlocked == true) {
+                reload()
+            }
         }
     }
 
@@ -541,6 +582,67 @@ class MainViewModel(
             key.fill(0)
         }
         client.setAutoLockMinutes(0) // there is nothing to unlock it with
+    }
+
+    // ---- backups, and moving to another device
+
+    /** Goes on with [then] if a file could be made with this password; one for the file if the store has none. */
+    fun checkBackupPassword(password: String, then: () -> Unit) = act(after = then) {
+        wiping(password) {
+            client.checkPassword(it)
+            if (it.size < 8) {
+                throw ClientException(ClientException.Reason.PASSWORD_TOO_SHORT, "too short")
+            }
+        }
+    }
+
+    /**
+     * Writes everything to a file; with [move], mail is used on another device
+     * from then on. The file is made in [cache] first: where the user wants it
+     * may be slow, and nothing else can use the store meanwhile.
+     *
+     * @param to where the user wants it
+     * @param remove removes what is there, if it did not become a backup
+     */
+    fun backup(password: String, move: Boolean, cache: File, to: () -> OutputStream?, remove: () -> Unit, saved: () -> Unit) = act(after = saved) {
+        saveDraft()
+        val before = client.status().movedAway
+        val made = File.createTempFile("backup", null, cache)
+        var done = false
+        try {
+            made.outputStream().buffered().use { out -> wiping(password) { client.backup(it, move, out) } }
+            (to() ?: throw IOException("the file cannot be written")).use { out -> made.inputStream().use { it.copyTo(out) } }
+            done = true
+        } finally {
+            made.delete()
+            if (!done) {
+                runCatching(remove)
+                if (move && !before && client.status().movedAway) {
+                    client.useHereAgain()
+                }
+            }
+        }
+    }
+
+    fun useHereAgain() = act { client.useHereAgain() }
+
+    /** Makes the store of a backup, whose password it has then. */
+    fun restore(password: String, from: () -> InputStream?) = act {
+        (from() ?: throw IOException("the file cannot be read")).buffered().use { file ->
+            wiping(password) { client.restore(it, file) }
+        }
+        if (client.document(DRAFT) == null) {
+            // the web interface keeps several drafts; this app shows one
+            client.drafts().firstOrNull()?.let { d ->
+                val answers = d.answers()?.let { it.identity() to it.msid() }
+                val from = d.from() ?: client.identities().firstOrNull()?.address()?.toString().orEmpty()
+                client.setDocument(
+                    DRAFT,
+                    Draft(from, d.to(), d.subject(), d.text(), d.signed(), cc = d.cc(), bcc = d.bcc(), answers = answers).toDocument(),
+                )
+                client.deleteDraft(d.id())
+            }
+        }
     }
 
     fun unlock(password: String) = act { wiping(password) { client.unlock(it) } }
