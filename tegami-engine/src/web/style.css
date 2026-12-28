@@ -46,6 +46,9 @@ button:disabled { opacity: .5; cursor: default; }
 @keyframes flash { from { background: var(--accent); color: var(--accent-fg); } }
 button.flash { animation: flash .6s ease-out; }
 .bar { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; }
+.bar h2 { margin: 0; }
+.bar input[type=search] { width: 16em; margin: 0; }
+#c-saved { font-size: 13px; }
 .inline { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 16px; }
 .inline input { width: auto; flex: 1; margin: 0; }
 .inline .error { flex-basis: 100%; }

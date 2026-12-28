@@ -283,6 +283,33 @@ class EngineTest {
         assertEquals(1, list(ok(a, "GET", "/sent", null, null)).size());
     }
 
+    @Test
+    void aDraftIsGoneOnceItIsSent() throws Exception {
+        a = engine("a", "");
+        ok(a, "POST", "/setup", null, body("password", "correct horse"));
+        String alice = (String) map(ok(a, "POST", "/identities", null, body("name", "Alice"))).get("address");
+        Map<String, Object> d = map(ok(a, "POST", "/drafts", null, body("identity", alice, "signed", true, "to", "tg1",
+                "subject", "予定", "text", "x", "answers", body("identity", alice, "id", "00"))));
+        assertEquals(List.of(d), list(ok(a, "GET", "/drafts", null, null)));
+        assertEquals(body("identity", alice, "id", "00"), d.get("answers"));
+        String id = (String) d.get("id");
+        assertEquals("tg1", d.get("to"));
+        Object[] r = call(a, "POST", "/send", null, body("identity", alice, "to", "tg1", "text", "x", "draft", id), true);
+        assertEquals(400, r[0]);
+        assertEquals("BAD_ADDRESS", map(r[1]).get("reason"));
+        assertEquals(1, list(ok(a, "GET", "/drafts", null, null)).size(), "not sent, so it stays");
+        ok(a, "POST", "/send", null, body("identity", alice, "to", alice, "text", "x", "subject", "予定", "draft", id));
+        assertEquals(List.of(), list(ok(a, "GET", "/drafts", null, null)));
+        assertEquals(1, list(ok(a, "POST", "/sent/search", null, body("words", "予"))).size());
+        assertEquals(0, list(ok(a, "POST", "/sent/search", null, body("words", "予 y"))).size());
+        assertEquals(0, list(ok(a, "POST", "/messages/search", null, body("identity", alice, "words", "予"))).size());
+        assertEquals(400, call(a, "POST", "/sent/search", null, body("words", "x".repeat(201)), true)[0]);
+        d = map(ok(a, "POST", "/drafts", null, body("text", "y")));
+        ok(a, "POST", "/drafts/delete", null, body("id", d.get("id")));
+        ok(a, "POST", "/lock", null, body());
+        assertEquals(423, call(a, "POST", "/drafts", null, body("text", "y"), true)[0]);
+    }
+
     /** Too large for the mailbox: refused at once, with a reason, and nothing recorded. */
     @Test
     void tooLargeIsRefusedAtOnce() throws Exception {

@@ -42,6 +42,7 @@ import i2p.tegami.crypto.DecryptionException;
  * sent/ID       one sent mail: from, subject, time, signed, message (Base64), and recipients:
  *               for each address, kind, status, due, error and what came of it
  * outbox        ["ID", ...]   sent mail of which copies are still to be sent
+ * drafts/ID     mail being written: saved, from, signed, to, cc, bcc, subject, text, answers [address, ID]
  * settings      keepSentContent, autoLockMinutes, relays, delayDeletions, confirmDelivery,
  *               newAddressesSeen, blocked (addresses whose mail is dropped),
  *               noAnonymous (own addresses that take no anonymous mail)
@@ -52,6 +53,7 @@ final class Folders {
     static final String SEEN = "seen";
     static final String SENT = "sent";
     static final String OUTBOX = "outbox";
+    static final String DRAFTS = "drafts";
     static final String SETTINGS = "settings";
 
     private final LocalStore store;
@@ -158,7 +160,7 @@ final class Folders {
     }
 
     private static String own(String name) {
-        if (name.contains("/") || Set.of(CONTACTS, SEEN, SENT, OUTBOX, SETTINGS, "state").contains(name)) {
+        if (name.contains("/") || Set.of(CONTACTS, SEEN, SENT, OUTBOX, DRAFTS, SETTINGS, "state").contains(name)) {
             throw new IllegalArgumentException("not a name for an application's document: " + name);
         }
         return name;
@@ -216,6 +218,52 @@ final class Folders {
         if (seen ? s.add(key) : s.remove(key)) {
             write(SEEN, new ArrayList<>(s));
         }
+    }
+
+    // ---- drafts
+
+    synchronized List<Draft> drafts() throws IOException {
+        List<Draft> out = new ArrayList<>();
+        for (String n : store.list(DRAFTS)) {
+            if (read(n, null) instanceof Map<?, ?> m) {
+                out.add(draft(n.substring(DRAFTS.length() + 1), m));
+            }
+        }
+        return out;
+    }
+
+    private Draft draft(String id, Map<?, ?> m) {
+        TegamiClient.Answered answers = m.get("answers") instanceof List<?> l && l.size() == 2
+                ? new TegamiClient.Answered((String) l.get(0), (String) l.get(1)) : null;
+        return new Draft(id, m.get("saved") instanceof Number n ? n.longValue() : 0, (String) m.get("from"),
+                Boolean.TRUE.equals(m.get("signed")), text(m, "to"), text(m, "cc"), text(m, "bcc"), text(m, "subject"),
+                text(m, "text"), answers);
+    }
+
+    private static String text(Map<?, ?> m, String key) {
+        return m.get(key) instanceof String s ? s : "";
+    }
+
+    synchronized void putDraft(Draft d) throws IOException {
+        checkId(d.id());
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("saved", d.saved());
+        m.put("from", d.from());
+        m.put("signed", d.signed());
+        m.put("to", d.to());
+        m.put("cc", d.cc());
+        m.put("bcc", d.bcc());
+        m.put("subject", d.subject());
+        m.put("text", d.text());
+        if (d.answers() != null) {
+            m.put("answers", List.of(d.answers().identity(), d.answers().msid()));
+        }
+        write(DRAFTS + "/" + d.id(), m);
+    }
+
+    synchronized void deleteDraft(String id) throws IOException {
+        checkId(id);
+        store.delete(DRAFTS + "/" + id);
     }
 
     // ---- sent mail

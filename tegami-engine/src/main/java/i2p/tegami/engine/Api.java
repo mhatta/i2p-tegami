@@ -35,6 +35,7 @@ import java.util.logging.Logger;
 
 import i2p.tegami.client.ClientException;
 import i2p.tegami.client.ContactEntry;
+import i2p.tegami.client.Draft;
 import i2p.tegami.client.Json;
 import i2p.tegami.client.MessageSummary;
 import i2p.tegami.client.Mime;
@@ -69,12 +70,18 @@ import i2p.tegami.crypto.Address;
  * GET  /blocked   POST /blocked {address, blocked}     whose mail is dropped
  * GET  /contacts   POST /contacts {name, address}   POST /contacts/delete {address}
  * GET  /messages?identity=A            summaries, newest first
+ * POST /messages/search {identity, words}   those in which all of the words are found
  * GET  /message?identity=A&amp;id=M        headers, text, attachments
  * GET  /attachment?identity=A&amp;id=M&amp;index=N
  * POST /message/seen {identity, id, seen}   POST /message/delete {identity, id}
  * POST /check                          reads all mailboxes now
  * POST /send {identity?, to, cc, bcc, subject, text, signed, attachments: [{name, type, data}],
- *     answers: {identity, id}}        to, cc and bcc: an address or a list of them
+ *     answers: {identity, id}, draft}  to, cc and bcc: an address or a list of them; draft: the ID of
+ *     the one that is done with then
+ * GET  /drafts                         mail being written, the last saved first
+ * POST /drafts {id?, identity?, signed, to, cc, bcc, subject, text, answers}   keeps one, and says its ID
+ * POST /drafts/delete {id}
+ * POST /sent/search {words}
  * GET  /sent   GET /sent/message?id=S   POST /sent/retry {id}   POST /sent/delete {id}
  * GET  /sent/attachment?id=S&amp;index=N
  * GET  /mailservers                    SMTP and IMAP ports, certificate fingerprint, error
@@ -225,6 +232,14 @@ final class Api {
                     }
                     result = l;
                 }
+                case "POST /messages/search" -> {
+                    Map<String, Object> j = json(body);
+                    List<Object> l = new ArrayList<>();
+                    for (MessageSummary m : client.search(str(j, "identity", true), words(j))) {
+                        l.add(summary(m));
+                    }
+                    result = l;
+                }
                 case "GET /message" -> result = message(client.message(need(q, "identity"), need(q, "id")),
                         need(q, "id"));
                 case "GET /attachment" -> {
@@ -245,7 +260,33 @@ final class Api {
                     client.check();
                     result = Map.of("ok", true);
                 }
-                case "POST /send" -> result = Map.of("id", send(json(body)));
+                case "POST /send" -> {
+                    Map<String, Object> j = json(body);
+                    String draft = str(j, "draft", false);
+                    result = Map.of("id", send(j));
+                    if (draft != null) {
+                        client.deleteDraft(draft);
+                    }
+                }
+                case "GET /drafts" -> {
+                    List<Object> l = new ArrayList<>();
+                    for (Draft d : client.drafts()) {
+                        l.add(draft(d));
+                    }
+                    result = l;
+                }
+                case "POST /drafts" -> result = draft(client.saveDraft(draft(json(body))));
+                case "POST /drafts/delete" -> {
+                    client.deleteDraft(str(json(body), "id", true));
+                    result = Map.of("ok", true);
+                }
+                case "POST /sent/search" -> {
+                    List<Object> l = new ArrayList<>();
+                    for (SentMail m : client.searchSent(words(json(body)))) {
+                        l.add(sent(m));
+                    }
+                    result = l;
+                }
                 case "GET /sent" -> {
                     List<Object> l = new ArrayList<>();
                     for (SentMail m : client.sent()) {
@@ -332,15 +373,49 @@ final class Api {
                         m.get("type") == null ? null : String.valueOf(m.get("type")), data));
             }
         }
-        String subject = str(j, "subject", false);
-        String text = str(j, "text", false);
-        TegamiClient.Answered answers = null;
-        if (j.get("answers") instanceof Map<?, ?> m) {
-            answers = new TegamiClient.Answered(String.valueOf(m.get("identity")), String.valueOf(m.get("id")));
-        }
         Recipients to = new Recipients(addresses(j, "to"), addresses(j, "cc"), addresses(j, "bcc"));
-        return client.send(from, to, subject == null ? "" : subject, text == null ? "" : text, atts,
-                Boolean.TRUE.equals(j.get("signed")), answers);
+        return client.send(from, to, text(j, "subject"), text(j, "text"), atts,
+                Boolean.TRUE.equals(j.get("signed")), answers(j));
+    }
+
+    private static TegamiClient.Answered answers(Map<String, Object> j) {
+        return j.get("answers") instanceof Map<?, ?> m
+                ? new TegamiClient.Answered(String.valueOf(m.get("identity")), String.valueOf(m.get("id"))) : null;
+    }
+
+    private static Draft draft(Map<String, Object> j) {
+        return new Draft(str(j, "id", false), 0, text(j, "identity").isEmpty() ? null : text(j, "identity"),
+                Boolean.TRUE.equals(j.get("signed")), text(j, "to"), text(j, "cc"), text(j, "bcc"), text(j, "subject"),
+                text(j, "text"), answers(j));
+    }
+
+    private static Map<String, Object> draft(Draft d) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", d.id());
+        m.put("saved", d.saved());
+        m.put("identity", d.from());
+        m.put("signed", d.signed());
+        m.put("to", d.to());
+        m.put("cc", d.cc());
+        m.put("bcc", d.bcc());
+        m.put("subject", d.subject());
+        m.put("text", d.text());
+        m.put("answers", d.answers() == null ? null
+                : Map.of("identity", d.answers().identity(), "id", d.answers().msid()));
+        return m;
+    }
+
+    private static String text(Map<String, Object> j, String key) {
+        String s = str(j, key, false);
+        return s == null ? "" : s;
+    }
+
+    private static String words(Map<String, Object> j) {
+        String w = str(j, "words", true);
+        if (w.length() > 200) {
+            throw new ApiException(400, "too many words");
+        }
+        return w;
     }
 
     /** One address, or a list of them, or none. */

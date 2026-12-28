@@ -236,5 +236,16 @@
   "failure.not-stored": "the network did not take it",
   "failure.work": "it asks for more work than this version does",
   "failure.interrupted": "interrupted",
-  "failure.old-address": "an address of the old form"
+  "failure.old-address": "an address of the old form",
+  "nav.drafts": "Drafts",
+  "drafts.saved": "Saved",
+  "drafts.empty": "No drafts.",
+  "write.draft-text": "What you write is saved as a draft by itself, but for attachments: add those just before you send.",
+  "write.saved": "Saved {when}",
+  "write.not-saved": "Not saved: {error}",
+  "write.close": "Close",
+  "write.discard": "Discard",
+  "write.discard-ask": "Discard this draft? It cannot be brought back.",
+  "search": "Search",
+  "search.none": "Nothing found."
 }

@@ -229,5 +229,16 @@
   "failure.not-stored": "ネットワークに保存できませんでした",
   "failure.work": "この版で行える以上の計算を求めています",
   "failure.interrupted": "中断されました",
-  "failure.old-address": "古い形式のアドレスです"
+  "failure.old-address": "古い形式のアドレスです",
+  "nav.drafts": "下書き",
+  "drafts.saved": "保存日時",
+  "drafts.empty": "下書きはありません。",
+  "write.draft-text": "書いた内容は自動で下書きに保存されます。ただし、添付ファイルは保存されないので、送る直前に付けてください。",
+  "write.saved": "保存しました（{when}）",
+  "write.not-saved": "保存できませんでした：{error}",
+  "write.close": "閉じる",
+  "write.discard": "破棄",
+  "write.discard-ask": "この下書きを破棄しますか？ 元には戻せません。",
+  "search": "検索",
+  "search.none": "見つかりませんでした。"
 }

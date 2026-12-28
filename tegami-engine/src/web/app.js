@@ -8,7 +8,9 @@ const $ = (id) => document.getElementById(id);
 /** About what fits in MAX_FRAGMENTS (3000) fragments once Base64-encoded and compressed. */
 const MAX_ATTACHMENTS = 18 * 1024 * 1024;
 const state = { token: null, status: null, identities: [], identity: null, contacts: [], blocked: [], current: null,
-  /** The message that the mail being written answers. */ answers: null };
+  /** The message that the mail being written answers. */ answers: null,
+  /** The draft of the mail being written: its ID once it is saved, and how often it was changed, and was as saved. */
+  draft: null };
 
 // ---- API
 
@@ -142,13 +144,20 @@ function screen(id) {
 
 /**
  * Takes what was read from the store off the page, not only out of sight, when it is locked or closed. A mail
- * being written stays: the lock can come while someone is writing.
+ * being written stays if it could not be saved: the lock can come while someone is writing.
  */
 function wipe() {
+  if (!unsaved()) {
+    state.draft = null;
+    $('compose-form').reset();
+  } else {
+    state.draft.from = writtenFrom();
+  }
+  $('inbox-search').value = $('sent-search').value = '';
   state.current = null;
   state.contacts = [];
   state.identities = [];
-  for (const i of ['m-subject', 'm-from', 'm-signer', 'm-to', 'm-cc', 'm-bcc', 'm-date', 'm-atts', 'm-text', 'm-poses', 'inbox-rows', 'sent-rows',
+  for (const i of ['m-subject', 'm-from', 'm-signer', 'm-to', 'm-cc', 'm-bcc', 'm-date', 'm-atts', 'm-text', 'm-poses', 'inbox-rows', 'draft-rows', 'draft-count', 'sent-rows',
     'contact-rows', 'contact-list', 'identity-list', 'mp-rows', 'mp-user', 'mp-new-text', 'mp-new-user', 'mp-new-pw',
     'qr-name', 'qr', 'qr-address', 'unread', 'new-address-list', 'notice', 'identity', 'c-from', 'c-contact',
     'c-to-names', 'c-cc-names', 'c-bcc-names']) $(i).replaceChildren();
@@ -159,6 +168,7 @@ function wipe() {
 }
 
 function view(name) {
+  if (state.view === 'compose' && name !== 'compose') saveDraft();
   state.view = name;
   for (const v of document.querySelectorAll('.view')) v.hidden = v.id !== 'v-' + name;
   for (const a of document.querySelectorAll('.side a')) a.classList.toggle('active', a.dataset.view === name);
@@ -228,7 +238,12 @@ async function openApp() {
   await loadIdentities();
   await loadContacts();
   await showNewAddresses();
-  if (state.identities.length === 0) {
+  await loadDrafts();
+  if (unsaved()) { // it was locked while this was being written
+    $('c-from').value = state.draft.from;
+    view('compose');
+    saveDraft();
+  } else if (state.identities.length === 0) {
     view('identities');
     renderIdentities();
     notice(t('identities.first'));
@@ -464,15 +479,24 @@ function renderContacts() {
 
 // ---- inbox and messages
 
+/** The last search or list asked for: an answer that comes after it is too old to show. */
+let asked = 0;
+
 async function showInbox(background) {
-  view('inbox');
+  if (!background) view('inbox');
   if (!state.identity) return;
+  const words = $('inbox-search').value.trim();
+  const turn = ++asked;
   // a refresh by the page itself says so, and does not keep the store from locking when idle
-  const list = await api('GET', '/messages' + q(background
-    ? { identity: state.identity, background: 1 } : { identity: state.identity }));
-  const unread = list.filter((m) => !m.seen).length;
-  $('unread').textContent = unread ? '(' + unread + ')' : '';
+  const list = words ? await api('POST', '/messages/search' + (background ? '?background=1' : ''), { identity: state.identity, words })
+    : await api('GET', '/messages' + q(background ? { identity: state.identity, background: 1 } : { identity: state.identity }));
+  if (turn !== asked) return;
+  if (!words) {
+    const unread = list.filter((m) => !m.seen).length;
+    $('unread').textContent = unread ? '(' + unread + ')' : '';
+  }
   $('inbox-empty').hidden = list.length > 0;
+  $('inbox-empty').textContent = t(words ? 'search.none' : 'inbox.empty');
   $('inbox-rows').replaceChildren(...list.map((m) => {
     // only the signature says who sent it: the From header is whatever the sender wrote
     const from = m.signer ? (nameOf(m.signer) || t('inbox.unknown', { address: short(m.signer) })) : t('anonymous');
@@ -708,8 +732,12 @@ async function download(path, name) {
 
 async function showSent() {
   view('sent');
-  const list = await api('GET', '/sent');
+  const words = $('sent-search').value.trim();
+  const turn = ++asked;
+  const list = words ? await api('POST', '/sent/search', { words }) : await api('GET', '/sent');
+  if (turn !== asked) return;
   $('sent-empty').hidden = list.length > 0;
+  $('sent-empty').textContent = t(words ? 'search.none' : 'sent.empty');
   $('sent-rows').replaceChildren(...list.map((s) => el('tr', { class: 'click', onclick: (e) => {
     if (e.target.closest('button')) return;
     openSent(s.id);
@@ -746,21 +774,122 @@ function deleteQuestion(s) {
 
 // ---- compose
 
-function compose(prefill, answers) {
+/** Opens the form, empty or with what is given; or with a draft. */
+function compose(prefill, answers, draft) {
+  saveDraft(); // of what is there
   const f = $('compose-form');
   f.reset();
+  state.draft = { id: draft ? draft.id : null, changed: 0, saved: 0, from: '', saving: Promise.resolve() };
+  $('c-saved').textContent = '';
   state.answers = answers || null;
   field = 'to';
   showError(f);
   $('c-from').value = state.identity || '';
   $('c-signed').checked = !!state.identity;
   $('c-signed').disabled = !state.identity;
+  if (draft) {
+    const mine = !draft.identity || state.identities.some((i) => i.address === draft.identity);
+    $('c-from').value = mine ? draft.identity || '' : state.identity || '';
+    $('c-signed').disabled = !$('c-from').value;
+    $('c-signed').checked = draft.signed && !!$('c-from').value;
+  }
   if (prefill) {
     for (const [k, v] of Object.entries(prefill)) f.elements[k].value = v;
   }
   showCopies(!!(f.elements.cc.value || f.elements.bcc.value));
   showRecipients();
   view('compose');
+}
+
+// ---- drafts: what is written is saved by itself, a moment after the last key and when the form is left
+
+const SAVE_AFTER_MS = 1500;
+
+function unsaved() {
+  return !!state.draft && state.draft.changed !== state.draft.saved;
+}
+
+/** From whom the mail being written is to go out; the page forgets the choice when it is locked. */
+function writtenFrom() {
+  return $('c-from').options.length ? $('c-from').value : state.draft.from;
+}
+
+function draftChanged() {
+  const d = state.draft;
+  if (!d) return;
+  d.changed++;
+  clearTimeout(d.timer);
+  d.timer = setTimeout(saveDraft, SAVE_AFTER_MS);
+}
+
+/** Saves what is being written if it was changed; one after the other, or the first two would become two drafts. */
+function saveDraft() {
+  const d = state.draft;
+  if (!unsaved()) return d ? d.saving : Promise.resolve();
+  clearTimeout(d.timer);
+  const e = $('compose-form').elements;
+  const now = d.changed;
+  const mail = { identity: writtenFrom(), signed: e.signed.checked, to: e.to.value, cc: e.cc.value, bcc: e.bcc.value,
+    subject: e.subject.value, text: e.text.value, answers: state.answers };
+  const say = (text) => { if (state.draft === d) $('c-saved').textContent = text; };
+  d.saving = d.saving.then(async () => {
+    if (d.done || now <= d.saved) return;
+    if (![mail.to, mail.cc, mail.bcc, mail.subject, mail.text].some((x) => x.trim())) {
+      if (d.id) await api('POST', '/drafts/delete', { id: d.id });
+      d.id = null;
+      say('');
+    } else {
+      const r = await api('POST', '/drafts', d.id ? { ...mail, id: d.id } : mail);
+      d.id = r.id;
+      say(t('write.saved', { when: when(r.saved) }));
+    }
+    d.saved = now;
+    await loadDrafts();
+  }).catch((err) => say(t('write.not-saved', { error: err.message })));
+  return d.saving;
+}
+
+async function discardDraft() {
+  const d = state.draft;
+  if ((d.id || unsaved()) && !confirm(t('write.discard-ask'))) return;
+  d.done = true;
+  clearTimeout(d.timer);
+  await d.saving;
+  state.draft = null;
+  $('compose-form').reset();
+  if (d.id) await api('POST', '/drafts/delete', { id: d.id });
+  await loadDrafts();
+  await showInbox();
+}
+
+async function loadDrafts() {
+  state.drafts = await api('GET', '/drafts' + q({ background: 1 }));
+  $('draft-count').textContent = state.drafts.length ? '(' + state.drafts.length + ')' : '';
+}
+
+async function showDrafts() {
+  view('drafts');
+  await saveDraft();
+  await loadDrafts();
+  $('drafts-empty').hidden = state.drafts.length > 0;
+  $('draft-rows').replaceChildren(...state.drafts.map((d) => {
+    const to = [d.to, d.cc, d.bcc].join(' ').split(/[\s,;]+/).filter((a) => a)
+      .map((a) => nameOf(a.toLowerCase().replace(/@tegami$/, '')) || short(a));
+    return el('tr', { class: 'click', onclick: (e) => { if (!e.target.closest('button')) openDraft(d); } },
+      el('td', null, to.join(', ') || '—'),
+      el('td', null, d.subject || t('no-subject')),
+      el('td', null, when(d.saved)),
+      el('td', null, el('button', { class: 'danger', onclick: async () => {
+        if (!confirm(t('write.discard-ask'))) return;
+        await api('POST', '/drafts/delete', { id: d.id });
+        if (state.draft && state.draft.id === d.id) state.draft = null;
+        showDrafts();
+      } }, t('delete'))));
+  }));
+}
+
+function openDraft(d) {
+  compose({ to: d.to, cc: d.cc, bcc: d.bcc, subject: d.subject, text: d.text }, d.answers, d);
 }
 
 function showCopies(shown) {
@@ -796,6 +925,8 @@ async function send(e) {
   showError(f);
   const button = f.querySelector('button[type=submit]');
   button.disabled = true;
+  const d = state.draft;
+  clearTimeout(d.timer);
   try {
     // the engine has the last word; this only saves reading files that cannot go (m6.md, MAX_FRAGMENTS)
     let total = 0;
@@ -809,13 +940,20 @@ async function send(e) {
     }
     if (!FIELDS.some((name) => addressesIn(name).length)) throw new Error(t('write.no-recipient'));
     const identity = f.elements.identity.value || null;
+    await d.saving; // or it could be saved after it was sent
     await api('POST', '/send', {
+      ...(d.id ? { draft: d.id } : {}),
       identity, to: addressesIn('to'), cc: addressesIn('cc'), bcc: addressesIn('bcc'), answers: state.answers,
       subject: f.elements.subject.value, text: f.elements.text.value,
       signed: !!identity && f.elements.signed.checked, attachments,
     });
+    d.done = true;
+    state.draft = null;
+    f.reset();
+    await loadDrafts();
     await showSent();
   } catch (err) {
+    if (!d.done && unsaved()) draftChanged();
     showError(f, err);
   } finally {
     button.disabled = false;
@@ -862,6 +1000,7 @@ function languageChoice() {
 /** What the list at the side leads to. */
 const VIEWS = {
   inbox: () => showInbox(),
+  drafts: () => showDrafts(),
   sent: () => showSent(),
   contacts: () => { view('contacts'); renderContacts(); },
   identities: () => { view('identities'); renderIdentities(); },
@@ -894,6 +1033,7 @@ function wire() {
   });
   $('quit').addEventListener('click', async () => {
     if (!confirm(t('quit.ask'))) return;
+    await saveDraft();
     try {
       await api('POST', '/quit');
     } catch (e) {
@@ -903,6 +1043,7 @@ function wire() {
     closed('quit.title', 'quit.text');
   });
   $('lock').addEventListener('click', async () => {
+    await saveDraft();
     await api('POST', '/lock');
     state.current = null;
     screen('unlock');
@@ -913,7 +1054,15 @@ function wire() {
     await api('POST', '/identities/new/seen');
     $('new-addresses').hidden = true;
   });
-  $('c-cancel').addEventListener('click', () => showInbox());
+  $('c-close').addEventListener('click', () => showInbox());
+  $('c-discard').addEventListener('click', discardDraft);
+  $('compose-form').addEventListener('input', draftChanged);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) saveDraft(); });
+  window.addEventListener('beforeunload', (e) => { if (unsaved()) e.preventDefault(); });
+  for (const [id, show] of [['inbox-search', showInbox], ['sent-search', showSent]]) {
+    let timer;
+    $(id).addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => show(), 300); });
+  }
   $('c-from').addEventListener('change', (e) => { $('c-signed').checked = !!e.target.value; $('c-signed').disabled = !e.target.value; });
   $('compose-form').addEventListener('submit', send);
   for (const name of FIELDS) {
@@ -922,7 +1071,7 @@ function wire() {
     e.addEventListener('focus', () => { field = name; });
   }
   $('c-more').addEventListener('click', () => { showCopies(true); $('compose-form').elements.cc.focus(); });
-  $('c-contact').addEventListener('change', (e) => { addRecipient(e.target.value); e.target.value = ''; });
+  $('c-contact').addEventListener('change', (e) => { addRecipient(e.target.value); e.target.value = ''; draftChanged(); });
   $('check-btn').addEventListener('click', async () => {
     const b = $('check-btn');
     b.classList.remove('flash');

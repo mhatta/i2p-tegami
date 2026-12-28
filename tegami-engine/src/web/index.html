@@ -60,6 +60,7 @@
       <button id="check-btn" class="quiet" data-t="nav.check"></button>
       <ul>
         <li><a href="#inbox" data-view="inbox"><span data-t="nav.inbox"></span> <span id="unread"></span></a></li>
+        <li><a href="#drafts" data-view="drafts"><span data-t="nav.drafts"></span> <span id="draft-count"></span></a></li>
         <li><a href="#sent" data-view="sent" data-t="nav.sent"></a></li>
         <li><a href="#contacts" data-view="contacts" data-t="nav.contacts"></a></li>
         <li><a href="#identities" data-view="identities" data-t="nav.identities"></a></li>
@@ -76,10 +77,11 @@
       </div>
 
       <div id="v-inbox" class="view">
-        <h2 data-t="nav.inbox"></h2>
+        <div class="bar"><h2 data-t="nav.inbox"></h2><span class="spacer"></span>
+          <input type="search" id="inbox-search" data-t-placeholder="search" maxlength="200" autocomplete="off"></div>
         <table class="list"><thead><tr><th data-t="from"></th><th data-t="subject"></th><th data-t="inbox.received"></th></tr></thead>
           <tbody id="inbox-rows"></tbody></table>
-        <p id="inbox-empty" class="muted" hidden data-t="inbox.empty"></p>
+        <p id="inbox-empty" class="muted" hidden></p>
       </div>
 
       <div id="v-message" class="view" hidden>
@@ -108,11 +110,19 @@
         <pre id="m-text" class="body"></pre>
       </div>
 
+      <div id="v-drafts" class="view" hidden>
+        <h2 data-t="nav.drafts"></h2>
+        <table class="list"><thead><tr><th data-t="to"></th><th data-t="subject"></th><th data-t="drafts.saved"></th><th></th></tr></thead>
+          <tbody id="draft-rows"></tbody></table>
+        <p id="drafts-empty" class="muted" hidden data-t="drafts.empty"></p>
+      </div>
+
       <div id="v-sent" class="view" hidden>
-        <h2 data-t="nav.sent"></h2>
+        <div class="bar"><h2 data-t="nav.sent"></h2><span class="spacer"></span>
+          <input type="search" id="sent-search" data-t-placeholder="search" maxlength="200" autocomplete="off"></div>
         <table class="list"><thead><tr><th data-t="to"></th><th data-t="subject"></th><th data-t="sent.time"></th><th data-t="sent.status"></th><th></th></tr></thead>
           <tbody id="sent-rows"></tbody></table>
-        <p id="sent-empty" class="muted" hidden data-t="sent.empty"></p>
+        <p id="sent-empty" class="muted" hidden></p>
       </div>
 
       <div id="v-compose" class="view" hidden>
@@ -134,8 +144,11 @@
           <label><span data-t="subject"></span> <input name="subject" maxlength="500"></label>
           <label><span data-t="write.text"></span> <textarea name="text" rows="14"></textarea></label>
           <label><span data-t="write.attachments"></span> <input type="file" name="files" multiple></label>
+          <p class="muted" data-t="write.draft-text"></p>
           <div class="bar"><button type="submit" data-t="write.send"></button><span class="spacer"></span>
-            <button type="button" id="c-cancel" class="quiet" data-t="cancel"></button></div>
+            <span id="c-saved" class="muted"></span>
+            <button type="button" id="c-close" class="quiet" data-t="write.close"></button>
+            <button type="button" id="c-discard" class="danger" data-t="write.discard"></button></div>
           <p class="error" role="alert"></p>
         </form>
       </div>

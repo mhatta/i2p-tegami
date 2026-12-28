@@ -165,6 +165,72 @@ class TegamiClientTest {
     }
 
     @Test
+    void draftsAreKeptUntilTheyAreDone() throws Exception {
+        a = client("a");
+        refused(Reason.LOCKED, () -> a.drafts());
+        a.setup(utf8("correct horse"));
+        a.setAutoLockMinutes(0);
+        String alice = a.createIdentity("Alice").address().toString();
+        assertEquals(List.of(), a.drafts());
+        Draft first = a.saveDraft(new Draft(null, 0, alice, true, "tg1not finished", "", "", "手紙", "こん", null));
+        s.advance(1000);
+        Draft second = a.saveDraft(new Draft(null, 0, null, false, "", "", "", "", "x",
+                new TegamiClient.Answered(alice, "00")));
+        assertEquals(List.of(second, first), a.drafts(), "the last saved first");
+        s.advance(1000);
+        Draft again = a.saveDraft(new Draft(first.id(), 0, alice, true, "", "", "", "手紙", "こんにちは", null));
+        assertEquals(first.id(), again.id());
+        a.lock();
+        a.unlock(utf8("correct horse"));
+        assertEquals(List.of(again, second), a.drafts());
+        a.deleteDraft(second.id());
+        a.deleteDraft(second.id());
+        assertEquals(List.of(again), a.drafts());
+        refused(Reason.BAD_ID, () -> a.deleteDraft("../state"));
+        refused(Reason.BAD_ID, () -> a.saveDraft(new Draft("x", 0, null, false, "", "", "", "", "", null)));
+        assertThrows(IllegalArgumentException.class, () -> a.setDocument("drafts", 1L));
+    }
+
+    @Test
+    void mailIsFoundByAllOfItsWords() throws Exception {
+        a = client("a");
+        a.startNode(net.addNode());
+        Files.copy(tmp.resolve("a/node/destination.txt"), tmp.resolve("nodes.txt"));
+        b = client("b");
+        b.startNode(net.addNode());
+        assertTrue(s.runUntil(() -> a.status().peers() > 0 && b.status().peers() > 0, 600_000));
+        a.setup(utf8("correct horse"));
+        b.setup(utf8("battery staple"));
+        a.setAutoLockMinutes(0);
+        b.setAutoLockMinutes(0);
+        String alice = a.createIdentity("Alice").address().toString();
+        String bob = b.createIdentity("Bob").address().toString();
+        assertTrue(s.runUntil(() -> a.identity(alice).published() > 0 && b.identity(bob).published() > 0, 3_600_000));
+        a.send(alice, bob, "来週の予定", "図書館で会いましょう。Ｃａｆｅ も近くにあります。",
+                List.of(new Mime.Attachment("地図.pdf", null, new byte[] {1})), true);
+        a.send(null, bob, "Nobody", "library", List.of(), false);
+        deliver(a, b);
+        assertEquals(2, b.messages(bob).size());
+
+        for (String words : List.of("予定", "図書館", "CAFE 予定", "cafe　会い", "地図", alice.substring(0, 20), "alice 図書")) {
+            assertEquals(List.of("来週の予定"), b.search(bob, words).stream().map(MessageSummary::subject).toList(), words);
+        }
+        assertEquals(List.of(), b.search(bob, "図書館 nobody"), "all of the words");
+        assertEquals(List.of(), b.search(bob, "tg1"), "which every address has");
+        assertEquals(2, b.search(bob, " ").size());
+        assertEquals(List.of(), b.search(bob, "花子"));
+        b.putContact("花子", alice);
+        assertEquals(1, b.search(bob, "花子").size());
+        refused(Reason.NO_SUCH_IDENTITY, () -> b.search(alice, "x"));
+
+        assertEquals(2, a.searchSent(bob).size());
+        assertEquals(1, a.searchSent("地図 会い").size());
+        a.setKeepSentContent(false, true);
+        assertEquals(0, a.searchSent("会い").size(), "the text was not kept");
+        assertEquals(1, a.searchSent("来週").size());
+    }
+
+    @Test
     void whomNotToTakeMailFrom() throws Exception {
         a = client("a");
         a.startNode(net.addNode());
@@ -210,7 +276,8 @@ class TegamiClientTest {
         b.setTakesAnonymous(bob, true);
         a.send(alice, bob, "again", "x", List.of(), true);
         deliver(a, b);
-        assertEquals("again", b.messages(bob).get(0).subject());
+        // datagrams get lost: what was sent while she was blocked may be complete only now, after this one
+        assertTrue(b.messages(bob).stream().anyMatch(m -> m.subject().equals("again")));
 
         // more work
         refused(Reason.BAD_SETTING, () -> b.setWork(bob, 15));

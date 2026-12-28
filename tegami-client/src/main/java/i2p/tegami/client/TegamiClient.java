@@ -873,6 +873,30 @@ public final class TegamiClient implements AutoCloseable {
         folders().deleteContact(address);
     }
 
+    /** The mail being written, the last saved first. */
+    public List<Draft> drafts() throws IOException {
+        List<Draft> out = folders().drafts();
+        out.sort(Comparator.comparingLong(Draft::saved).reversed());
+        return out;
+    }
+
+    /**
+     * Keeps a mail that is being written, in place of what was kept of it
+     * before; the time in it does not matter.
+     *
+     * @return as it was saved, with its ID if it had none
+     */
+    public Draft saveDraft(Draft d) throws IOException {
+        Draft saved = new Draft(d.id() == null ? newId() : hexId(d.id()), scheduler.now(), d.from(), d.signed(), d.to(),
+                d.cc(), d.bcc(), d.subject(), d.text(), d.answers());
+        folders().putDraft(saved);
+        return saved;
+    }
+
+    public void deleteDraft(String id) throws IOException {
+        folders().deleteDraft(hexId(id));
+    }
+
     /**
      * A JSON document the application keeps in the encrypted store, as
      * {@link Json} reads it, or {@code null} if there is none.
@@ -1034,6 +1058,62 @@ public final class TegamiClient implements AutoCloseable {
                     s.attachments(), s.size(), seen.contains(key)));
         }
         out.sort(Comparator.comparingLong(MessageSummary::received).reversed());
+        return out;
+    }
+
+    /**
+     * The messages of an identity in which all of these words are found, newest
+     * first: in the subject, the text, the names of attachments, or the sender's
+     * address, name in the contacts, or From header. It reads the mail from the
+     * store, which takes a while with much of it.
+     */
+    public List<MessageSummary> search(String address, String words) throws IOException {
+        Search search = new Search(words);
+        Map<String, String> names = names();
+        List<MessageSummary> out = new ArrayList<>();
+        for (MessageSummary m : messages(address)) {
+            Search.Looking l = search.look().in(m.subject()).address(m.signer()).in(names.get(m.signer()))
+                    .in(m.from() == null ? null : m.from().replaceAll("<[^>]*>", ""));
+            try {
+                if (l.found() || l.in(Mime.parse(message(address, m.id()).message())).found()) {
+                    out.add(m);
+                }
+            } catch (ClientException e) {
+                if (e.reason() != Reason.NO_SUCH_MESSAGE) { // deleted meanwhile
+                    throw e;
+                }
+            } catch (RuntimeException e) {
+                LOG.log(Level.WARNING, "cannot look into " + m.id(), e);
+            }
+        }
+        return out;
+    }
+
+    /** As {@link #search}, in sent mail: with whom it went to instead of the sender. */
+    public List<SentMail> searchSent(String words) throws IOException {
+        Search search = new Search(words);
+        Map<String, String> names = names();
+        List<SentMail> out = new ArrayList<>();
+        for (SentMail m : sent()) {
+            Search.Looking l = search.look().in(m.subject());
+            m.recipients().forEach(r -> l.address(r.address()).in(names.get(r.address())));
+            byte[] content = l.found() || !m.kept() ? null : contentIfThere(m.id());
+            if (l.found() || content != null && l.in(Mime.parse(content)).found()) {
+                out.add(m);
+            }
+        }
+        return out;
+    }
+
+    private byte[] contentIfThere(String id) throws IOException {
+        Map<String, Object> rec = record(folders(), id);
+        return rec != null && rec.get("message") instanceof String b64 ? Base64.getDecoder().decode(b64) : null;
+    }
+
+    /** The names in the address book, by address. */
+    private Map<String, String> names() throws IOException {
+        Map<String, String> out = new HashMap<>();
+        contacts().forEach(c -> out.put(c.address(), c.name()));
         return out;
     }
 
@@ -1328,9 +1408,14 @@ public final class TegamiClient implements AutoCloseable {
         });
         rec.put("recipients", rs);
         rec.put("message", Base64.getEncoder().encodeToString(message));
+        String id = newId();
+        dispatch(new Outgoing(id, folders(), rec, from, message), rs);
+        return id;
+    }
+
+    private String newId() {
         byte[] id = new byte[16];
         random.nextBytes(id);
-        dispatch(new Outgoing(Bytes.toHex(id), folders(), rec, from, message), rs);
         return Bytes.toHex(id);
     }
 
@@ -1338,7 +1423,7 @@ public final class TegamiClient implements AutoCloseable {
     public String retry(String id) throws IOException {
         synchronized (this) {
             Folders f = folders();
-            Outgoing o = outgoing.get(sentId(id));
+            Outgoing o = outgoing.get(hexId(id));
             Map<String, Object> rec = o != null ? o.rec : f.sent(id);
             if (rec == null) {
                 throw new ClientException(Reason.NO_SUCH_MESSAGE, "no such sent mail");
@@ -1696,20 +1781,20 @@ public final class TegamiClient implements AutoCloseable {
     /** Deletes the record of a sent mail. Copies on their way go on; those that wait are not sent. */
     public synchronized void deleteSent(String id) throws IOException {
         Folders f = folders();
-        f.deleteSent(sentId(id));
+        f.deleteSent(hexId(id));
         outgoing.remove(id);
         f.setInOutbox(id, false);
     }
 
     private Map<String, Object> sentRecord(String id) throws IOException {
-        Map<String, Object> rec = record(folders(), sentId(id));
+        Map<String, Object> rec = record(folders(), hexId(id));
         if (rec == null) {
             throw new ClientException(Reason.NO_SUCH_MESSAGE, "no such sent mail");
         }
         return rec;
     }
 
-    private static String sentId(String id) {
+    private static String hexId(String id) {
         if (id == null || !id.matches("[0-9a-f]{32}")) {
             throw new ClientException(Reason.BAD_ID, "bad id");
         }
