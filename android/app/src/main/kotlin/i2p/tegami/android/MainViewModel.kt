@@ -724,6 +724,12 @@ class MainViewModel(
         }
     }
 
+    /** Gives up a long mail that did not arrive whole. */
+    fun dropIncoming(id: String) {
+        val address = current ?: return
+        act { client.dropIncoming(address, id) }
+    }
+
     /** What the screen of the reserve key shows; nothing of it outlives that screen. */
     var reserve by mutableStateOf<Reserve?>(null)
         private set

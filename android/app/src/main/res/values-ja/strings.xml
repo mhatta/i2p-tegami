@@ -351,4 +351,8 @@
     <string name="unproven_title">差出人を確かめられません</string>
     <string name="unproven_old_key">%1$sが取り替える前の鍵で署名されています。取り替える前に送られたものか、鍵を盗んだ人が書いたものです。</string>
     <string name="unproven_no_certificate">%1$sの新しい鍵によるものと称していますが、本人の鍵である証拠がありません。</string>
+    <string name="stalled">届ききっていない長いメールがあります（%2$d個の断片のうち%1$d個）。数時間なにも届いていません。相手側で送信に失敗した可能性があります。</string>
+    <string name="stalled_drop">表示を消す</string>
+    <string name="stalled_drop_title">このメールの断片を削除しますか</string>
+    <string name="stalled_drop_text">届いている断片を削除します。このメールは、もう届かなくなります。送り直してもらえば、別のメールとして届きます。</string>
 </resources>

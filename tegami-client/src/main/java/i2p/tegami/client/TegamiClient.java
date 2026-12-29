@@ -1571,6 +1571,11 @@ public final class TegamiClient implements AutoCloseable {
         return mail().incoming(identity(address));
     }
 
+    /** Gives up a long mail of which some parts never came, and deletes those that did. */
+    public void dropIncoming(String address, String msid) throws IOException {
+        mail().dropIncoming(identity(address), parseId(msid));
+    }
+
     /** How many messages in the inboxes were not opened yet, for a notification; also while the screen is locked. */
     public int unseen() throws IOException {
         MailClient m;

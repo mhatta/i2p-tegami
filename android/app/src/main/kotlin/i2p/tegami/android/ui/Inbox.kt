@@ -116,7 +116,8 @@ fun InboxScreen(model: MainViewModel, s: Status) {
             OfferNotices(model)
         }
         if (model.search == null) {
-            model.incoming.forEach {
+            model.incoming.filter { it.stalled }.forEach { Stalled(model, it) }
+            model.incoming.filter { !it.stalled }.forEach {
                 Quiet(stringResource(R.string.incoming, it.have, it.of), Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
             }
         }
@@ -371,3 +372,20 @@ private fun Letter(t: String, color: Color = Color.Unspecified) {
 
 private fun firstCharacter(s: String): String =
     if (s.isEmpty()) "" else s.substring(0, s.offsetByCodePoints(0, 1)).uppercase()
+
+/** A long mail of which nothing came for hours. */
+@Composable
+private fun Stalled(model: MainViewModel, i: MailClient.Incoming) {
+    var asking by remember { mutableStateOf(false) }
+    Column(Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) {
+        Quiet(stringResource(R.string.stalled, i.have, i.of))
+        TextButton({ asking = true }, enabled = !model.working) { Text(stringResource(R.string.stalled_drop)) }
+    }
+    if (asking) {
+        Ask(
+            stringResource(R.string.stalled_drop_title), stringResource(R.string.stalled_drop_text),
+            stringResource(R.string.stalled_drop), stringResource(R.string.cancel),
+            onYes = { asking = false; model.dropIncoming(i.msid.toHex()) }, onNo = { asking = false }, bad = true,
+        )
+    }
+}

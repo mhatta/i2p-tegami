@@ -361,4 +361,8 @@
     <string name="unproven_title">The sender is not proven</string>
     <string name="unproven_old_key">This is signed with a key that %1$s has replaced since. It may be from before that, or from somebody who has stolen the key.</string>
     <string name="unproven_no_certificate">This says it is from %1$s with a new key, but nothing shows that the key is theirs.</string>
+    <string name="stalled">A long mail is not complete (%1$d of %2$d). Nothing has come for hours: sending may have failed.</string>
+    <string name="stalled_drop">Remove</string>
+    <string name="stalled_drop_title">Remove this mail?</string>
+    <string name="stalled_drop_text">The parts that are here are deleted, and it cannot arrive any more. If it is sent again, that is a new mail, and arrives as usual.</string>
 </resources>

@@ -591,7 +591,18 @@ async function showInbox(background) {
   const coming = words ? [] : await api('GET', '/incoming' + q({ identity: state.identity, background: 1 }));
   if (turn !== asked) return;
   $('inbox-coming').replaceChildren(...coming.map((c) =>
-    el('p', null, t('inbox.coming', { have: c.have, of: c.of, when: when(c.last) }))));
+    el('p', null, t(c.stalled ? 'inbox.stalled' : 'inbox.coming', { have: c.have, of: c.of, when: when(c.last) }), ' ',
+      c.stalled ? el('button', { class: 'quiet', onclick: () => dropIncoming(c) }, t('inbox.drop')) : null)));
+}
+
+async function dropIncoming(c) {
+  if (!confirm(t('inbox.drop-ask', { have: c.have }))) return;
+  try {
+    await api('POST', '/incoming/drop', { identity: state.identity, id: c.id });
+  } catch (e) {
+    notice(e.message);
+  }
+  await showInbox();
 }
 
 /** A notice that is gone once the user goes on. */

@@ -1235,6 +1235,13 @@ public final class MailClient implements AutoCloseable {
                     save();
                     return CompletableFuture.completedFuture(true);
                 }
+                if (store.exists(droppedName(id, f.msid()))) {
+                    // the user has given this mail up: off the network with the rest of it, but not kept
+                    acc.handled.put(entry.key(), scheduler.now());
+                    save();
+                    del.add(entry.key(), f.da(), located.nodes());
+                    return CompletableFuture.completedFuture(true);
+                }
                 try {
                     store.write(pendingName(id, f.msid(), f.frid()), f.encode(params.fragmentSize()));
                 } catch (IOException ex) {
@@ -1300,6 +1307,11 @@ public final class MailClient implements AutoCloseable {
 
     private static String pendingName(Identity id, Bytes32 msid, int frid) {
         return "pending/" + owner(id) + "_" + msid.toHex() + "_" + frid;
+    }
+
+    /** Marks a mail that was given up; it goes when fragments of the same age would. */
+    private static String droppedName(Identity id, Bytes32 msid) {
+        return "pending/" + owner(id) + "_" + msid.toHex() + DROPPED;
     }
 
     /**
@@ -1421,9 +1433,14 @@ public final class MailClient implements AutoCloseable {
      * @param have how many
      * @param of how many there are
      * @param last when the last one came, in milliseconds
+     * @param stalled whether that is so long ago that the sender has probably stopped
      */
-    public record Incoming(Bytes32 msid, int have, int of, long last) {
+    public record Incoming(Bytes32 msid, int have, int of, long last, boolean stalled) {
     }
+
+    /** A sender tries each fragment for about half an hour; a phone that sends may sleep in between. */
+    static final long STALLED_MILLIS = 3 * 3_600_000L;
+    private static final String DROPPED = "_dropped";
 
     static final int MOST_INCOMING = 5;
 
@@ -1446,6 +1463,7 @@ public final class MailClient implements AutoCloseable {
                 mails.computeIfAbsent(n.substring(0, n.lastIndexOf('_')), k -> new ArrayList<>()).add(n);
             }
         }
+        mails.values().removeIf(names -> names.stream().anyMatch(n -> n.endsWith(DROPPED)));
         counted.keySet().removeIf(k -> k.startsWith(mine) && !mails.containsKey(k));
         long now = scheduler.now();
         List<Incoming> out = new ArrayList<>();
@@ -1460,21 +1478,39 @@ public final class MailClient implements AutoCloseable {
                     for (String n : e.getValue()) {
                         last = Math.max(last, store.modified(n));
                     }
-                    i = new Incoming(f.msid(), have, f.nfr(), last);
+                    i = new Incoming(f.msid(), have, f.nfr(), last, false);
                 } catch (DecryptionException | MalformedPacketException x) {
                     LOG.log(Level.FINE, "cannot read a fragment", x);
                     continue;
                 }
             } else if (before.have() != have) {
-                i = new Incoming(before.msid(), have, before.of(), now);
+                i = new Incoming(before.msid(), have, before.of(), now, false);
             }
             counted.put(e.getKey(), i);
             if (i.of() > params.pubMaxFragments() && now - i.last() < MISSING_GRACE_MILLIS) {
-                out.add(i);
+                out.add(new Incoming(i.msid(), i.have(), i.of(), i.last(), now - i.last() >= STALLED_MILLIS));
             }
         }
         out.sort(java.util.Comparator.comparingLong(Incoming::last).reversed());
         return List.copyOf(out.subList(0, Math.min(MOST_INCOMING, out.size())));
+    }
+
+    /**
+     * Gives up a mail of which only some fragments are here: deletes them, and
+     * keeps none that still come. Does nothing if there are none.
+     */
+    public synchronized void dropIncoming(Identity id, Bytes32 msid) throws IOException {
+        String prefix = "pending/" + owner(id) + "_" + msid.toHex() + "_";
+        List<String> names = store.list("pending").stream().filter(n -> n.startsWith(prefix)).toList();
+        if (names.isEmpty()) {
+            return;
+        }
+        store.write(droppedName(id, msid), new byte[0]); // first, or one that comes meanwhile would stay
+        for (String n : names) {
+            if (!n.endsWith(DROPPED)) {
+                store.delete(n);
+            }
+        }
     }
 
     /** The messages saved for {@code id}, oldest first. */

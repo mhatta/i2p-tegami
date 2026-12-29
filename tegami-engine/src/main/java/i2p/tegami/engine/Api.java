@@ -97,7 +97,8 @@ import i2p.tegami.crypto.ReserveCopy;
  * POST /sent/search {words}
  * GET  /sent   GET /sent/message?id=S   POST /sent/retry {id}   POST /sent/delete {id}
  * POST /sent/cancel {id}               stops sending it
- * GET  /incoming?identity=A            long mails of which some parts are here: [{have, of, last}]
+ * GET  /incoming?identity=A            long mails of which some parts are here: [{id, have, of, last, stalled}]
+ * POST /incoming/drop {identity, id}   gives one of them up, and deletes the parts that are here
  * GET  /sent/attachment?id=S&amp;index=N
  * POST /backup {password, move}        everything in one encrypted file; with move, nothing is fetched or sent
  *     here from then on
@@ -418,9 +419,14 @@ final class Api {
                 case "GET /incoming" -> {
                     List<Object> l = new ArrayList<>();
                     for (MailClient.Incoming i : client.incoming(need(q, "identity"))) {
-                        l.add(Map.of("have", i.have(), "of", i.of(), "last", i.last()));
+                        l.add(Map.of("id", i.msid().toHex(), "have", i.have(), "of", i.of(), "last", i.last(), "stalled", i.stalled()));
                     }
                     result = l;
+                }
+                case "POST /incoming/drop" -> {
+                    Map<String, Object> j = json(body);
+                    client.dropIncoming(str(j, "identity", true), str(j, "id", true));
+                    result = Map.of("ok", true);
                 }
                 case "POST /sent/delete" -> {
                     client.deleteSent(str(json(body), "id", true));

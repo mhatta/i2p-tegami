@@ -908,6 +908,14 @@ class TegamiClientTest {
         assertEquals(p.of(), i.of());
         assertTrue(i.have() >= 20 && i.have() <= stored + 30, "no more went out than were under way: " + i);
         assertEquals("cancelled", a.sent(id).error(), "what was under way does not change it");
+        assertFalse(i.stalled());
+        s.advance(3 * 3_600_000);
+        assertTrue(b.incoming(bob).get(0).stalled());
+        b.dropIncoming(bob, i.msid().toHex());
+        assertEquals(List.of(), b.incoming(bob));
+        b.dropIncoming(bob, "00".repeat(32)); // does nothing
+        fetch(s, b);
+        assertEquals(List.of(), b.incoming(bob), "nor does it come back");
 
         // sent again at once, while some of the first are still under way
         a.retry(id);
@@ -923,6 +931,27 @@ class TegamiClientTest {
         b.incoming(bob);
         s.advance(86_400_000);
         assertEquals(List.of(), b.incoming(bob), "nothing came of the others for a day");
+
+        // one that is given up while it still comes stays away, and the next one arrives
+        String third = a.send(alice, bob, "三", "x", List.of(new Mime.Attachment("x.bin", null, random(300_000))), true);
+        assertTrue(s.runUntil(() -> stored(a, third) >= 15, 3_600_000));
+        assertTrue(s.runUntil(() -> {
+            try {
+                b.check(); // again if one found nothing: datagrams get lost
+                return !b.incoming(bob).isEmpty();
+            } catch (java.io.IOException e) {
+                throw new AssertionError(e);
+            }
+        }, 3_600_000));
+        b.dropIncoming(bob, b.incoming(bob).get(0).msid().toHex());
+        assertTrue(s.runUntil(() -> state(a, third) == SentMail.State.SENT, 7_200_000));
+        fetch(s, b);
+        assertEquals(List.of(), b.incoming(bob));
+        assertEquals(1, b.messages(bob).size());
+        String fourth = a.retry(third);
+        assertTrue(s.runUntil(() -> state(a, fourth) == SentMail.State.SENT, 7_200_000));
+        fetch(s, b);
+        assertEquals(2, b.messages(bob).size());
     }
 
     /** The files have the time of this computer, not that of the simulation. */
