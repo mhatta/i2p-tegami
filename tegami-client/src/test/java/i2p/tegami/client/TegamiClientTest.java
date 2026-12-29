@@ -422,6 +422,43 @@ class TegamiClientTest {
     }
 
     @Test
+    void aRouterThatStopsIsNoticedAndMailGoesOnWhenItIsBack() throws Exception {
+        a = client("a");
+        a.startNode(net.addNode());
+        Files.copy(tmp.resolve("a/node/destination.txt"), tmp.resolve("nodes.txt"));
+        b = client("b");
+        SimNetwork.SimTransport router = net.addNode();
+        b.startNode(router);
+        assertTrue(s.runUntil(() -> a.status().peers() > 0 && b.status().peers() > 0, 600_000));
+        a.setup(utf8("correct horse"));
+        b.setup(utf8("battery staple"));
+        a.setAutoLockMinutes(0);
+        b.setAutoLockMinutes(0);
+        String bob = b.createIdentity("Bob").address().toString();
+        assertTrue(s.runUntil(() -> b.identity(bob).published() > 0, 3_600_000));
+
+        router.setRouter(false);
+        assertEquals(Status.NodeState.FAILED, b.status().node());
+        assertTrue(b.status().nodeError() != null);
+        assertFalse(b.status().ready());
+        refused(Reason.NOT_CONNECTED, b::check);
+        refused(Reason.NOT_CONNECTED, () -> b.send(null, bob, "x", "x", List.of(), false));
+        String id = a.send(null, bob, "while you were away", "x", List.of(), false);
+        assertTrue(s.runUntil(() -> state(a, id) != SentMail.State.SENDING, 3_600_000));
+        assertEquals(SentMail.State.SENT, state(a, id), () -> error(a, id));
+        s.advance(3_600_000);
+        assertEquals(0, b.unseen());
+
+        router.setRouter(true);
+        assertEquals(Status.NodeState.RUNNING, b.status().node());
+        assertNull(b.status().nodeError());
+        // it looks for mail by itself
+        assertTrue(s.runUntil(() -> b.status().checking(), 60_000));
+        fetch(s, b);
+        assertEquals(1, b.unseen());
+    }
+
+    @Test
     void aRouterThatWasOffIsTriedAgainOnRequest() throws Exception {
         a = client("a");
         int port;

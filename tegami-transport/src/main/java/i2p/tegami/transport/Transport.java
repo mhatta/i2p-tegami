@@ -54,6 +54,33 @@ public interface Transport extends AutoCloseable {
         return null;
     }
 
+    /** Whether datagrams can be sent and received now. */
+    enum Connection {
+        UP,
+        /** Lost, and being made again. */
+        CONNECTING,
+        /** Lost; it is tried again after a while, or at once with {@link #reconnectNow}. */
+        DOWN
+    }
+
+    /** A transport that can lose its connection, as when the router stops, makes it again by itself. */
+    default Connection connection() {
+        return Connection.UP;
+    }
+
+    /** Why there is no connection, or {@code null}. */
+    default String connectionProblem() {
+        return null;
+    }
+
+    /** Ends the wait before the next attempt, if the connection is {@link Connection#DOWN}. */
+    default void reconnectNow() {
+    }
+
+    /** Has {@code task} run each time a lost connection was made again, on a thread of the transport's. */
+    default void onReconnect(Runnable task) {
+    }
+
     @Override
     void close();
 }

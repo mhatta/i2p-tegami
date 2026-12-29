@@ -121,6 +121,8 @@ public final class TegamiClient implements AutoCloseable {
     static final long STOP_WAIT_MS = 10_000;
     /** How often the idle time is looked at. */
     static final long IDLE_CHECK_MS = 60_000;
+    /** From connecting to the router again to looking for mail, for which the node has to find the others first. */
+    static final long CHECK_AGAIN_MS = 15_000;
     /** Default of the auto-lock setting, in minutes; 0 never locks. */
     public static final int AUTO_LOCK_DEFAULT_MINUTES = 30;
     /** How long a received mail may stay in the DHT before it is deleted, at random up to this (spec 9.8). */
@@ -193,7 +195,8 @@ public final class TegamiClient implements AutoCloseable {
 
     /**
      * Connects to the router and starts the node, in the background; while
-     * that fails, it is tried again every minute. Call it once.
+     * that fails, it is tried again every minute, and so it is when the
+     * router goes away later. Call it once.
      */
     public void connect(I2cpConfig i2cp) {
         Thread t = new Thread(() -> startLoop(i2cp), "Tegami start");
@@ -271,7 +274,9 @@ public final class TegamiClient implements AutoCloseable {
 
     /** Tries to connect again at once, if the last attempt failed: the user has just started the router, say. */
     public synchronized void connectNow() {
-        if (nodeState == Status.NodeState.FAILED) {
+        if (node != null) {
+            node.transport().reconnectNow();
+        } else if (nodeState == Status.NodeState.FAILED) {
             nodeState = Status.NodeState.STARTING;
             connectNow = true;
             notifyAll();
@@ -283,6 +288,7 @@ public final class TegamiClient implements AutoCloseable {
         Node n = new Node(dataDir.resolve("node"), config.builtinNodes(), config.sendRate(), scheduler, t,
                 config.params());
         n.run();
+        t.onReconnect(this::connectedAgain);
         synchronized (this) {
             if (!closed) {
                 node = n;
@@ -294,6 +300,34 @@ public final class TegamiClient implements AutoCloseable {
         }
         // closed while the node started: close() did not see it
         n.close();
+    }
+
+    /** Goes on with what waited for the router, and looks for the mail that came meanwhile. */
+    private void connectedAgain() {
+        synchronized (this) {
+            if (closed) {
+                return;
+            }
+            for (Outgoing o : List.copyOf(outgoing.values())) {
+                pump(o);
+            }
+        }
+        scheduler.schedule(CHECK_AGAIN_MS, () -> {
+            try {
+                synchronized (this) {
+                    if (closed || mail == null) {
+                        return;
+                    }
+                }
+                check();
+            } catch (ClientException e) {
+                LOG.log(Level.FINE, "locked or disconnected again", e);
+            }
+        });
+    }
+
+    private boolean isConnected() {
+        return node != null && node.connected();
     }
 
     /** The network the mail client uses: through this node's relays, as the settings say; {@code null} before it runs. */
@@ -311,9 +345,19 @@ public final class TegamiClient implements AutoCloseable {
     /** What a screen shows of the client. */
     public synchronized Status status() {
         lockIfIdle();
+        Status.NodeState nodeState = this.nodeState;
+        String nodeError = this.nodeError;
+        if (node != null) {
+            nodeState = switch (node.transport().connection()) {
+                case UP -> Status.NodeState.RUNNING;
+                case CONNECTING -> Status.NodeState.STARTING;
+                case DOWN -> Status.NodeState.FAILED;
+            };
+            nodeError = node.transport().connectionProblem();
+        }
         return new Status(nodeState, nodeError, node == null ? null : node.destination().b32(),
                 node == null ? 0 : node.dht().routingTable().size(), initialized(), store != null && !screenLocked,
-                store != null && screenLocked, mail != null && node != null && !screenLocked, hasPassword(),
+                store != null && screenLocked, mail != null && nodeState == Status.NodeState.RUNNING && !screenLocked, hasPassword(),
                 !checking.isDone(), checkIncomplete, new Status.RelayStatus(relayMode, node == null ? 0 : node.relays().known(),
                         Relays.Settings.DEFAULT.needed(), network != null && network.relayed(),
                         node != null && node.dht().relaying()), movedAway);
@@ -642,8 +686,8 @@ public final class TegamiClient implements AutoCloseable {
         if (movedAway) {
             throw new ClientException(Reason.MOVED_AWAY, "this mail has moved to another device");
         }
-        if (node == null) {
-            throw new ClientException(Reason.NOT_CONNECTED, "not connected to I2P yet");
+        if (!isConnected()) {
+            throw new ClientException(Reason.NOT_CONNECTED, "not connected to I2P");
         }
         return m;
     }
@@ -1159,7 +1203,7 @@ public final class TegamiClient implements AutoCloseable {
             if (closed || mail != m || movedAway) {
                 return;
             }
-            if (node == null || node.dht().routingTable().size() == 0) {
+            if (!isConnected() || node.dht().routingTable().size() == 0) {
                 scheduler.schedule(PUBLISH_WAIT_MS, () -> publish(m, id));
                 return;
             }
@@ -1407,6 +1451,7 @@ public final class TegamiClient implements AutoCloseable {
             if (movedAway) {
                 return CompletableFuture.completedFuture(null);
             }
+            connectNow(); // whoever asks for mail wants the router back
             connected(m);
         }
         CompletableFuture<Void> done;
@@ -1857,6 +1902,9 @@ public final class TegamiClient implements AutoCloseable {
     private void pump(Outgoing o) {
         if (outgoing.get(o.id) != o || closed) {
             return; // locked or deleted meanwhile
+        }
+        if (!isConnected()) {
+            return; // see connectedAgain()
         }
         MailClient m = mail;
         long now = scheduler.now();

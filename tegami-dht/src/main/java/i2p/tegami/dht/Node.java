@@ -116,6 +116,16 @@ public final class Node implements AutoCloseable {
      * stays empty, the node tries again every two minutes.
      */
     public void run() throws IOException {
+        // meanwhile others may have forgotten this node, and it them
+        transport.onReconnect(() -> {
+            try {
+                if (!closed) {
+                    join();
+                }
+            } catch (IOException e) {
+                LOG.log(Level.WARNING, "cannot read the known nodes: " + e.getMessage());
+            }
+        });
         join();
         dht.start();
         scheduleSave();
@@ -145,7 +155,9 @@ public final class Node implements AutoCloseable {
 
     private void scheduleRelayRefresh(long delay) {
         relayRefresh[0] = scheduler.schedule(delay, () -> {
-            relays.refresh();
+            if (connected()) {
+                relays.refresh();
+            }
             scheduleRelayRefresh(RELAY_REFRESH_MS);
         });
     }
@@ -163,7 +175,7 @@ public final class Node implements AutoCloseable {
             if (closed) {
                 return;
             }
-            if (dht.routingTable().size() == 0) {
+            if (dht.routingTable().size() == 0 && connected()) {
                 try {
                     join();
                 } catch (IOException e) {
@@ -202,7 +214,9 @@ public final class Node implements AutoCloseable {
 
     private void scheduleSave() {
         saver[0] = scheduler.schedule(SAVE_PEERS_MS, () -> {
-            savePeers();
+            if (connected()) {
+                savePeers(); // without a router nobody answers, and the list would lose them
+            }
             if (!closed) {
                 scheduleSave();
             }
@@ -234,6 +248,16 @@ public final class Node implements AutoCloseable {
         return relays;
     }
 
+    /** Whether there is a connection to the router; if it was lost, the transport makes it again by itself. */
+    public boolean connected() {
+        return transport.connection() == Transport.Connection.UP;
+    }
+
+    /** The connection to the network, for what a screen shows of it. */
+    public Transport transport() {
+        return transport;
+    }
+
     public Messenger messenger() {
         return messenger;
     }
@@ -262,7 +286,9 @@ public final class Node implements AutoCloseable {
         }
         // each step on its own: whatever fails, the I2CP session is closed,
         // or it would stay in the router (and in its local tunnels) for good
-        quietly("saving the peers", this::savePeers);
+        if (connected()) {
+            quietly("saving the peers", this::savePeers);
+        }
         quietly("closing the DHT node", dht::close);
         quietly("closing the messenger", messenger::close);
         quietly("closing the I2CP session", transport::close);

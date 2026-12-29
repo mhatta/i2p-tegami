@@ -27,7 +27,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -62,6 +66,11 @@ import i2p.tegami.transport.TransportException;
  * <p>
  * The destination's private keys are kept in an I2P private key file, created
  * with an EdDSA signing key on first use and readable only by the owner.
+ * <p>
+ * When the router goes away, the session is replaced by a new one for the same
+ * destination as soon as there is a router again. The I2P library does so only
+ * if the connection breaks, with waits of up to 5 minutes, and never if the
+ * router said goodbye, so it is kept from trying.
  */
 public final class I2cpTransport implements Transport {
     private static final Logger LOG = Logger.getLogger(I2cpTransport.class.getName());
@@ -76,9 +85,17 @@ public final class I2cpTransport implements Transport {
      * gets tunnels, and I2P waits 5 minutes for them.
      */
     private static final long CLOSE_WAIT_MS = 200;
+    /** From losing the router to the first attempt to connect again: it may only be restarting. */
+    private static final long FIRST_RETRY_MS = 10_000;
+    /** Between the attempts after that. */
+    private static final long RETRY_MS = 60_000;
+    /** How long {@link #close()} waits for the thread that connects again. */
+    private static final long JOIN_MS = 5_000;
 
     private final I2PAppContext context;
-    private final I2PSession session;
+    private final I2PClient client;
+    private final Path keyFile;
+    private volatile I2PSession session;
     private final I2PDestination local;
     private final Map<I2PDestination, Destination> destCache =
             Collections.synchronizedMap(new LinkedHashMap<>(64, 0.75f, true) {
@@ -96,11 +113,33 @@ public final class I2cpTransport implements Transport {
 
     private final I2cpConfig config;
 
-    private I2cpTransport(I2PAppContext context, I2PSession session, I2PDestination local, I2cpConfig config) {
-        this.context = context;
-        this.session = session;
-        this.local = local;
+    private final List<Runnable> reconnected = new CopyOnWriteArrayList<>();
+    // under this object's lock
+    private Connection connection = Connection.CONNECTING;
+    private String problem;
+    private boolean retryNow;
+    private Thread reconnecter;
+
+    private I2cpTransport(I2PClient client, Path keyFile, I2cpConfig config) throws IOException, I2PSessionException {
+        this.context = I2PAppContext.getGlobalContext();
+        this.client = client;
+        this.keyFile = keyFile;
         this.config = config;
+        this.session = newSession();
+        try {
+            this.local = I2PDestination.parse(session.getMyDestination().toByteArray());
+        } catch (MalformedPacketException e) {
+            throw new TransportException("key file " + keyFile + " is not an EdDSA destination", e);
+        }
+    }
+
+    private I2PSession newSession() throws IOException, I2PSessionException {
+        I2PSession s;
+        try (InputStream in = Files.newInputStream(keyFile)) {
+            s = client.createSession(in, config.sessionProperties());
+        }
+        s.addMuxedSessionListener(new Listener(), I2PSession.PROTO_DATAGRAM2, I2PSession.PORT_ANY);
+        return s;
     }
 
     /**
@@ -130,19 +169,9 @@ public final class I2cpTransport implements Transport {
             if (!Files.exists(keyFile)) {
                 createKeyFile(client, keyFile);
             }
-            I2PSession session;
-            try (InputStream in = Files.newInputStream(keyFile)) {
-                session = client.createSession(in, config.sessionProperties());
-            }
-            I2PDestination local;
-            try {
-                local = I2PDestination.parse(session.getMyDestination().toByteArray());
-            } catch (MalformedPacketException e) {
-                throw new TransportException("key file " + keyFile + " is not an EdDSA destination", e);
-            }
-            I2cpTransport t = new I2cpTransport(I2PAppContext.getGlobalContext(), session, local, config);
-            session.addMuxedSessionListener(t.new Listener(), I2PSession.PROTO_DATAGRAM2, I2PSession.PORT_ANY);
-            return t;
+            return new I2cpTransport(client, keyFile, config);
+        } catch (TransportException e) {
+            throw e;
         } catch (I2PSessionException | IOException e) {
             throw new TransportException("cannot open I2CP session to " + config.host() + ":" + config.port(), e);
         }
@@ -171,6 +200,166 @@ public final class I2cpTransport implements Transport {
             close();
             throw new TransportException("I2CP session closed while it connected");
         }
+        synchronized (this) {
+            connection = Connection.UP;
+            if (session.isClosed()) {
+                lost(session); // the listener was called before this
+            }
+        }
+    }
+
+    // ---- when the router goes away
+
+    @Override
+    public synchronized Connection connection() {
+        return connection;
+    }
+
+    @Override
+    public synchronized String connectionProblem() {
+        return problem;
+    }
+
+    @Override
+    public synchronized void reconnectNow() {
+        if (connection == Connection.DOWN && !closing) {
+            connection = Connection.CONNECTING;
+            retryNow = true;
+            notifyAll();
+        }
+    }
+
+    @Override
+    public void onReconnect(Runnable task) {
+        reconnected.add(task);
+    }
+
+    /** The router ended the session, or is gone. */
+    private synchronized void lost(I2PSession s) {
+        if (closing || s != session || connection != Connection.UP) {
+            return; // whoever connects sees it fail
+        }
+        LOG.log(Level.WARNING, "lost the I2P router; connecting again when it is back");
+        connection = Connection.DOWN;
+        problem = "lost the connection to the I2P router at " + config.host() + ":" + config.port();
+        retryNow = false;
+        reconnecter = new Thread(this::reconnect, "Tegami reconnect");
+        reconnecter.setDaemon(true);
+        reconnecter.start();
+    }
+
+    private void reconnect() {
+        long wait = FIRST_RETRY_MS;
+        while (true) {
+            synchronized (this) {
+                long until = System.nanoTime() + wait * 1_000_000;
+                try {
+                    for (long left = wait; !closing && !retryNow && left > 0;
+                            left = (until - System.nanoTime()) / 1_000_000) {
+                        wait(left);
+                    }
+                } catch (InterruptedException e) {
+                    return; // only close() would
+                }
+                if (closing) {
+                    return;
+                }
+                retryNow = false;
+                connection = Connection.CONNECTING;
+            }
+            if (connectAgain()) {
+                LOG.log(Level.INFO, "connected to the I2P router again");
+                for (Runnable r : reconnected) {
+                    try {
+                        r.run();
+                    } catch (RuntimeException e) {
+                        LOG.log(Level.WARNING, "after connecting again", e);
+                    }
+                }
+                return;
+            }
+            wait = RETRY_MS;
+        }
+    }
+
+    private boolean connectAgain() {
+        I2PSession s = null;
+        String why;
+        try {
+            s = newSession();
+            synchronized (this) {
+                if (closing) {
+                    return false;
+                }
+                session = s; // close() ends the attempt
+            }
+            s.connect();
+            synchronized (this) {
+                if (!closing && !s.isClosed()) {
+                    connection = Connection.UP;
+                    problem = null;
+                    return true;
+                }
+            }
+            why = "the session was closed at once";
+        } catch (I2PSessionException | IOException | RuntimeException e) {
+            LOG.log(Level.FINE, "no I2P router yet", e);
+            why = String.valueOf(e.getMessage());
+        }
+        if (s != null) {
+            destroy(s);
+            pause();
+        }
+        synchronized (this) {
+            connection = Connection.DOWN;
+            problem = why;
+        }
+        return false;
+    }
+
+    /** Threads of ours on which the library calls the listener because they end a session. */
+    private static final Set<Thread> DESTROYING = ConcurrentHashMap.newKeySet();
+
+    private static void destroy(I2PSession s) {
+        DESTROYING.add(Thread.currentThread());
+        try {
+            s.destroySession();
+        } catch (I2PSessionException e) {
+            LOG.log(Level.FINE, "closing I2CP session", e);
+        } finally {
+            DESTROYING.remove(Thread.currentThread());
+        }
+    }
+
+    /**
+     * Keeps the library from connecting a lost session again, for ever and
+     * even after it was destroyed, which would make two sessions for one
+     * destination. It does so on the thread that called the listener, after
+     * waiting for 10 seconds; interrupted in that wait it gives up. An
+     * interrupt before the wait is lost while the library closes the socket.
+     */
+    private static void giveUp(Thread library) {
+        Thread t = new Thread(() -> {
+            try {
+                for (int i = 0; i < 40 && library.isAlive(); i++) {
+                    library.interrupt();
+                    library.join(200);
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }, "Tegami session end");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /** See {@link #CLOSE_WAIT_MS}. */
+    private static void pause() {
+        try {
+            Thread.sleep(CLOSE_WAIT_MS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     private static void createKeyFile(I2PClient client, Path keyFile) throws IOException {
@@ -197,6 +386,7 @@ public final class I2cpTransport implements Transport {
         if (payload.length > Protocol.MAX_DGRAM) {
             throw new TransportException("datagram of " + payload.length + " bytes exceeds MAX_DGRAM");
         }
+        I2PSession session = this.session;
         if (session.isClosed()) {
             throw new TransportException("I2CP session closed");
         }
@@ -228,18 +418,25 @@ public final class I2cpTransport implements Transport {
     /** Closes the session; when this returns, the same destination can be opened again. */
     @Override
     public void close() {
-        closing = true;
-        try {
-            session.destroySession();
-        } catch (I2PSessionException e) {
-            LOG.log(Level.FINE, "closing I2CP session", e);
+        I2PSession s;
+        Thread r;
+        synchronized (this) {
+            closing = true;
+            connection = Connection.DOWN;
+            s = session;
+            r = reconnecter;
+            notifyAll();
         }
-        if (attempted) {
+        destroy(s);
+        if (r != null && r != Thread.currentThread()) {
             try {
-                Thread.sleep(CLOSE_WAIT_MS);
+                r.join(JOIN_MS);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
+        }
+        if (attempted) {
+            pause();
         }
     }
 
@@ -277,8 +474,9 @@ public final class I2cpTransport implements Transport {
 
         @Override
         public void disconnected(I2PSession s) {
-            if (!closing) {
-                LOG.log(Level.WARNING, "I2CP session disconnected");
+            lost(s);
+            if (!DESTROYING.contains(Thread.currentThread())) {
+                giveUp(Thread.currentThread());
             }
         }
 

@@ -134,6 +134,8 @@ public final class SimNetwork {
         private volatile DatagramHandler handler;
         private boolean online = true;
         private boolean closed;
+        private boolean router = true;
+        private final List<Runnable> reconnected = new ArrayList<>();
         private byte[] seed;
 
         private SimTransport(I2PDestination local) {
@@ -155,6 +157,9 @@ public final class SimNetwork {
             if (closed) {
                 throw new TransportException("transport closed");
             }
+            if (!router) {
+                throw new TransportException("no router");
+            }
             if (payload.length > Protocol.MAX_DGRAM) {
                 throw new TransportException("datagram of " + payload.length + " bytes exceeds MAX_DGRAM");
             }
@@ -173,6 +178,31 @@ public final class SimNetwork {
         /** Takes the node off the network (datagrams to and from it are lost) or back on. */
         public void setOnline(boolean online) {
             this.online = online;
+        }
+
+        /** Stops the node's router, which the node notices, unlike {@link #setOnline}; or starts it again. */
+        public void setRouter(boolean up) {
+            boolean again = up && !router;
+            router = up;
+            online = up;
+            if (again) {
+                reconnected.forEach(Runnable::run);
+            }
+        }
+
+        @Override
+        public Connection connection() {
+            return router ? Connection.UP : Connection.DOWN;
+        }
+
+        @Override
+        public String connectionProblem() {
+            return router ? null : "no router";
+        }
+
+        @Override
+        public void onReconnect(Runnable task) {
+            reconnected.add(task);
         }
 
         public boolean isOnline() {

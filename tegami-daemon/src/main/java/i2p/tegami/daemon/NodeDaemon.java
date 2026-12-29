@@ -126,6 +126,7 @@ public final class NodeDaemon implements AutoCloseable {
         Map<String, Object> s = new LinkedHashMap<>();
         s.put("version", VERSION);
         s.put("destination", node.destination().b32());
+        s.put("connected", node.connected());
         s.put("uptimeSeconds", (scheduler.now() - started) / 1000);
         s.put("routingTable", node.dht().routingTable().size());
         s.put("relaying", node.dht().relaying());

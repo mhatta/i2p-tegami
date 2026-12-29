@@ -23,7 +23,7 @@ package i2p.tegami.client;
  * What a screen shows of the client, also while the store is locked.
  *
  * @param node the state of the DHT node
- * @param nodeError why it could not be started the last time, or {@code null}
+ * @param nodeError why it could not be started the last time, or lost the router; or {@code null}
  * @param destination the node's {@code .b32.i2p} name, or {@code null} while it is not running
  * @param peers the peers in the node's routing table
  * @param initialized whether there is a store
@@ -45,7 +45,7 @@ public record Status(NodeState node, String nodeError, String destination, int p
         /** Connecting to the router. */
         STARTING,
         RUNNING,
-        /** The router could not be reached; tried again every minute. */
+        /** The router could not be reached, or went away; tried again every minute. */
         FAILED
     }
 
