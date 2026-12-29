@@ -98,6 +98,8 @@ public final class TegamiClient implements AutoCloseable {
      * tell whom the sender did not name.
      */
     static final long BCC_SPREAD_MS = 15 * 60_000;
+    /** A timer that comes later than this was held up by more than a busy computer. */
+    private static final long SLEPT_MS = 30_000;
     /** How many copies of a mail are sent at once, unless it is larger than {@link #LARGE}. */
     private static final int COPIES_AT_ONCE = 3;
     /** From this size on, one copy after the other: each is in memory while it is sent. */
@@ -309,6 +311,7 @@ public final class TegamiClient implements AutoCloseable {
                 return;
             }
             for (Outgoing o : List.copyOf(outgoing.values())) {
+                scheduleOverdue(o.rec);
                 pump(o);
             }
         }
@@ -1802,6 +1805,17 @@ public final class TegamiClient implements AutoCloseable {
         }
     }
 
+    /** Copies that were due while they could not be sent: they must not all go out at once now. */
+    private void scheduleOverdue(Map<String, Object> rec) {
+        List<Map<String, Object>> overdue = new ArrayList<>();
+        for (Map<String, Object> r : Folders.recipients(rec)) {
+            if ("waiting".equals(r.get("status")) && r.get("due") instanceof Number due && due.longValue() <= scheduler.now()) {
+                overdue.add(r);
+            }
+        }
+        schedule(overdue);
+    }
+
     /** @throws ClientException if it is of the form used until 0.3.0 */
     private static Address recorded(Map<String, Object> recipient) throws IOException {
         try {
@@ -1847,13 +1861,7 @@ public final class TegamiClient implements AutoCloseable {
                     continue;
                 }
                 interrupted(rec);
-                List<Map<String, Object>> overdue = new ArrayList<>();
-                for (Map<String, Object> r : Folders.recipients(rec)) {
-                    if ("waiting".equals(r.get("status")) && ((Number) r.get("due")).longValue() <= scheduler.now()) {
-                        overdue.add(r);
-                    }
-                }
-                schedule(overdue); // or they would all go out at once
+                scheduleOverdue(rec);
                 Identity from = null;
                 for (Identity i : mail.identities()) {
                     if (i.address().toString().equals(rec.get("from"))) {
@@ -1940,9 +1948,13 @@ public final class TegamiClient implements AutoCloseable {
             return;
         }
         if (next != Long.MAX_VALUE && (o.timer <= now || next < o.timer)) {
+            long at = next;
             o.timer = next;
             scheduler.schedule(next - now, () -> {
                 synchronized (this) {
+                    if (scheduler.now() - at > SLEPT_MS) {
+                        scheduleOverdue(o.rec); // the computer slept, and others have come due meanwhile
+                    }
                     pump(o);
                 }
             });

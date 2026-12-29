@@ -59,6 +59,7 @@ class SeveralRecipientsTest {
     private final SimNetwork net = new SimNetwork(s, new NetworkConditions(10, 100, 0), 7);
     @TempDir
     Path tmp;
+    private SimNetwork.SimTransport router;
     private TegamiClient a;
     private TegamiClient b;
     private String alice;
@@ -70,7 +71,8 @@ class SeveralRecipientsTest {
     @BeforeEach
     void start() throws Exception {
         a = client("a");
-        a.startNode(net.addNode());
+        router = net.addNode();
+        a.startNode(router);
         Files.copy(tmp.resolve("a/node/destination.txt"), tmp.resolve("nodes.txt"));
         b = client("b");
         b.startNode(net.addNode());
@@ -205,6 +207,21 @@ class SeveralRecipientsTest {
         assertEquals(1, got(dave).size());
         assertEquals(1, got(erin).size());
         assertEquals(1, got(bob).size());
+    }
+
+    /** Sent together, blind copies would tell the storage nodes that they belong together. */
+    @Test
+    void blindCopiesDoNotGoOutTogetherWhenTheRouterIsBack() throws Exception {
+        String id = send(new Recipients(List.of(bob), List.of(), List.of(carol, dave, erin)));
+        s.advance(55_000);
+        assertEquals(List.of(State.SENT, State.WAITING, State.WAITING, State.WAITING), states(a, id));
+        router.setRouter(false);
+        s.advance(3_600_000);
+        router.setRouter(true);
+        s.advance(1_000);
+        assertEquals(2, states(a, id).stream().filter(x -> x == State.WAITING).count());
+        done(id);
+        assertEquals(List.of(State.SENT, State.SENT, State.SENT, State.SENT), states(a, id));
     }
 
     @Test
