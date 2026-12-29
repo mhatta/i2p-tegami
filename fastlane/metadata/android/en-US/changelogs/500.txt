@@ -1,0 +1,6 @@
+- Save everything in one encrypted file, restore it, or move to another device
+- Block senders, refuse anonymous mail, or ask strangers for more work
+- A search in the inbox, and a trash from which mail can be put back
+- Notices when the I2P router stops, and connects again when it is back
+- Fixes from a security audit
+- After the update, 0.4.0 can no longer read your mail store
