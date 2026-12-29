@@ -106,6 +106,9 @@ public final class MailClient implements AutoCloseable {
     static final long MISSING_GRACE_MILLIS = 86_400_000L;
     /** How long an Email packet named in a private mailbox is looked for at every poll. */
     static final long SOON_MILLIS = 3_600_000L;
+    /** So often it is looked for at each reading, however soon they follow each other; then at each poll. */
+    private static final int QUICK_TRIES = 5;
+    private static final long SOON_AGAIN_MILLIS = 100_000L;
 
     /**
      * The most proof of work a sender does for one fragment, in bits: about
@@ -651,11 +654,12 @@ public final class MailClient implements AutoCloseable {
             }
         }
         Bytes32 bkey = KeyBundle.bkey(to.hash());
-        // once more if there is none: the mail would fail for good because of one node that knew too little
-        return dht.retrieveBundle(bkey).handle((v, e) -> e == null && v.isPresent()
-                ? CompletableFuture.completedFuture(v) : dht.retrieveBundle(bkey)).thenCompose(f -> f).thenCompose(o ->
-                o.isPresent() ? proven(from, to, o.get()).thenApply(Optional::of) : CompletableFuture.completedFuture(o))
-                .handle((found, err) -> {
+        // once more if there is none, or none that counts: the mail would fail for good because of one node that
+        // knew too little, or made up a bundle of a replaced key, which anybody can
+        java.util.function.Supplier<CompletableFuture<Optional<KeyBundle>>> get = () -> dht.retrieveBundle(bkey).thenCompose(o ->
+                o.isPresent() ? proven(from, to, o.get()).thenApply(Optional::of) : CompletableFuture.completedFuture(o));
+        return get.get().handle((v, e) -> e == null && v.isPresent() ? CompletableFuture.completedFuture(v) : get.get())
+                .thenCompose(f -> f).handle((found, err) -> {
             KeyBundle b;
             try {
                 if (err != null) {
@@ -1279,79 +1283,119 @@ public final class MailClient implements AutoCloseable {
     private static final class Arriving {
         final Identity id;
         final Bytes32 mbx;
-        final long since;
         long last;
 
-        Arriving(Identity id, Bytes32 mbx, long now) {
+        Arriving(Identity id, Bytes32 mbx) {
             this.id = id;
             this.mbx = mbx;
-            this.since = now;
         }
     }
 
     /** By MSID, the oldest first. */
     private final Map<Bytes32, Arriving> arriving = new java.util.LinkedHashMap<>();
     private static final int MAX_ARRIVING = 100;
-    /** How often a mailbox is read in which mail is arriving. */
+    /**
+     * How often a mailbox is read in which mail is arriving, on average. The
+     * time is random, and each mailbox has its own: in step, the mailboxes of
+     * two identities would show that they belong together.
+     */
     static final long ARRIVING_POLL_MILLIS = 20_000L;
     /** For how long after the last fragment. A correspondent can begin mail that never becomes whole. */
     static final long ARRIVING_MILLIS = 900_000L;
-    /** And for how long at the most for one mail. */
-    static final long ARRIVING_MOST_MILLIS = 6 * 3_600_000L;
+    /**
+     * How often at the most, for one mailbox of one day: some three hours. A
+     * correspondent could otherwise begin one mail after the other, and see
+     * to 20 seconds when this program is running.
+     */
+    static final int ARRIVING_MOST = 540;
     /** How many readings of one mailbox may be under way: one waits for its slowest fragment, which can take minutes. */
     static final int ARRIVING_READINGS = 3;
-    /** The readings of {@link #readArriving} under way, by mailbox. */
-    private final Map<Bytes32, Integer> readings = new HashMap<>();
+
+    /** The extra readings of one mailbox. */
+    private static final class Extra {
+        int underWay;
+        int done;
+        boolean scheduled;
+    }
+
+    /** By mailbox; as each is of one day, old ones are of no use. */
+    private final Map<Bytes32, Extra> extras = new java.util.LinkedHashMap<>() {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<Bytes32, Extra> eldest) {
+            return size() > 1000 && !eldest.getValue().scheduled && eldest.getValue().underWay == 0;
+        }
+    };
     private boolean started;
-    private boolean ticking;
 
     private synchronized void arrives(Identity id, Bytes32 mbx, Bytes32 msid) {
-        long now = scheduler.now();
         Arriving a = arriving.get(msid);
         if (a == null) {
             if (arriving.size() >= MAX_ARRIVING) {
                 arriving.remove(arriving.keySet().iterator().next());
             }
-            a = new Arriving(id, mbx, now);
+            a = new Arriving(id, mbx);
             arriving.put(msid, a);
         }
-        a.last = now;
-        if (started && !ticking) {
-            ticking = true;
-            schedule("arriving", ARRIVING_POLL_MILLIS, this::readArriving);
+        a.last = scheduler.now();
+        if (started) {
+            readAgain(mbx);
+        }
+    }
+
+    /** Lets {@link #readArriving} run for {@code mbx} after a while, unless it is going to, or has done so too often. */
+    private synchronized void readAgain(Bytes32 mbx) {
+        Extra x = extras.computeIfAbsent(mbx, k -> new Extra());
+        if (!closed && !x.scheduled && x.done < ARRIVING_MOST) {
+            x.scheduled = true;
+            schedule("arriving " + mbx.toHex(), ARRIVING_POLL_MILLIS / 2 + (long) (random.nextDouble() * ARRIVING_POLL_MILLIS),
+                    () -> readArriving(mbx));
         }
     }
 
     /**
-     * Reads the mailboxes in which mail is arriving again and again until it
+     * Reads a mailbox in which mail is arriving again and again until it
      * is there, without waiting for the next poll, or for the slowest fragment
      * of the last one: the last few of a long mail took a round of some
      * minutes each otherwise.
      */
-    private void readArriving() {
-        Map<Bytes32, Arriving> boxes = new java.util.LinkedHashMap<>();
+    private void readArriving(Bytes32 mbx) {
+        Identity id = null;
+        Extra x;
         synchronized (this) {
             long now = scheduler.now();
-            arriving.values().removeIf(a -> now - a.last >= ARRIVING_MILLIS || now - a.since >= ARRIVING_MOST_MILLIS
-                    || state.account(a.id.address()) == null);
-            ticking = !closed && !arriving.isEmpty();
-            if (!ticking) {
-                return;
-            }
+            timers.remove("arriving " + mbx.toHex());
+            x = extras.get(mbx);
+            x.scheduled = false;
+            arriving.values().removeIf(a -> now - a.last >= ARRIVING_MILLIS || state.account(a.id.address()) == null);
             for (Arriving a : arriving.values()) {
-                if (readings.getOrDefault(a.mbx, 0) < ARRIVING_READINGS) {
-                    boxes.put(a.mbx, a);
+                if (a.mbx.equals(mbx)) {
+                    id = a.id;
                 }
             }
-            boxes.keySet().forEach(m -> readings.merge(m, 1, Integer::sum));
+            if (closed || id == null) {
+                return;
+            }
+            readAgain(mbx);
+            if (x.underWay >= ARRIVING_READINGS) {
+                return;
+            }
+            x.underWay++;
+            x.done++;
         }
-        boxes.forEach((mbx, a) -> readMailbox(new Reading(a.id, mbx, false, Protocol.epoch(scheduler.now()), true,
-                java.util.Collections.synchronizedList(new ArrayList<>())), IndexCursor.START).whenComplete((v, e) -> {
-                    synchronized (this) {
-                        readings.computeIfPresent(mbx, (k, n) -> n == 1 ? null : n - 1);
-                    }
-                }));
-        schedule("arriving", ARRIVING_POLL_MILLIS, this::readArriving);
+        CompletableFuture<Void> f;
+        try {
+            f = readMailbox(new Reading(id, mbx, false, Protocol.epoch(scheduler.now()), true,
+                    java.util.Collections.synchronizedList(new ArrayList<>())), IndexCursor.START);
+        } catch (RuntimeException e) { // locked, or the identity deleted, just now
+            f = Futures.failed(e);
+        }
+        f.whenComplete((v, e) -> {
+            synchronized (this) {
+                x.underWay--;
+            }
+        });
     }
 
     /**
@@ -1367,14 +1411,16 @@ public final class MailClient implements AutoCloseable {
         long now = scheduler.now();
         Missing m = missing.remove(key);
         long since = m == null ? now : m.since();
-        int tries = m == null || !pub && now - since < SOON_MILLIS ? 1 : m.tries() + 1;
+        boolean soon = !pub && now - since < SOON_MILLIS;
+        int tries = m == null ? 1 : soon ? Math.min(m.tries() + 1, QUICK_TRIES) : m.tries() + 1;
         if (now - since >= MISSING_GRACE_MILLIS) {
             return false;
         }
         if (missing.size() >= MAX_MISSING) {
             missing.remove(missing.keySet().iterator().next());
         }
-        long wait = tries < 2 ? 0 : Math.min(6 * 3_600_000L, 600_000L << Math.min(tries - 2, 10));
+        // a correspondent can name any number of packets that do not exist
+        long wait = soon ? tries < QUICK_TRIES ? 0 : SOON_AGAIN_MILLIS : tries < 2 ? 0 : Math.min(6 * 3_600_000L, 600_000L << Math.min(tries - 2, 10));
         missing.put(key, new Missing(since, tries, now + wait));
         return true;
     }

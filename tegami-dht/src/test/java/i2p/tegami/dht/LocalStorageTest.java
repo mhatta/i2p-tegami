@@ -432,6 +432,28 @@ abstract class LocalStorageTest {
     }
 
     /** Parts that never become whole do not fill the memory, and do not stay. */
+    /** One proof of work does for any number of made-up certificates of one address; they must not push out others. */
+    @Test
+    void certificatesOfOneAddressPushOutOnlyEachOther() {
+        TestPackets.Replaced id = new TestPackets.Replaced(T0);
+        TestPackets.Replaced bad = new TestPackets.Replaced(T0);
+        List<i2p.tegami.protocol.data.SuccessionPart> parts = TestPackets.parts(id.certificate);
+        LocalStorage s = new LocalStorage(new MemoryPacketStore(), DhtConfig.DEFAULT.withPowFloor(0));
+        assertEquals(Status.SUCCESS, s.store(parts.get(0), T0));
+        byte[] c = bad.certificate.encode();
+        for (int i = 0; i < LocalStorage.MAX_INCOMPLETE + 10; i++) {
+            c[c.length - 1 - i % 100]++;
+            try {
+                s.store(TestPackets.parts(i2p.tegami.protocol.data.Succession.decode(c)).get(0), T0);
+            } catch (i2p.tegami.protocol.MalformedPacketException e) {
+                throw new AssertionError(e);
+            }
+        }
+        assertEquals(Status.SUCCESS, s.store(parts.get(1), T0));
+        assertEquals(Status.SUCCESS, s.store(parts.get(2), T0));
+        assertEquals(3, s.successionParts(parts.get(0).bkey()).size());
+    }
+
     @Test
     void incompleteCertificatesAreForgotten() {
         TestPackets.Replaced id = new TestPackets.Replaced(T0);

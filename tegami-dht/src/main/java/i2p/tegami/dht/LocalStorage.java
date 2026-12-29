@@ -245,9 +245,11 @@ public final class LocalStorage {
     /** The parts of a certificate that is not complete yet; each fits its hash, but nobody vouches for the whole. */
     private static final class Incomplete {
         final SuccessionPart[] parts = new SuccessionPart[Succession.PARTS];
+        final Bytes32 bkey;
         final long since;
 
-        Incomplete(long since) {
+        Incomplete(Bytes32 bkey, long since) {
+            this.bkey = bkey;
             this.since = since;
         }
 
@@ -264,6 +266,7 @@ public final class LocalStorage {
     /** By {@code HC}, the oldest first. In memory only: whoever stores a certificate sends all parts at once. */
     private final java.util.Map<Bytes32, Incomplete> incomplete = new java.util.LinkedHashMap<>();
     static final int MAX_INCOMPLETE = 256;
+    static final int MAX_INCOMPLETE_EACH = 8;
     static final long INCOMPLETE_MILLIS = 600_000L;
 
     private Status storeSuccessionPart(SuccessionPart p, long now) {
@@ -292,10 +295,16 @@ public final class LocalStorage {
         incomplete.values().removeIf(i -> now - i.since >= INCOMPLETE_MILLIS);
         Incomplete i = incomplete.get(p.hash());
         if (i == null) {
+            // one proof of work does for any number of made-up certificates of an address: they push out each other only
+            List<Bytes32> same = incomplete.entrySet().stream().filter(e -> e.getValue().bkey.equals(p.bkey()))
+                    .map(java.util.Map.Entry::getKey).toList();
+            if (same.size() >= MAX_INCOMPLETE_EACH) {
+                incomplete.remove(same.get(0));
+            }
             if (incomplete.size() >= MAX_INCOMPLETE) {
                 incomplete.remove(incomplete.keySet().iterator().next());
             }
-            i = new Incomplete(now);
+            i = new Incomplete(p.bkey(), now);
             incomplete.put(p.hash(), i);
         }
         i.parts[p.part()] = p;

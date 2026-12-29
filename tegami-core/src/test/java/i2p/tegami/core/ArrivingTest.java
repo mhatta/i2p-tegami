@@ -124,6 +124,53 @@ class ArrivingTest {
         assertEquals(1, b.messages(bob).size());
     }
 
+    /**
+     * Two identities of one program get mail at the same time. Whoever can watch both mailboxes must not see
+     * them read in step: it would tell that they belong together.
+     */
+    @Test
+    void twoIdentitiesAreNotReadInStep() throws Exception {
+        MailNet net = new MailNet(NetworkConditions.PERFECT, 6, 8, MailConfig.DEFAULT);
+        MailClient a = net.client(tmp.resolve("a"), 0);
+        java.util.Map<Bytes32, java.util.List<Long>> times = new java.util.HashMap<>();
+        MailClient b = net.client(tmp.resolve("b"), new HostileNodesTest.Net(net.nodes.get(1)) {
+            @Override
+            public CompletableFuture<DhtNode.IndexPage> retrieveIndex(Bytes32 mbx, int minPow, IndexCursor after) {
+                times.computeIfAbsent(mbx, k -> new java.util.ArrayList<>()).add(net.scheduler.now());
+                return super.retrieveIndex(mbx, minPow, after);
+            }
+        });
+        Identity alice = a.createIdentity("Alice");
+        net.await(a.publishBundle(alice));
+        Identity[] ids = {b.createIdentity("Bob"), b.createIdentity("Robert")};
+        for (Identity id : ids) {
+            net.await(b.publishBundle(id));
+            net.await(b.send(id, alice.address(), HostileNodesTest.mail("hello"), true));
+        }
+        net.await(a.poll(alice));
+        assertEquals(2, a.messages(alice).size());
+        b.start(Duration.ofHours(12));
+        for (Identity id : ids) {
+            Sending s = new Sending();
+            CompletableFuture<MailClient.SendResult> f = a.send(alice, id.address(), big(800_000), true, s);
+            assertTrue(net.scheduler.runUntil(() -> s.stored() >= 5, 3_600_000));
+            s.cancel();
+            net.failure(f);
+        }
+        net.scheduler.advance(60_000);
+        times.clear();
+        for (Identity id : ids) {
+            net.await(b.poll(id, true));
+        }
+        long start = net.scheduler.now();
+        net.scheduler.advance(600_000);
+        java.util.List<java.util.List<Long>> read = times.values().stream()
+                .map(l -> l.stream().filter(t -> t > start).toList()).filter(l -> l.size() > 10).toList();
+        assertEquals(2, read.size());
+        long together = read.get(0).stream().filter(t -> read.get(1).stream().anyMatch(u -> Math.abs(t - u) < 200)).count();
+        assertTrue(together < read.get(0).size() / 4, together + " of " + read.get(0).size());
+    }
+
     private static int have(MailClient c, Identity id) {
         try {
             return c.incoming(id).stream().mapToInt(MailClient.Incoming::have).sum();

@@ -76,7 +76,7 @@ first.
 
 **Part of a certificate.** Check its hash, its proof of work as for a key bundle, and that `SINCE` is not more than one day in
 the future. If the node holds a certificate for `BKEY` whose `SINCE` is the same or larger: status 7. Else keep the part, with
-status 0, until all three are there, but only for a while and only so many (10 minutes and 256 certificates in the reference
+status 0, until all three are there, but only for a while and only so many (10 minutes, 256 certificates, and 8 of one address in the reference
 implementation). Then check the certificate, and that its address belongs to `BKEY`: status 3 if not. A valid one takes the place
 of an older one, and the bundle held for `BKEY` is deleted.
 

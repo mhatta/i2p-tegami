@@ -175,6 +175,30 @@ class SuccessionMailTest {
         assertTrue(t.getMessage().contains("was replaced"), "" + t);
     }
 
+    /** Anybody can make a bundle that says the key was replaced. One relay that answers with it must not stop the mail. */
+    @Test
+    void aMadeUpBundleDoesNotStopTheMail() throws Exception {
+        CompositeSignature.PrivateKey other = CompositeSignature.generate(MailNet.R);
+        long now = net.scheduler.now();
+        byte[] c = i2p.tegami.protocol.data.Succession.create(i2p.tegami.crypto.Address.keyHash(a.signingKey().publicKey()),
+                a.reserveKey(), other.publicKey(), now, MailNet.R).encode();
+        c[c.length - 5] ^= 1;
+        KeyBundle made = KeyBundle.create(other, i2p.tegami.protocol.data.Succession.decode(c), b.newestKey().publicKey(),
+                now, now + 86_400_000L, 0, MailNet.R);
+        made.verifyFor(a.address()); // looks right by itself
+        int[] asked = {0};
+        MailClient carol = net.client(tmp.resolve("carol"), new HostileNodesTest.Net(net.nodes.get(2)) {
+            @Override
+            public java.util.concurrent.CompletableFuture<java.util.Optional<KeyBundle>> retrieveBundle(Bytes32 k) {
+                return asked[0]++ == 0 ? java.util.concurrent.CompletableFuture.completedFuture(java.util.Optional.of(made))
+                        : super.retrieveBundle(k);
+            }
+        });
+        Identity id = carol.createIdentity("Carol");
+        net.await(carol.send(id, a.address(), mail("hello"), true));
+        assertTrue(next(alice, a).text().endsWith("hello"));
+    }
+
     /** A certificate that does not come along is not fetched, since that would show when the mail was read. */
     @Test
     void withoutACertificateNothingIsShown() throws Exception {

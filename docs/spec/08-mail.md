@@ -25,7 +25,8 @@ and MUST have removed any such header that came with the mail.
 
 1. Get the recipient's key bundle: one kept for at most 24 hours, or from the DHT.
    Check it as in [3.2](03-identities.md#32-key-bundles). If the DHT returns none,
-   or one with a smaller `FROM`, a sender SHOULD go on with the one it has until
+   or one of VER 0x03 whose certificate cannot be found, a sender SHOULD ask once more, through other relays: anybody can
+   make up such a bundle. If there is still none, or only one with a smaller `FROM`, it SHOULD go on with the one it has until
    `UNTIL`. If the bundle has VER 0x03, get the certificate it names, unless it is known already, and check it. Refuse
    a bundle of a key that is known to be replaced.
 2. Take the private mailbox, if the mail is signed and the recipient gave one
@@ -68,8 +69,10 @@ program: it would tell the storage nodes. A phone, which cannot look often all d
 MAY look more often while the program is on the screen, but only through relays.
 While a long mail is arriving in a private mailbox, the recipient MAY read that mailbox more often: the nodes that see it
 are the ones it fetches the packets from, or that see so much traffic anyway. It MUST stop that some time after the last
-fragment, for a correspondent can begin mail that never becomes whole. The reference implementation reads it every 20
-seconds, also while some packets are still being fetched, until 15 minutes after the last fragment.
+fragment, for a correspondent can begin mail that never becomes whole. It MUST choose
+the times for each mailbox at random and on their own: read in step, the mailboxes of two addresses show that they belong
+together. The reference implementation reads it after 10 to 30 seconds each time, also while some packets are still being
+fetched, until 15 minutes after the last fragment, and 540 times a day at the most.
 In the public mailbox it asks with MINPOW set to its own bundle's `POW`,
 and MUST ignore entries with less.
 
