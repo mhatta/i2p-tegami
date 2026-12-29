@@ -16,7 +16,7 @@ with Bote.
 **Status: early.** Releases are numbered 0.x: the protocol may still change,
 and then all have to update together. 0.4.0 did so: it and later versions
 cannot exchange mail with 0.3.0, and
-[everybody got a new address](docs/releases/0.4.0.md). 0.5.0 to 0.5.2
+[everybody got a new address](docs/releases/0.4.0.md). 0.5.0 to 0.5.3
 work together with 0.4.0.
 Tegami has had no outside review, so do not rely on it where a mistake would
 hurt someone. Mail travels through four built-in nodes, all run by the
@@ -111,6 +111,7 @@ and can require relays. The setup screen says so too.
 | `tegami-engine` | What the programs with the web interface share: JSON API, SMTP and IMAP, the pages | M6, M8 |
 | `tegami-plugin` | I2P router plugin: `tegami-engine` in the router console | M6 |
 | `tegami-mail` | `tegami-engine` as a program of its own, with a web server on 127.0.0.1 | 0.3.0 |
+| `tegami-echo` | An address that answers mail by itself, for new users to try; [in no package](tegami-echo/README.md) | 0.5.3 |
 | `android` | The Android app, a Gradle build of its own; calls `tegami-client` directly | M9 |
 | `tegami-testvectors` | Generator for the specification's test vectors | M0, M1 |
 
@@ -159,7 +160,7 @@ See [dev/README.md](dev/README.md) for i2pd and for two-router runs.
 
 `docs/test-vectors/` holds the test vectors for Appendix B of the
 specification: `crypto-v1` (addresses, signatures, X-Wing, seals, storage)
-and `protocol-v1` (key bundle, Email packets, mailbox keys, proof of work,
+and `protocol-v1` (key bundle, certificate, Email packets, mailbox keys, proof of work,
 return path, node record). They are regenerated and compared on every build. After an
 intended change, regenerate them with
 

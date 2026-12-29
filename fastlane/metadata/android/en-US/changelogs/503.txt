@@ -1,0 +1,4 @@
+- Write down the reserve key of your address, so that you can keep the address if the phone is lost or stolen (the step that uses it comes with 0.6.0)
+- Understands addresses whose signing key was replaced, and warns of mail signed with the old one
+- Once updated, 0.5.2 cannot open the data any more
+- Tells when a long mail has stopped arriving, and lets you remove it

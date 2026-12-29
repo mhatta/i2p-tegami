@@ -49,7 +49,7 @@ matter.
 - The protocol may change before 1.0, and then everyone has to update. 0.4.0 was such a
   change: it does not work together with 0.3.0, and everybody got a new address. If you
   come from 0.3.0, read [its notes](releases/0.4.0.md) before you update. 0.5.0 to
-  0.5.2 work together with 0.4.0, but [there is no way back](releases/0.5.0.md#updating) without a copy
+  0.5.3 work together with 0.4.0, but [there is no way back](releases/0.5.0.md#updating) without a copy
   of your data.
 
 ## Which one do I want?
@@ -83,7 +83,7 @@ under "Assets" of the topmost release. You need only these:
 | Android | `tegami-android-VERSION.apk` |
 | `tegami-node` | see [Running a node](#running-a-node) |
 
-`VERSION` stands for the number of the release, such as 0.5.2.
+`VERSION` stands for the number of the release, such as 0.5.3.
 
 ## The plugin
 
@@ -224,6 +224,11 @@ under, so make one just for that.
 - **Make a backup** now and then: **Settings → Save a backup** (from 0.5.0) puts everything in one
   encrypted file, which opens with your password. Keep it on another device. With 0.4.0 and
   before, stop Tegami and copy the directory above.
+- **Write down the reserve key** (from 0.5.3): **Identities → Write down the reserve key**. If this
+  computer is lost, or somebody steals your keys, it will let you keep your address. The step that
+  uses it comes with 0.6.0, but the copy has to be made before you need it. Keep it on paper, away from
+  the computer, and show it to nobody: **whoever has it can take your address over**. It does not
+  open your mail, so it does not replace a backup.
 - **Do not use one address on two devices.** Whichever fetches a mail first takes it off the network.
   To go on with another device, use **Settings → Move to another device** (from 0.5.0) and choose
   the file on the first page there.
