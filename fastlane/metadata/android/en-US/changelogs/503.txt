@@ -2,3 +2,4 @@
 - Understands addresses whose signing key was replaced, and warns of mail signed with the old one
 - Once updated, 0.5.2 cannot open the data any more
 - Tells when a long mail has stopped arriving, and lets you remove it
+- The last parts of a long mail come sooner

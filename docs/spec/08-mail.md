@@ -66,6 +66,10 @@ often, but at least once an hour, and each time from an hour before to an hour a
 midnight UTC. The interval SHOULD NOT depend on whether somebody is using the
 program: it would tell the storage nodes. A phone, which cannot look often all day,
 MAY look more often while the program is on the screen, but only through relays.
+While a long mail is arriving in a private mailbox, the recipient MAY read that mailbox more often: the nodes that see it
+are the ones it fetches the packets from, or that see so much traffic anyway. It MUST stop that some time after the last
+fragment, for a correspondent can begin mail that never becomes whole. The reference implementation reads it every 20
+seconds, also while some packets are still being fetched, until 15 minutes after the last fragment.
 In the public mailbox it asks with MINPOW set to its own bundle's `POW`,
 and MUST ignore entries with less.
 

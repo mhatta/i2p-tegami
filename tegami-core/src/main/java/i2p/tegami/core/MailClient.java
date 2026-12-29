@@ -719,6 +719,8 @@ public final class MailClient implements AutoCloseable {
     private final Map<Bytes32, Long> readInFull = new HashMap<>();
     /** When all of a mailbox of one day was last read and nothing in it was missing, by its key; as above. */
     private final Map<Bytes32, Long> readToEnd = new HashMap<>();
+    /** When a reading of a mailbox last left something for later. Readings can overlap. */
+    private final Map<Bytes32, Long> leftOver = new HashMap<>();
     /** How often a quick poll reads the days before and after today, too. */
     static final long OTHER_DAYS_MILLIS = 3_600_000L;
 
@@ -794,6 +796,7 @@ public final class MailClient implements AutoCloseable {
         synchronized (this) {
             MailState.Account acc = account(id);
             readToEnd.values().removeIf(t -> now - t >= OTHER_DAYS_MILLIS);
+            leftOver.values().removeIf(t -> now - t >= OTHER_DAYS_MILLIS);
             acc.handled.values().removeIf(t -> t + config.retention().toMillis() <= now);
             acc.contacts.values().removeIf(c -> c.outOfUse(config, now));
             dropStalePending(id, now);
@@ -880,7 +883,8 @@ public final class MailClient implements AutoCloseable {
     }
 
     /** The reading of one mailbox of one day. */
-    private static final class Reading {
+    private final class Reading {
+        final long began = scheduler.now();
         final Identity id;
         final Bytes32 mbx;
         final boolean pub;
@@ -952,6 +956,9 @@ public final class MailClient implements AutoCloseable {
             }
             r.pages++;
             if (todo.isEmpty()) {
+                if (r.incomplete) {
+                    notToEnd(r);
+                }
                 return r.quick && known ? CompletableFuture.completedFuture(null) : nextPage(r, page);
             }
             Deletions del = new Deletions();
@@ -963,7 +970,7 @@ public final class MailClient implements AutoCloseable {
                         failure.completeExceptionally(new IllegalStateException("the mail client is closed"));
                         return CompletableFuture.completedFuture(null);
                     }
-                    return fetch(id, e, r.pub, r.got, del).handle((ok, x) -> {
+                    return fetch(id, r.mbx, e, r.pub, r.got, del).handle((ok, x) -> {
                         if (x != null) {
                             failure.completeExceptionally(x); // the others are read all the same
                         }
@@ -984,7 +991,7 @@ public final class MailClient implements AutoCloseable {
                         synchronized (this) {
                             todo.forEach(e -> fetching.remove(new Wanted(id.address(), e.key())));
                             if (x != null || r.incomplete) {
-                                readToEnd.remove(r.mbx);
+                                notToEnd(r);
                             }
                         }
                     })
@@ -999,10 +1006,16 @@ public final class MailClient implements AutoCloseable {
         });
     }
 
+    private synchronized void notToEnd(Reading r) {
+        readToEnd.remove(r.mbx);
+        leftOver.put(r.mbx, scheduler.now());
+    }
+
     private CompletableFuture<Void> nextPage(Reading r, DhtNode.IndexPage page) {
         if (!page.next().isPresent()) {
-            if (!r.incomplete) {
-                synchronized (this) {
+            synchronized (this) {
+                // another reading that began later, or ended meanwhile, may have left something
+                if (!r.incomplete && leftOver.getOrDefault(r.mbx, Long.MIN_VALUE) < r.began) {
                     readToEnd.put(r.mbx, scheduler.now());
                 }
             }
@@ -1201,7 +1214,7 @@ public final class MailClient implements AutoCloseable {
      *
      * @return whether the entry was dealt with (opened or found not to be ours)
      */
-    private CompletableFuture<Boolean> fetch(Identity id, IndexPacket.Entry entry, boolean pub,
+    private CompletableFuture<Boolean> fetch(Identity id, Bytes32 mbx, IndexPacket.Entry entry, boolean pub,
             List<ReceivedMessage> got, Deletions del) {
         return dht.retrieveEmailAt(entry.key()).thenCompose(located -> {
             if (!located.value().isPresent()) {
@@ -1252,9 +1265,93 @@ public final class MailClient implements AutoCloseable {
             }
             // spec 9.5: saved on the device, so delete from the DHT
             del.add(entry.key(), f.da(), located.nodes());
+            if (!pub && f.nfr() > 1) {
+                arrives(id, mbx, f.msid());
+            }
             assemble(id, f.msid(), f.nfr(), got);
             return CompletableFuture.completedFuture(true);
         });
+    }
+
+    // ---- mail that is arriving
+
+    /** A mail of which some fragments came from a private mailbox, and others did not yet. */
+    private static final class Arriving {
+        final Identity id;
+        final Bytes32 mbx;
+        final long since;
+        long last;
+
+        Arriving(Identity id, Bytes32 mbx, long now) {
+            this.id = id;
+            this.mbx = mbx;
+            this.since = now;
+        }
+    }
+
+    /** By MSID, the oldest first. */
+    private final Map<Bytes32, Arriving> arriving = new java.util.LinkedHashMap<>();
+    private static final int MAX_ARRIVING = 100;
+    /** How often a mailbox is read in which mail is arriving. */
+    static final long ARRIVING_POLL_MILLIS = 20_000L;
+    /** For how long after the last fragment. A correspondent can begin mail that never becomes whole. */
+    static final long ARRIVING_MILLIS = 900_000L;
+    /** And for how long at the most for one mail. */
+    static final long ARRIVING_MOST_MILLIS = 6 * 3_600_000L;
+    /** How many readings of one mailbox may be under way: one waits for its slowest fragment, which can take minutes. */
+    static final int ARRIVING_READINGS = 3;
+    /** The readings of {@link #readArriving} under way, by mailbox. */
+    private final Map<Bytes32, Integer> readings = new HashMap<>();
+    private boolean started;
+    private boolean ticking;
+
+    private synchronized void arrives(Identity id, Bytes32 mbx, Bytes32 msid) {
+        long now = scheduler.now();
+        Arriving a = arriving.get(msid);
+        if (a == null) {
+            if (arriving.size() >= MAX_ARRIVING) {
+                arriving.remove(arriving.keySet().iterator().next());
+            }
+            a = new Arriving(id, mbx, now);
+            arriving.put(msid, a);
+        }
+        a.last = now;
+        if (started && !ticking) {
+            ticking = true;
+            schedule("arriving", ARRIVING_POLL_MILLIS, this::readArriving);
+        }
+    }
+
+    /**
+     * Reads the mailboxes in which mail is arriving again and again until it
+     * is there, without waiting for the next poll, or for the slowest fragment
+     * of the last one: the last few of a long mail took a round of some
+     * minutes each otherwise.
+     */
+    private void readArriving() {
+        Map<Bytes32, Arriving> boxes = new java.util.LinkedHashMap<>();
+        synchronized (this) {
+            long now = scheduler.now();
+            arriving.values().removeIf(a -> now - a.last >= ARRIVING_MILLIS || now - a.since >= ARRIVING_MOST_MILLIS
+                    || state.account(a.id.address()) == null);
+            ticking = !closed && !arriving.isEmpty();
+            if (!ticking) {
+                return;
+            }
+            for (Arriving a : arriving.values()) {
+                if (readings.getOrDefault(a.mbx, 0) < ARRIVING_READINGS) {
+                    boxes.put(a.mbx, a);
+                }
+            }
+            boxes.keySet().forEach(m -> readings.merge(m, 1, Integer::sum));
+        }
+        boxes.forEach((mbx, a) -> readMailbox(new Reading(a.id, mbx, false, Protocol.epoch(scheduler.now()), true,
+                java.util.Collections.synchronizedList(new ArrayList<>())), IndexCursor.START).whenComplete((v, e) -> {
+                    synchronized (this) {
+                        readings.computeIfPresent(mbx, (k, n) -> n == 1 ? null : n - 1);
+                    }
+                }));
+        schedule("arriving", ARRIVING_POLL_MILLIS, this::readArriving);
     }
 
     /**
@@ -1332,6 +1429,7 @@ public final class MailClient implements AutoCloseable {
             if (names.size() < nfr) {
                 return;
             }
+            arriving.remove(msid);
             for (String n : names) {
                 fs.add(Fragment.decode(store.read(n), params));
             }
@@ -1500,6 +1598,7 @@ public final class MailClient implements AutoCloseable {
      * keeps none that still come. Does nothing if there are none.
      */
     public synchronized void dropIncoming(Identity id, Bytes32 msid) throws IOException {
+        arriving.remove(msid);
         String prefix = "pending/" + owner(id) + "_" + msid.toHex() + "_";
         List<String> names = store.list("pending").stream().filter(n -> n.startsWith(prefix)).toList();
         if (names.isEmpty()) {
@@ -1605,8 +1704,11 @@ public final class MailClient implements AutoCloseable {
      * Starts maintenance every hour (the first one now) and, if
      * {@code pollInterval} is not {@code null}, polls every identity at that
      * interval ({@code POLL_INTERVAL}, pending), {@link #poll(Identity, boolean) quickly}.
+     * From then on the rest of a mail of which a part has come is fetched
+     * sooner, whoever polls.
      */
     public synchronized void start(Duration pollInterval) {
+        started = true;
         every("maintain", 0, 3_600_000L, this::maintain);
         if (pollInterval != null) {
             every("poll", pollInterval.toMillis(), pollInterval.toMillis(), this::pollAll);
