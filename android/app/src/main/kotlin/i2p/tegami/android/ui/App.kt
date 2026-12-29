@@ -74,6 +74,7 @@ fun App(model: MainViewModel) {
                     Place.Blocked -> BlockedScreen(model)
                     Place.Unwanted -> UnwantedScreen(model)
                     Place.Backup -> BackupScreen(model, s)
+                    Place.Trash -> TrashScreen(model)
                     Place.Address -> AddressScreen(model)
                     Place.NewIdentity -> NewIdentityScreen(model, back = { model.back() })
                     Place.RenameAddress -> RenameAddressScreen(model)

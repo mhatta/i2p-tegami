@@ -128,6 +128,7 @@ sealed interface Place {
     data object Blocked : Place
     data object Unwanted : Place
     data object Backup : Place
+    data object Trash : Place
     data object Address : Place
     data object NewIdentity : Place
     data object RenameAddress : Place
@@ -262,6 +263,9 @@ class MainViewModel(
         private set
     var mails by mutableStateOf<List<Mail>?>(null)
         private set
+    /** What was deleted from the inbox, here or by a mail program before the mail moved to this device. */
+    var trash by mutableStateOf<List<Mail>>(emptyList())
+        private set
     /** The words that must be in the [mails] shown; null while the user does not search. */
     var search by mutableStateOf<String?>(null)
         private set
@@ -379,6 +383,7 @@ class MainViewModel(
     private fun forget() {
         identities = null
         mails = null
+        trash = emptyList()
         search = null
         found = null
         open = null
@@ -402,6 +407,7 @@ class MainViewModel(
         val contacts: List<ContactEntry>,
         val blocked: List<String>,
         val mails: List<Mail>,
+        val trash: List<Mail>,
         val sent: List<Outgoing>?,
         val choices: Choices?,
         val draft: Draft?,
@@ -423,6 +429,7 @@ class MainViewModel(
                 Read(
                     ids, address, contacts, client.blocked(),
                     address?.let { a -> messages(a).map { Mail(it, Sender.of(it.from(), it.signer(), known)) } }.orEmpty(),
+                    address?.let { a -> client.trash(a).map { Mail(it, Sender.of(it.from(), it.signer(), known)) } }.orEmpty(),
                     if (at == Place.Sent || at is Place.SentMessage) {
                         client.sent().map { m -> Outgoing(m, names(m.recipients.map { it.address }, known)) }
                     } else {
@@ -447,6 +454,7 @@ class MainViewModel(
             contacts = r.contacts
             blocked = r.blocked
             mails = r.mails
+            trash = r.trash
             offerNotices = r.offerNotices
             addressesChanged = r.addressesChanged
             r.address?.let { a -> // the address it was to go out from may be deleted
@@ -687,6 +695,7 @@ class MainViewModel(
     fun show(address: String) {
         current = address
         mails = null
+        trash = emptyList()
         act { }
     }
 
@@ -730,7 +739,7 @@ class MainViewModel(
     }
 
     private fun read(id: String) {
-        val mail = mails?.find { it.summary.id() == id } ?: return
+        val mail = (mails.orEmpty() + trash).find { it.summary.id() == id } ?: return
         val address = current ?: return
         act {
             val p = Mime.parse(client.message(address, id).message())
@@ -747,10 +756,28 @@ class MainViewModel(
         openSent = OpenSent(id, p?.text(), p?.attachments().orEmpty())
     }
 
-    fun deleteOpen() {
+    /** Whether the open mail is in the trash: then it can be put back, or deleted for good. */
+    val openIsTrash: Boolean get() = open?.mail?.summary?.place()?.let { it != MessageSummary.Place.INBOX } == true
+
+    /** Puts the open mail in the trash, or deletes it for good if it is there; goes back to the list. */
+    fun deleteOpen(done: () -> Unit = {}) {
         val id = open?.mail?.summary?.id() ?: return
         val address = current ?: return
-        act(after = { go(Place.Inbox) }) { client.deleteMessage(address, id) }
+        val forGood = openIsTrash
+        act(after = { back(); done() }) {
+            if (forGood) client.deleteMessage(address, id) else client.setPlace(address, id, MessageSummary.Place.TRASH)
+        }
+    }
+
+    fun putBackOpen(done: () -> Unit = {}) {
+        val id = open?.mail?.summary?.id() ?: return
+        val address = current ?: return
+        act(after = { back(); done() }) { client.setPlace(address, id, MessageSummary.Place.INBOX) }
+    }
+
+    fun emptyTrash() {
+        val address = current ?: return
+        act { client.emptyTrash(address) }
     }
 
     /** Adds or renames a contact, and goes back. */
@@ -758,7 +785,7 @@ class MainViewModel(
         after = {
             back()
             open = open?.let { o ->
-                mails?.find { it.summary.id() == o.mail.summary.id() }?.let { o.of(it) } ?: o
+                (mails.orEmpty() + trash).find { it.summary.id() == o.mail.summary.id() }?.let { o.of(it) } ?: o
             }
         },
     ) { client.putContact(name, address) }

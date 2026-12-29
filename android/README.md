@@ -22,7 +22,7 @@ directly. Android 8.0 (API 26) or later.
 - looking for mail in the background, with notifications that say only how
   many are unread
 
-- a search in the inbox
+- a search in the inbox, and a trash
 - a backup in one encrypted file, which the plugin and tegami-mail can read
   too; restoring one at the first start; moving to another device
 

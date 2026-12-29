@@ -94,6 +94,9 @@ fun InboxScreen(model: MainViewModel, s: Status) {
             if (model.search == null && !model.mails.isNullOrEmpty()) {
                 IconButton({ model.search("") }) { Icon(painterResource(R.drawable.ic_search), stringResource(R.string.search)) }
             }
+            if (model.trash.isNotEmpty()) {
+                IconButton({ model.go(Place.Trash) }) { Icon(painterResource(R.drawable.ic_delete), stringResource(R.string.trash)) }
+            }
             IdentityMenu(model)
         },
         button = {
@@ -118,7 +121,7 @@ fun InboxScreen(model: MainViewModel, s: Status) {
             }
             // room below, so that the button does not cover the last one
             else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
-                items(mails, { it.summary.id() }) { m -> Row(m) { model.go(Place.Message(m.summary.id())) } }
+                items(mails, { it.summary.id() }) { m -> MailRow(m) { model.go(Place.Message(m.summary.id())) } }
             }
         }
     }
@@ -267,7 +270,7 @@ private fun StatusLine(model: MainViewModel, s: Status) {
 }
 
 @Composable
-private fun Row(m: Mail, onClick: () -> Unit) {
+internal fun MailRow(m: Mail, onClick: () -> Unit) {
     val unread = stringResource(R.string.unread)
     val weight = if (m.summary.seen) FontWeight.Normal else FontWeight.Bold
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

@@ -20,6 +20,7 @@
 package i2p.tegami.android.ui
 
 import android.text.format.DateUtils
+import android.widget.Toast
 import android.text.format.Formatter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -79,7 +80,17 @@ fun MessageScreen(model: MainViewModel) {
     Scaffold(
         topBar = {
             BackBar(stringResource(R.string.message), { model.back() }) {
-                IconButton({ deleting = true }, enabled = open != null) {
+                val context = LocalContext.current
+                fun say(what: Int) = Toast.makeText(context, what, Toast.LENGTH_SHORT).show()
+                if (model.openIsTrash) {
+                    TextButton({ model.putBackOpen { say(R.string.trash_put_back_done) } }, enabled = !model.working) {
+                        Text(stringResource(R.string.trash_put_back))
+                    }
+                }
+                IconButton(
+                    { if (model.openIsTrash) deleting = true else model.deleteOpen { say(R.string.trash_done) } },
+                    enabled = open != null && !model.working,
+                ) {
                     Icon(painterResource(R.drawable.ic_delete), stringResource(R.string.delete))
                 }
             }

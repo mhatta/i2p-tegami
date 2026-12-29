@@ -315,4 +315,13 @@
     <string name="error_backup">This file is no backup of Tegami, or it is damaged</string>
     <string name="error_backup_newer">This backup comes from a newer version of Tegami. Update the app first</string>
     <string name="error_moved">Your mail has moved to another device; nothing is sent from here</string>
+    <string name="trash">Trash</string>
+    <string name="trash_text">Mail you deleted stays on this device until you empty the trash.</string>
+    <string name="trash_none">The trash is empty</string>
+    <string name="trash_empty">Empty</string>
+    <string name="trash_empty_title">Empty the trash?</string>
+    <string name="trash_empty_text">Everything in it is deleted from this device and cannot be brought back.</string>
+    <string name="trash_put_back">Put back</string>
+    <string name="trash_put_back_done">The mail is in the inbox again</string>
+    <string name="trash_done">The mail is in the trash</string>
 </resources>

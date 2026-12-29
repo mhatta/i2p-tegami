@@ -305,4 +305,13 @@
     <string name="error_backup">Tegamiのバックアップではないか、ファイルが壊れています</string>
     <string name="error_backup_newer">新しい版のTegamiで作ったバックアップです。先にアプリを更新してください</string>
     <string name="error_moved">メールは別の端末に引っ越したので、ここからは送れません</string>
+    <string name="trash">ごみ箱</string>
+    <string name="trash_text">削除したメールは、ごみ箱を空にするまでこの端末に残ります。</string>
+    <string name="trash_none">ごみ箱は空です</string>
+    <string name="trash_empty">空にする</string>
+    <string name="trash_empty_title">ごみ箱を空にしますか</string>
+    <string name="trash_empty_text">中のメールをすべてこの端末から削除します。元には戻せません。</string>
+    <string name="trash_put_back">受信箱に戻す</string>
+    <string name="trash_put_back_done">メールを受信箱に戻しました</string>
+    <string name="trash_done">メールをごみ箱に移しました</string>
 </resources>
