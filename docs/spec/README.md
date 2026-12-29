@@ -1,7 +1,7 @@
 # I2P-Tegami protocol specification
 
 Version 1, provisional. This describes the protocol as I2P-Tegami 0.4.0
-and 0.5.0 speak it; it does not interoperate with 0.3.0 and before. It may still change
+to 0.5.1 speak it; it does not interoperate with 0.3.0 and before. It may still change
 before 1.0, in ways that do not interoperate; nobody outside the project has
 reviewed it. Where this text and the code disagree, one of them has a bug:
 please report it.
@@ -30,6 +30,7 @@ Appendices, which do not concern interoperation:
 
 | Date | Release | Change |
 |---|---|---|
+| 2026-12-29 | 0.5.1 | Nothing on the wire changed. Looking for a stored entry past a full page, and sending a message to a relay again (7.1); waiting for relays at the start (7, 10); how much of a mailbox to read at a time (8.3). |
 | 2026-12-29 | 0.5.0 | Nothing on the wire changed. How to change `POW`, and what to take meanwhile (3.3, 8.3); dropping unwanted mail (8.3); the form of a backup (A.4). |
 | 2026-12-27 | 0.4.0 | **Not compatible with what was before.** Addresses of version 2, which commit to a reserve key (3.1). Key bundles carry its hash, and so does signed mail (`SRH`), under the signature; both have VER 0x02 (3.2, 5.2). Key bundles need proof of work (`WORK`, `BUNDLE_POW`, 5.5), and are dropped at `UNTIL` (6.4). The recipient limits what it remembers of senders (8.4). |
 | 2026-12-26 | 0.3.0 | Nothing on the wire changed. When to stop waiting for nodes that do not answer, and when to ask those left alone (6.1); an Index entry may follow its Email packet at once through relays (8.2); how often to read which day, and each address on its own (8.3); several addresses in one program (10). |

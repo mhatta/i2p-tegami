@@ -1,0 +1,5 @@
+- Long mail through relays could be shown as sent and never arrive: fixed
+- The checks in the background use relays from the start, instead of going directly at first
+- Notices when the I2P router hangs or is frozen, and connects again
+- Long mail is read without waiting for hours
+- Messages lost between relays are sent again: sending is faster and fails less
