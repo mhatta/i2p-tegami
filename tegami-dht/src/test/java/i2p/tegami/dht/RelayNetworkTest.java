@@ -307,4 +307,37 @@ class RelayNetworkTest {
         long took = sim.scheduler.now() - start;
         assertTrue(took < DhtConfig.DEFAULT.findTimeout().toMillis(), "took " + took);
     }
+
+    /** Relays that drop what they were to store in a mailbox with more than a page of entries (0.5.0 took a full page for a yes). */
+    @Test
+    void anIndexEntryThatIsLostInAFullMailboxIsNoticed() throws Exception {
+        List<SimDht.Node> ns = relayingNetwork(8);
+        RelayedNetwork a = client(ns.get(0), false);
+        sim.await(a.relays().refresh());
+        Bytes32 mbx = Bytes32.random(R);
+        for (int i = 0; i < 150; i++) {
+            TestPackets.Mail other = TestPackets.mail();
+            for (SimDht.Node x : ns) {
+                x.dht().storage().store(other.entry(mbx), sim.scheduler.now());
+            }
+        }
+        sim.run(1_000);
+        assertTrue(sim.await(a.store(TestPackets.mail().entry(mbx))).ok(), "stored, and found in it");
+        for (SimDht.Node x : ns.subList(1, 8)) {
+            x.messenger().setRequestHandler((from, p) -> p instanceof RelayRequest r && carriesStore(x, r)
+                    ? i2p.tegami.transport.Reply.of(Status.SUCCESS) : x.dht().handle(from, p));
+        }
+        assertFalse(sim.await(a.store(TestPackets.mail().entry(mbx))).ok(), "taken, but never stored");
+    }
+
+    private boolean carriesStore(SimDht.Node x, RelayRequest r) {
+        for (byte[] seed : x.dht().relayService().keys().openingSeeds(sim.scheduler.now())) {
+            try {
+                return RelayLayer.open(seed, r.sealed(), TestPackets.P).inner() instanceof StoreRequest;
+            } catch (i2p.tegami.crypto.DecryptionException | i2p.tegami.protocol.MalformedPacketException e) {
+                // another key
+            }
+        }
+        return false;
+    }
 }

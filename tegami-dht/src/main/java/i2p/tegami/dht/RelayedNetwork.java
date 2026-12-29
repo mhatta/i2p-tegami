@@ -215,10 +215,27 @@ public final class RelayedNetwork implements MailNetwork {
         }
         i2p.tegami.protocol.data.IndexPacket i = (i2p.tegami.protocol.data.IndexPacket) packet;
         i2p.tegami.protocol.data.IndexPacket.Entry x = i.entries().get(0);
-        // a full first page may have pushed it to a later one: not looked for further
-        return retrieveIndex(i.mailbox(), 0, IndexCursor.START).thenCompose(page -> page.next().isPresent()
-                || page.entries().stream().anyMatch(y -> y.key().equals(x.key()))
-                        ? CompletableFuture.completedFuture(true) : deleted(x.key(), x.dv()));
+        return listed(i.mailbox(), x, IndexCursor.START, 1);
+    }
+
+    /** How many pages of an Index are searched for an entry: it is as good as new, and new ones come first. */
+    private static final int CONFIRM_PAGES = 4;
+
+    /**
+     * Whether an Index has the entry {@code x}, or it was deleted. A full page
+     * says nothing about the entries after it: taking it for a yes once left
+     * long mails incomplete without anyone noticing.
+     */
+    private CompletableFuture<Boolean> listed(Bytes32 mbx, i2p.tegami.protocol.data.IndexPacket.Entry x,
+            IndexCursor after, int page) {
+        // entries with less work are of no interest, and cannot push it away
+        return retrieveIndex(mbx, x.pow().difficulty(), after).thenCompose(p -> {
+            if (p.entries().stream().anyMatch(y -> y.key().equals(x.key()))) {
+                return CompletableFuture.completedFuture(true);
+            }
+            return p.next().isPresent() && page < CONFIRM_PAGES ? listed(mbx, x, p.next().get(), page + 1)
+                    : deleted(x.key(), x.dv());
+        });
     }
 
     private CompletableFuture<Boolean> deleted(Bytes32 key, Bytes32 dv) {
