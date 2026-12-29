@@ -57,6 +57,7 @@ import i2p.tegami.core.MailConfig;
 import i2p.tegami.core.MailException;
 import i2p.tegami.core.MessageTooLargeException;
 import i2p.tegami.core.ReceivedMessage;
+import i2p.tegami.core.Sending;
 import i2p.tegami.crypto.Address;
 import i2p.tegami.crypto.Bytes;
 import i2p.tegami.crypto.InvalidAddressException;
@@ -159,6 +160,8 @@ public final class TegamiClient implements AutoCloseable {
     private final Map<String, Outgoing> outgoing = new HashMap<>();
     /** Copies that were being sent when the store was locked, by the ID of the mail; see {@link #lock}. */
     private final Map<String, Unattended> unattended = new HashMap<>();
+    /** The copies that are being sent, also while the store is locked, by {@link #copy}. */
+    private final Map<String, Sending> sendings = new HashMap<>();
     private volatile RelayMode relayMode = RelayMode.AUTO;
     private volatile boolean confirmDelivery;
     /** What {@link #unwanted} goes by; the mail client asks under its own lock, so this is replaced, not changed. */
@@ -1506,6 +1509,11 @@ public final class TegamiClient implements AutoCloseable {
         return done;
     }
 
+    /** The long mails that are arriving, as far as this device knows by itself; see {@link MailClient#incoming}. */
+    public List<MailClient.Incoming> incoming(String address) throws IOException {
+        return mail().incoming(identity(address));
+    }
+
     /** How many messages in the inboxes were not opened yet, for a notification; also while the screen is locked. */
     public int unseen() throws IOException {
         MailClient m;
@@ -1772,6 +1780,31 @@ public final class TegamiClient implements AutoCloseable {
         final Map<String, Result> done = new HashMap<>();
     }
 
+    /**
+     * Stops sending a mail to those it was not sent to yet; they count as
+     * failed, for the reason {@code cancelled}, and it can be sent again. What
+     * is out already is not called back ({@link Sending#cancel}). Does nothing
+     * if the mail is not being sent.
+     */
+    public synchronized void cancel(String id) {
+        folders();
+        Outgoing o = outgoing.get(hexId(id));
+        if (o == null) {
+            return;
+        }
+        for (Map<String, Object> r : Folders.recipients(o.rec)) {
+            Sending s = "sending".equals(r.get("status")) ? sendings.remove(copy(id, (String) r.get("address"))) : null;
+            if (s != null) {
+                s.cancel();
+                o.running--;
+            }
+            if (s != null || "waiting".equals(r.get("status"))) {
+                failed(r, "cancelled");
+            }
+        }
+        over(o);
+    }
+
     /** A sent mail that is not done with; its fields are used under the client's lock. */
     private static final class Outgoing {
         final String id;
@@ -2006,16 +2039,7 @@ public final class TegamiClient implements AutoCloseable {
             waiting = true;
         }
         if (o.running == 0 && start.isEmpty() && !waiting) {
-            outgoing.remove(o.id);
-            if (allSent(o.rec)) {
-                dropContentUnlessKept(o.rec, o.folders);
-            }
-            save(o);
-            try {
-                o.folders.setInOutbox(o.id, false);
-            } catch (IOException e) {
-                LOG.log(Level.WARNING, "cannot update the outbox", e);
-            }
+            over(o);
             return;
         }
         if (next != Long.MAX_VALUE && (o.timer <= now || next < o.timer)) {
@@ -2036,21 +2060,44 @@ public final class TegamiClient implements AutoCloseable {
         save(o);
         o.running += start.size();
         for (Map<String, Object> r : start) {
+            String to = (String) r.get("address");
+            Sending s = new Sending();
+            sendings.put(copy(o.id, to), s);
             CompletableFuture<MailClient.SendResult> sending;
             try {
-                sending = m.send(o.from, recorded(r), o.message, o.signed());
+                sending = m.send(o.from, recorded(r), o.message, o.signed(), s);
             } catch (IOException | RuntimeException e) {
                 sending = CompletableFuture.failedFuture(e);
             }
             // not o itself: it has the text of the mail, which must not stay in memory when the store is locked
             String id = o.id;
-            String to = (String) r.get("address");
-            sending.whenComplete((v, e) -> done(id, to, v, e));
+            sending.whenComplete((v, e) -> done(id, to, s, v, e));
         }
     }
 
+    /** Nothing of a mail is left to be sent. */
+    private void over(Outgoing o) {
+        outgoing.remove(o.id);
+        if (allSent(o.rec)) {
+            dropContentUnlessKept(o.rec, o.folders);
+        }
+        save(o);
+        try {
+            o.folders.setInOutbox(o.id, false);
+        } catch (IOException e) {
+            LOG.log(Level.WARNING, "cannot update the outbox", e);
+        }
+    }
+
+    private static String copy(String id, String to) {
+        return id + " " + to;
+    }
+
     /** A copy was sent, or could not be. */
-    private synchronized void done(String id, String to, MailClient.SendResult v, Throwable e) {
+    private synchronized void done(String id, String to, Sending s, MailClient.SendResult v, Throwable e) {
+        if (!sendings.remove(copy(id, to), s)) {
+            return; // cancelled, and perhaps being sent again already
+        }
         Outgoing o = outgoing.get(id);
         if (o == null) {
             Unattended u = unattended.get(id); // null if its record was deleted, or the program is stopping
@@ -2189,9 +2236,10 @@ public final class TegamiClient implements AutoCloseable {
         return id;
     }
 
-    private static SentMail sentMail(String id, Map<String, Object> r) {
+    private SentMail sentMail(String id, Map<String, Object> r) {
         List<SentMail.Recipient> to = new ArrayList<>();
         for (Map<String, Object> m : Folders.recipients(r)) {
+            Sending s = "sending".equals(m.get("status")) ? sendings.get(copy(id, (String) m.get("address"))) : null;
             to.add(new SentMail.Recipient((String) m.get("address"),
                     SentMail.Kind.valueOf(((String) m.get("kind")).toUpperCase(Locale.ROOT)),
                     SentMail.State.valueOf(((String) m.get("status")).toUpperCase(Locale.ROOT)),
@@ -2199,6 +2247,7 @@ public final class TegamiClient implements AutoCloseable {
                     m.get("fragments") instanceof Number n ? n.intValue() : null,
                     m.get("privateMailbox") instanceof Boolean b ? b : null,
                     m.get("confirmKeys") instanceof List<?>,
+                    s == null || s.total() == 0 ? null : new SentMail.Progress(s.stored(), s.total()),
                     m.get("delivered") instanceof Number d ? d.longValue() : null));
         }
         return new SentMail(id, (String) r.get("from"), (String) r.get("via"), (String) r.get("subject"),

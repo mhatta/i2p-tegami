@@ -162,7 +162,7 @@ function wipe() {
   state.current = null;
   state.contacts = [];
   state.identities = [];
-  for (const i of ['m-subject', 'm-from', 'm-signer', 'm-to', 'm-cc', 'm-bcc', 'm-date', 'm-atts', 'm-text', 'm-poses', 'inbox-rows', 'trash-rows', 'draft-rows', 'draft-count', 'sent-rows',
+  for (const i of ['m-subject', 'm-from', 'm-signer', 'm-to', 'm-cc', 'm-bcc', 'm-date', 'm-atts', 'm-text', 'm-poses', 'inbox-rows', 'inbox-coming', 'trash-rows', 'draft-rows', 'draft-count', 'sent-rows',
     'contact-rows', 'contact-list', 'identity-list', 'mp-rows', 'mp-user', 'mp-new-text', 'mp-new-user', 'mp-new-pw',
     'qr-name', 'qr', 'qr-address', 'unread', 'new-address-list', 'notice', 'identity', 'c-from', 'c-contact',
     'c-to-names', 'c-cc-names', 'c-bcc-names']) $(i).replaceChildren();
@@ -505,6 +505,10 @@ async function showInbox(background) {
   $('inbox-empty').hidden = list.length > 0;
   $('inbox-empty').textContent = t(words ? 'search.none' : 'inbox.empty');
   $('inbox-rows').replaceChildren(...list.map((m) => mailRow(m)));
+  const coming = words ? [] : await api('GET', '/incoming' + q({ identity: state.identity, background: 1 }));
+  if (turn !== asked) return;
+  $('inbox-coming').replaceChildren(...coming.map((c) =>
+    el('p', null, t('inbox.coming', { have: c.have, of: c.of, when: when(c.last) }))));
 }
 
 /** A notice that is gone once the user goes on. */
@@ -604,14 +608,15 @@ function people(kind, addresses, text) {
 function stateOf(r) {
   if (r.delivered) return t('state.delivered', { when: when(r.delivered) });
   if (r.status === 'waiting' && r.due > Date.now()) return t('state.due', { when: when(r.due) });
-  return withError(t('state.' + r.status), r.error);
+  return withError(r.progress ? t('state.sending-part', r.progress) : t('state.' + r.status), r.error);
 }
 
 /** The commonest of the reasons in the records of sent mail, which are in English. */
 const FAILURES = [[/^no key bundle found/, 'no-keys'], [/^store failed/, 'not-stored'], [/more proof of work/, 'work'],
-  [/^interrupted$/, 'interrupted'], [/address of the old form/, 'old-address']];
+  [/^interrupted$/, 'interrupted'], [/^cancelled$/, 'cancelled'], [/address of the old form/, 'old-address']];
 
 function withError(text, error) {
+  if (error === 'cancelled' && text === t('state.failed')) return t('state.cancelled');
   const known = FAILURES.find(([words]) => words.test(error || ''));
   return error ? t('state.error', { state: text, error: known ? t('failure.' + known[1]) : error }) : text;
 }
@@ -889,11 +894,12 @@ async function restore(e) {
 
 // ---- sent
 
-async function showSent() {
-  view('sent');
+async function showSent(background) {
+  if (!background) view('sent');
   const words = $('sent-search').value.trim();
   const turn = ++asked;
-  const list = words ? await api('POST', '/sent/search', { words }) : await api('GET', '/sent');
+  const list = words ? await api('POST', '/sent/search' + (background ? '?background=1' : ''), { words })
+    : await api('GET', '/sent' + q(background ? { background: 1 } : {}));
   if (turn !== asked) return;
   $('sent-empty').hidden = list.length > 0;
   $('sent-empty').textContent = t(words ? 'search.none' : 'sent.empty');
@@ -909,7 +915,12 @@ async function showSent() {
       s.delivered ? t('state.delivered', { when: when(s.delivered) }) : withError(progress(s), s.error)),
     el('td', null, s.status === 'failed'
       ? el('button', { class: 'quiet', onclick: async () => { await api('POST', '/sent/retry', { id: s.id }); showSent(); } }, t('sent.again'))
-      : null, ' ',
+      : s.status !== 'sending' ? null
+        : el('button', { class: 'quiet', onclick: async () => {
+          if (!confirm(t('sent.cancel-ask'))) return;
+          await api('POST', '/sent/cancel', { id: s.id });
+          showSent();
+        } }, t('sent.cancel')), ' ',
     el('button', { class: 'danger', onclick: async () => {
       if (!confirm(deleteQuestion(s))) return;
       await api('POST', '/sent/delete', { id: s.id });
@@ -920,6 +931,7 @@ async function showSent() {
 /** How far a mail got, counting the copies if there are several. */
 function progress(s) {
   const n = s.recipients.length;
+  if (n === 1 && s.recipients[0].progress) return t('state.sending-part', s.recipients[0].progress);
   if (n === 1 || s.status === 'sent') return t('state.' + s.status);
   const of = (status) => s.recipients.filter((r) => r.status === status).length;
   return s.status === 'failed' ? t('state.some-failed', { failed: of('failed'), n })
@@ -1402,6 +1414,7 @@ function wire() {
       if (!$('app').hidden && !s.mail.unlocked) screen('unlock');
       if (!$('v-inbox').hidden && s.mail.ready && state.identity) showInbox(true);
       if (!$('v-trash').hidden && s.mail.ready && state.identity) showTrash(true);
+      if (!$('v-sent').hidden && s.mail.ready) showSent(true);
     } catch (e) {
       if (e.status === 403 && $('closed').hidden) pageClosed();
       // otherwise the router is restarting

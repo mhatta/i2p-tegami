@@ -247,7 +247,8 @@ public final class MailClient implements AutoCloseable {
         synchronized (this) {
             b = id.bundle(random);
         }
-        return storeWithRetry(b.withWork(config.powFloor() == 0 ? 0 : Protocol.BUNDLE_POW), 0, () -> { }, () -> { }).thenRun(() -> {
+        return storeWithRetry(b.withWork(config.powFloor() == 0 ? 0 : Protocol.BUNDLE_POW), 0, () -> { }, () -> { },
+                new Sending()).thenRun(() -> {
             synchronized (this) {
                 id.published(b, scheduler.now());
                 save();
@@ -334,6 +335,15 @@ public final class MailClient implements AutoCloseable {
      *         mailbox, or a store keeps failing
      */
     public CompletableFuture<SendResult> send(Identity from, Address to, byte[] message, boolean signed) {
+        return send(from, to, message, signed, new Sending());
+    }
+
+    /**
+     * As above, with something to follow it by and to stop it with; a mail
+     * that was stopped fails.
+     */
+    public CompletableFuture<SendResult> send(Identity from, Address to, byte[] message, boolean signed,
+            Sending sending) {
         if (signed && from == null) {
             throw new IllegalArgumentException("a signed mail needs an identity");
         }
@@ -373,6 +383,7 @@ public final class MailClient implements AutoCloseable {
                 save();
             }
         }
+        sending.cut(fragments.size());
         boolean p = priv;
         List<Bytes32[]> sent = new ArrayList<>();
         return bundleFor(from, to).thenCompose(bundle -> {
@@ -387,15 +398,21 @@ public final class MailClient implements AutoCloseable {
             List<java.util.function.Supplier<CompletableFuture<Void>>> tasks = new ArrayList<>();
             for (Fragment f : fragments) {
                 tasks.add(() -> {
+                    if (sending.cancelled()) {
+                        return Futures.failed(cancelled());
+                    }
                     if (gaveUp.isDone()) {
                         return gaveUp; // one could not be stored: the rest is of no use
                     }
                     CompletableFuture<Void> lane = new CompletableFuture<>();
-                    CompletableFuture<Void> done = storeFragment(f, bundle, mbx, pow, sent, () -> lane.complete(null));
+                    CompletableFuture<Void> done = storeFragment(f, bundle, mbx, pow, sent, sending,
+                            () -> lane.complete(null));
                     stored.add(done);
                     done.whenComplete((v, e) -> {
                         if (e != null) {
                             gaveUp.completeExceptionally(e);
+                        } else {
+                            sending.storedOne();
                         }
                         lane.complete(null);
                     });
@@ -419,7 +436,7 @@ public final class MailClient implements AutoCloseable {
 
     /** @param later run when a try fails, and the next one is a while away: another fragment can go meanwhile */
     private CompletableFuture<Void> storeFragment(Fragment f, KeyBundle bundle, Bytes32 mbx, int pow,
-            List<Bytes32[]> sent, Runnable later) {
+            List<Bytes32[]> sent, Sending sending, Runnable later) {
         EmailPacket e = EmailPacket.seal(f, bundle.kemPublicKey(), params, random);
         synchronized (sent) {
             sent.add(new Bytes32[] {e.key(), e.dv()});
@@ -428,7 +445,7 @@ public final class MailClient implements AutoCloseable {
         // much longer. If the recipient sees the entry first, the next check finds the packet (spec 8.3).
         CompletableFuture<Void> taken = new CompletableFuture<>();
         CompletableFuture<Void> email = scheduler.compute(() -> e.withWork(config.powFloor()))
-                .thenCompose(p -> storeWithRetry(p, 0, () -> taken.complete(null), later));
+                .thenCompose(p -> storeWithRetry(p, 0, () -> taken.complete(null), later, sending));
         email.whenComplete((v, x) -> {
             if (x != null) {
                 taken.completeExceptionally(x);
@@ -436,12 +453,13 @@ public final class MailClient implements AutoCloseable {
         });
         CompletableFuture<Void> index = taken.thenCompose(v -> scheduler.compute(() -> IndexPacket.forStore(mbx,
                         e.key(), e.dv(), pow == 0 ? ProofOfWork.NONE : ProofOfWork.compute(mbx, e.key(), pow))))
-                .thenCompose(entry -> storeWithRetry(entry, 0, () -> { }, later));
+                .thenCompose(entry -> storeWithRetry(entry, 0, () -> { }, later, sending));
         return CompletableFuture.allOf(email, index);
     }
 
     /** Stores a packet, retrying after {@code retryDelay}, then twice that, and so on (spec 9.2), but no longer than ten times. */
-    private CompletableFuture<Void> storeWithRetry(DataPacket p, int attempt, Runnable taken, Runnable later) {
+    private CompletableFuture<Void> storeWithRetry(DataPacket p, int attempt, Runnable taken, Runnable later,
+            Sending sending) {
         return dht.store(p, taken).handle((r, err) -> {
             if (err != null) {
                 Throwable c = err instanceof java.util.concurrent.CompletionException && err.getCause() != null
@@ -464,8 +482,13 @@ public final class MailClient implements AutoCloseable {
                     + r.key().toHex().substring(0, 12) + " failed (" + r + "); trying again in "
                     + wait / 1000 + " s");
             later.run();
-            return delay(wait).thenCompose(v -> storeWithRetry(p, attempt + 1, taken, later));
+            return delay(wait).thenCompose(v -> sending.cancelled() ? Futures.failed(cancelled())
+                    : storeWithRetry(p, attempt + 1, taken, later, sending));
         });
+    }
+
+    private static MailException cancelled() {
+        return new MailException("cancelled");
     }
 
     private CompletableFuture<Void> delay(long millis) {
@@ -1199,6 +1222,63 @@ public final class MailClient implements AutoCloseable {
         } catch (IOException | DecryptionException | MalformedPacketException ex) {
             throw new UncheckedIOException(new IOException("cannot read saved fragments", ex));
         }
+    }
+
+    /**
+     * A long mail of which some fragments are here.
+     *
+     * @param have how many
+     * @param of how many there are
+     * @param last when the last one came, in milliseconds
+     */
+    public record Incoming(Bytes32 msid, int have, int of, long last) {
+    }
+
+    /** What {@link #incoming} found before, by the names of the fragments without their number. */
+    private final Map<String, Incoming> counted = new HashMap<>();
+
+    /**
+     * The long mails that are arriving for {@code id}, as far as the fragments
+     * on this device tell; nobody is asked. Only those with more fragments than
+     * a public mailbox takes: anyone can send there parts of a mail that never
+     * becomes whole. One of which nothing came for a day is left out.
+     */
+    public synchronized List<Incoming> incoming(Identity id) throws IOException {
+        String mine = "pending/" + owner(id) + "_";
+        Map<String, List<String>> mails = new java.util.TreeMap<>();
+        for (String n : store.list("pending")) {
+            if (n.startsWith(mine)) {
+                mails.computeIfAbsent(n.substring(0, n.lastIndexOf('_')), k -> new ArrayList<>()).add(n);
+            }
+        }
+        counted.keySet().removeIf(k -> k.startsWith(mine) && !mails.containsKey(k));
+        long now = scheduler.now();
+        List<Incoming> out = new ArrayList<>();
+        for (Map.Entry<String, List<String>> e : mails.entrySet()) {
+            Incoming before = counted.get(e.getKey());
+            int have = e.getValue().size();
+            Incoming i = before;
+            if (before == null) {
+                try {
+                    Fragment f = Fragment.decode(store.read(e.getValue().get(0)), params);
+                    long last = 0;
+                    for (String n : e.getValue()) {
+                        last = Math.max(last, store.modified(n));
+                    }
+                    i = new Incoming(f.msid(), have, f.nfr(), last);
+                } catch (DecryptionException | MalformedPacketException x) {
+                    LOG.log(Level.FINE, "cannot read a fragment", x);
+                    continue;
+                }
+            } else if (before.have() != have) {
+                i = new Incoming(before.msid(), have, before.of(), now);
+            }
+            counted.put(e.getKey(), i);
+            if (i.of() > params.pubMaxFragments() && now - i.last() < MISSING_GRACE_MILLIS) {
+                out.add(i);
+            }
+        }
+        return out;
     }
 
     /** The messages saved for {@code id}, oldest first. */

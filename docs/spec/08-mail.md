@@ -35,6 +35,11 @@ and MUST have removed any such header that came with the mail.
    is stored; through relays, until the first relay took the packet. Repeat a store
    that failed, at growing intervals.
 
+If the user stops the sending, the client just stores no more. It MUST NOT delete the
+fragments that are stored: deleted together, they would show the storage nodes that they
+belong together. They expire like any other. A recipient gets the mail if all of them were
+stored by then.
+
 A mail to several people is sent to each of them separately, with an `MSID` of its
 own for each copy. (With a common one, whoever has their copy first could send
 another recipient a mail under it, and the real one would then be ignored.) No copy

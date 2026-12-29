@@ -827,4 +827,84 @@ class TegamiClientTest {
         R.nextBytes(b);
         return b;
     }
+
+    /** How far a long mail is shows at both ends without a single datagram for it, and it can be stopped. */
+    @Test
+    void aLongMailShowsHowFarItIsAndCanBeStopped() throws Exception {
+        a = client("a", ClientConfig.AutoLock.STORE);
+        a.startNode(net.addNode());
+        Files.copy(tmp.resolve("a/node/destination.txt"), tmp.resolve("nodes.txt"));
+        b = client("b");
+        b.startNode(net.addNode());
+        assertTrue(s.runUntil(() -> a.status().peers() > 0 && b.status().peers() > 0, 600_000));
+        a.setup(utf8("correct horse"));
+        b.setup(utf8("battery staple"));
+        a.setAutoLockMinutes(0);
+        b.setAutoLockMinutes(0);
+        String alice = a.createIdentity("Alice").address().toString();
+        String bob = b.createIdentity("Bob").address().toString();
+        assertTrue(s.runUntil(() -> a.identity(alice).published() > 0 && b.identity(bob).published() > 0, 3_600_000));
+        String first = b.send(bob, alice, "hello", "x", List.of(), true);
+        assertTrue(s.runUntil(() -> state(b, first) == SentMail.State.SENT, 3_600_000));
+        fetch(s, a); // now Alice may send a long one
+
+        String id = a.send(alice, bob, "手紙", "x", List.of(new Mime.Attachment("x.bin", null, random(500_000))), true);
+        assertTrue(s.runUntil(() -> stored(a, id) >= 20, 3_600_000));
+        SentMail.Progress p = a.sent(id).recipients().get(0).progress();
+        assertTrue(p.of() > 70 && p.of() < 90, "" + p);
+        // it goes on behind the lock, and so does the count
+        a.lock();
+        s.advance(20_000);
+        a.unlock(utf8("correct horse"));
+        assertTrue(stored(a, id) > p.stored());
+        int stored = stored(a, id);
+        a.cancel(id);
+        assertEquals(SentMail.State.FAILED, a.sent(id).state());
+        assertEquals("cancelled", a.sent(id).error());
+        assertFalse(a.sending());
+        a.cancel(id); // does nothing
+        s.advance(3_600_000);
+        fetch(s, b);
+        assertEquals(0, b.messages(bob).size());
+        touch(tmp.resolve("b/mail/files"), s.now());
+        long before = net.delivered() + net.lost();
+        i2p.tegami.core.MailClient.Incoming i = b.incoming(bob).get(0);
+        assertEquals(before, net.delivered() + net.lost());
+        assertEquals(p.of(), i.of());
+        assertTrue(i.have() >= 20 && i.have() <= stored + 30, "no more went out than were under way: " + i);
+        assertEquals("cancelled", a.sent(id).error(), "what was under way does not change it");
+
+        // sent again at once, while some of the first are still under way
+        a.retry(id);
+        assertTrue(s.runUntil(() -> stored(a, id) >= 5, 3_600_000));
+        a.cancel(id);
+        a.retry(id);
+        assertTrue(s.runUntil(() -> state(a, id) != SentMail.State.SENDING, 7_200_000));
+        assertEquals(SentMail.State.SENT, a.sent(id).state(), () -> error(a, id));
+        assertNull(a.sent(id).recipients().get(0).progress());
+        fetch(s, b);
+        assertEquals(1, b.messages(bob).size());
+        touch(tmp.resolve("b/mail/files"), s.now());
+        b.incoming(bob);
+        s.advance(86_400_000);
+        assertEquals(List.of(), b.incoming(bob), "nothing came of the others for a day");
+    }
+
+    /** The files have the time of this computer, not that of the simulation. */
+    private static void touch(Path dir, long millis) throws java.io.IOException {
+        try (java.util.stream.Stream<Path> files = Files.list(dir)) {
+            for (Path f : files.toList()) {
+                Files.setLastModifiedTime(f, java.nio.file.attribute.FileTime.fromMillis(millis));
+            }
+        }
+    }
+
+    private static int stored(TegamiClient c, String id) {
+        try {
+            SentMail.Progress p = c.sent(id).recipients().get(0).progress();
+            return p == null ? 0 : p.stored();
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+    }
 }

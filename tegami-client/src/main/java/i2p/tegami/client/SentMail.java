@@ -60,10 +60,15 @@ public record SentMail(String id, String from, String via, String subject, boole
      * @param privateMailbox whether it went to a private mailbox, or {@code null} until sent
      * @param watched whether it is looked for whether the recipient received it: so if
      *     {@link Settings#confirmDelivery} was on when it was sent
+     * @param progress how far it is while it is {@code SENDING}, else {@code null}
      * @param delivered when the recipient was found to have received it, or {@code null}
      */
     public record Recipient(String address, Kind kind, State state, Long due, String error, Integer fragments,
-            Boolean privateMailbox, boolean watched, Long delivered) {
+            Boolean privateMailbox, boolean watched, Progress progress, Long delivered) {
+    }
+
+    /** How many of a mail's fragments are stored so far. */
+    public record Progress(int stored, int of) {
     }
 
     /**

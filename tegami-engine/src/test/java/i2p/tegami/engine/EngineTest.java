@@ -284,6 +284,28 @@ class EngineTest {
     }
 
     @Test
+    void aMailBeingSentCanBeStopped() throws Exception {
+        a = engine("a", "");
+        ok(a, "POST", "/setup", null, body("password", "correct horse"));
+        String alice = (String) map(ok(a, "POST", "/identities", null, body("name", "Alice"))).get("address");
+        byte[] ah = new byte[32];
+        R.nextBytes(ah);
+        String nobody = i2p.tegami.crypto.Address.fromHash(ah).toString();
+        ok(a, "POST", "/send", null, body("identity", alice, "to", nobody, "text", "x"));
+        Map<String, Object> rec = list(ok(a, "GET", "/sent", null, null)).get(0);
+        assertEquals("sending", rec.get("status"));
+        Map<String, Object> progress = map(map(((List<?>) rec.get("recipients")).get(0)).get("progress"));
+        assertEquals(0, ((Number) progress.get("stored")).intValue());
+        assertEquals(1, ((Number) progress.get("of")).intValue());
+        ok(a, "POST", "/sent/cancel", null, body("id", rec.get("id")));
+        rec = list(ok(a, "GET", "/sent", null, null)).get(0);
+        assertEquals("failed", rec.get("status"));
+        assertEquals("cancelled", rec.get("error"));
+        assertNull(map(((List<?>) rec.get("recipients")).get(0)).get("progress"));
+        assertEquals(List.of(), ok(a, "GET", "/incoming", "identity=" + alice, null));
+    }
+
+    @Test
     void aDraftIsGoneOnceItIsSent() throws Exception {
         a = engine("a", "");
         ok(a, "POST", "/setup", null, body("password", "correct horse"));

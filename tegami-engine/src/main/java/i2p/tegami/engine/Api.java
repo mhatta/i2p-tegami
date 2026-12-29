@@ -49,6 +49,7 @@ import i2p.tegami.client.SentMail;
 import i2p.tegami.client.Settings;
 import i2p.tegami.client.Status;
 import i2p.tegami.client.TegamiClient;
+import i2p.tegami.core.MailClient;
 import i2p.tegami.core.Identity;
 import i2p.tegami.core.ReceivedMessage;
 import i2p.tegami.crypto.Address;
@@ -90,6 +91,8 @@ import i2p.tegami.crypto.Address;
  * POST /drafts/delete {id}
  * POST /sent/search {words}
  * GET  /sent   GET /sent/message?id=S   POST /sent/retry {id}   POST /sent/delete {id}
+ * POST /sent/cancel {id}               stops sending it
+ * GET  /incoming?identity=A            long mails of which some parts are here: [{have, of, last}]
  * GET  /sent/attachment?id=S&amp;index=N
  * POST /backup {password, move}        everything in one encrypted file; with move, nothing is fetched or sent
  *     here from then on
@@ -389,6 +392,17 @@ final class Api {
                     result = settings();
                 }
                 case "POST /sent/retry" -> result = Map.of("id", client.retry(str(json(body), "id", true)));
+                case "POST /sent/cancel" -> {
+                    client.cancel(str(json(body), "id", true));
+                    result = Map.of("ok", true);
+                }
+                case "GET /incoming" -> {
+                    List<Object> l = new ArrayList<>();
+                    for (MailClient.Incoming i : client.incoming(need(q, "identity"))) {
+                        l.add(Map.of("have", i.have(), "of", i.of(), "last", i.last()));
+                    }
+                    result = l;
+                }
                 case "POST /sent/delete" -> {
                     client.deleteSent(str(json(body), "id", true));
                     result = Map.of("ok", true);
@@ -650,6 +664,8 @@ final class Api {
         m.put("error", r.error());
         m.put("fragments", r.fragments());
         m.put("privateMailbox", r.privateMailbox());
+        m.put("progress", r.progress() == null ? null
+                : Map.of("stored", r.progress().stored(), "of", r.progress().of()));
         m.put("delivered", r.delivered());
         m.values().removeIf(java.util.Objects::isNull);
         return m;
