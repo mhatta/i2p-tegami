@@ -38,7 +38,7 @@ import i2p.tegami.protocol.Protocol;
  * @param powFloor network-wide minimum proof of work, used for Email packets
  *        and for private mailboxes (spec 5.1, 5.5)
  * @param storeAttempts attempts for each store before a send fails (spec 9.2)
- * @param retryDelay delay before the first retry; doubled each time
+ * @param retryDelay delay before the first retry; doubled each time, up to ten times as long
  * @param retention spec RETENTION, 100 days
  * @param maxIndexRounds Index fetches per mailbox and epoch in one poll that
  *        bring new entries but no mail for the reader; each returns at most
@@ -49,7 +49,7 @@ public record MailConfig(Duration kemLifetime, Duration rotateBefore, Duration p
         Duration retryDelay, Duration retention, int maxIndexRounds) {
 
     public static final MailConfig DEFAULT = new MailConfig(Duration.ofDays(30), Duration.ofDays(7),
-            Duration.ofDays(90), Duration.ofHours(24), Duration.ofHours(24), 16, Protocol.POW_FLOOR, 5, Duration.ofMinutes(1),
+            Duration.ofDays(90), Duration.ofHours(24), Duration.ofHours(24), 16, Protocol.POW_FLOOR, 7, Duration.ofMinutes(1),
             Protocol.RETENTION, 10);
 
     public MailConfig {

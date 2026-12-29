@@ -88,8 +88,9 @@ import i2p.tegami.transport.Scheduler;
  */
 public final class MailClient implements AutoCloseable {
     private static final Logger LOG = Logger.getLogger(MailClient.class.getName());
-    /** Fragments of a mail stored, or fetched, at the same time; the messenger keeps each peer within its rate. */
-    static final int PARALLEL_FRAGMENTS = 8;
+    /** The fragments being stored, and those being fetched; the messenger keeps each peer within its rate. */
+    private final Lanes storing = new Lanes();
+    private final Lanes fetchLanes = new Lanes();
 
     /**
      * How long an Index entry's Email packet is looked for after it was first
@@ -246,7 +247,7 @@ public final class MailClient implements AutoCloseable {
         synchronized (this) {
             b = id.bundle(random);
         }
-        return storeWithRetry(b.withWork(config.powFloor() == 0 ? 0 : Protocol.BUNDLE_POW), 0, () -> { }).thenRun(() -> {
+        return storeWithRetry(b.withWork(config.powFloor() == 0 ? 0 : Protocol.BUNDLE_POW), 0, () -> { }, () -> { }).thenRun(() -> {
             synchronized (this) {
                 id.published(b, scheduler.now());
                 save();
@@ -380,17 +381,29 @@ public final class MailClient implements AutoCloseable {
                 return Futures.failed(new MailException(to + " asks for more proof of work than this program does ("
                         + pow + " bits, at most " + MAX_POW + ")"));
             }
-            // a few fragments at a time: faster than one by one, without a burst
-            List<CompletableFuture<Void>> lanes = new ArrayList<>();
-            for (int lane = 0; lane < PARALLEL_FRAGMENTS; lane++) {
-                CompletableFuture<Void> chain = CompletableFuture.completedFuture(null);
-                for (int i = lane; i < fragments.size(); i += PARALLEL_FRAGMENTS) {
-                    Fragment f = fragments.get(i);
-                    chain = chain.thenCompose(v -> storeFragment(f, bundle, mbx, pow, sent));
-                }
-                lanes.add(chain);
+            // some fragments at a time: faster than one by one, without a burst
+            List<CompletableFuture<Void>> stored = java.util.Collections.synchronizedList(new ArrayList<>());
+            CompletableFuture<Void> gaveUp = new CompletableFuture<>();
+            List<java.util.function.Supplier<CompletableFuture<Void>>> tasks = new ArrayList<>();
+            for (Fragment f : fragments) {
+                tasks.add(() -> {
+                    if (gaveUp.isDone()) {
+                        return gaveUp; // one could not be stored: the rest is of no use
+                    }
+                    CompletableFuture<Void> lane = new CompletableFuture<>();
+                    CompletableFuture<Void> done = storeFragment(f, bundle, mbx, pow, sent, () -> lane.complete(null));
+                    stored.add(done);
+                    done.whenComplete((v, e) -> {
+                        if (e != null) {
+                            gaveUp.completeExceptionally(e);
+                        }
+                        lane.complete(null);
+                    });
+                    return lane;
+                });
             }
-            return CompletableFuture.allOf(lanes.toArray(new CompletableFuture<?>[0])).thenApply(v -> {
+            return storing.run(tasks).thenCompose(v ->
+                    CompletableFuture.allOf(stored.toArray(new CompletableFuture<?>[0]))).thenApply(v -> {
                 List<Bytes32> keys = new ArrayList<>();
                 List<Bytes32> dvs = new ArrayList<>();
                 synchronized (sent) {
@@ -404,8 +417,9 @@ public final class MailClient implements AutoCloseable {
         });
     }
 
+    /** @param later run when a try fails, and the next one is a while away: another fragment can go meanwhile */
     private CompletableFuture<Void> storeFragment(Fragment f, KeyBundle bundle, Bytes32 mbx, int pow,
-            List<Bytes32[]> sent) {
+            List<Bytes32[]> sent, Runnable later) {
         EmailPacket e = EmailPacket.seal(f, bundle.kemPublicKey(), params, random);
         synchronized (sent) {
             sent.add(new Bytes32[] {e.key(), e.dv()});
@@ -414,7 +428,7 @@ public final class MailClient implements AutoCloseable {
         // much longer. If the recipient sees the entry first, the next check finds the packet (spec 8.3).
         CompletableFuture<Void> taken = new CompletableFuture<>();
         CompletableFuture<Void> email = scheduler.compute(() -> e.withWork(config.powFloor()))
-                .thenCompose(p -> storeWithRetry(p, 0, () -> taken.complete(null)));
+                .thenCompose(p -> storeWithRetry(p, 0, () -> taken.complete(null), later));
         email.whenComplete((v, x) -> {
             if (x != null) {
                 taken.completeExceptionally(x);
@@ -422,12 +436,12 @@ public final class MailClient implements AutoCloseable {
         });
         CompletableFuture<Void> index = taken.thenCompose(v -> scheduler.compute(() -> IndexPacket.forStore(mbx,
                         e.key(), e.dv(), pow == 0 ? ProofOfWork.NONE : ProofOfWork.compute(mbx, e.key(), pow))))
-                .thenCompose(entry -> storeWithRetry(entry, 0, () -> { }));
+                .thenCompose(entry -> storeWithRetry(entry, 0, () -> { }, later));
         return CompletableFuture.allOf(email, index);
     }
 
-    /** Stores a packet, retrying after {@code retryDelay}, then twice that, and so on (spec 9.2). */
-    private CompletableFuture<Void> storeWithRetry(DataPacket p, int attempt, Runnable taken) {
+    /** Stores a packet, retrying after {@code retryDelay}, then twice that, and so on (spec 9.2), but no longer than ten times. */
+    private CompletableFuture<Void> storeWithRetry(DataPacket p, int attempt, Runnable taken, Runnable later) {
         return dht.store(p, taken).handle((r, err) -> {
             if (err != null) {
                 Throwable c = err instanceof java.util.concurrent.CompletionException && err.getCause() != null
@@ -437,16 +451,20 @@ public final class MailClient implements AutoCloseable {
             return r;
         }).thenCompose(r -> {
             if (r.ok()) {
+                storing.succeeded();
                 return CompletableFuture.completedFuture(null);
             }
+            storing.failed();
             if (attempt + 1 >= config.storeAttempts()) {
                 return Futures.failed(new MailException("store failed after "
                         + config.storeAttempts() + " attempts (last: " + r + ")"));
             }
+            long wait = Math.min(10, 1L << Math.min(attempt, 10)) * config.retryDelay().toMillis();
             LOG.log(Level.WARNING, "storing " + p.getClass().getSimpleName() + " "
                     + r.key().toHex().substring(0, 12) + " failed (" + r + "); trying again in "
-                    + (config.retryDelay().toMillis() << attempt) / 1000 + " s");
-            return delay(config.retryDelay().toMillis() << attempt).thenCompose(v -> storeWithRetry(p, attempt + 1, taken));
+                    + wait / 1000 + " s");
+            later.run();
+            return delay(wait).thenCompose(v -> storeWithRetry(p, attempt + 1, taken, later));
         });
     }
 
@@ -773,20 +791,25 @@ public final class MailClient implements AutoCloseable {
                 return r.quick && known ? CompletableFuture.completedFuture(null) : nextPage(r, page);
             }
             Deletions del = new Deletions();
-            List<CompletableFuture<Void>> lanes = new ArrayList<>();
-            for (int lane = 0; lane < PARALLEL_FRAGMENTS; lane++) {
-                CompletableFuture<Void> chain = CompletableFuture.completedFuture(null);
-                for (int i = lane; i < todo.size(); i += PARALLEL_FRAGMENTS) {
-                    IndexPacket.Entry e = todo.get(i);
-                    chain = chain.thenCompose(v -> fetch(id, e, r.pub, r.got, del)).thenAccept(ok -> {
-                        if (!ok) {
-                            r.incomplete = true;
-                        }
-                    });
-                }
-                lanes.add(chain);
+            CompletableFuture<Void> failure = new CompletableFuture<>();
+            List<java.util.function.Supplier<CompletableFuture<Void>>> tasks = new ArrayList<>();
+            for (IndexPacket.Entry e : todo) {
+                tasks.add(() -> fetch(id, e, r.pub, r.got, del).handle((ok, x) -> {
+                    if (x != null) {
+                        failure.completeExceptionally(x); // the others are read all the same
+                    }
+                    if (x != null || !ok) {
+                        r.incomplete = true;
+                    }
+                    if (x == null && ok) {
+                        fetchLanes.succeeded();
+                    } else if (x != null || !r.pub) { // in a public mailbox, anyone can name what is not there
+                        fetchLanes.failed();
+                    }
+                    return null;
+                }));
             }
-            return CompletableFuture.allOf(lanes.toArray(new CompletableFuture<?>[0]))
+            return fetchLanes.run(tasks)
                     .whenComplete((v, x) -> {
                         synchronized (this) {
                             todo.forEach(e -> fetching.remove(new Wanted(id.address(), e.key())));
@@ -796,6 +819,7 @@ public final class MailClient implements AutoCloseable {
                         }
                     })
                     .thenCompose(v -> del.send(r.mbx))
+                    .thenCompose(v -> failure.isDone() ? failure : CompletableFuture.completedFuture(null))
                     .thenCompose(v -> {
                         if (del.isEmpty()) {
                             r.useless++;
