@@ -1,0 +1,48 @@
+# systemd unit for tegami-echo.
+#
+# Install the distribution in /opt/tegami-echo, and put the configuration in
+# /etc/tegami-echo/echo.conf with
+# data.dir = /var/lib/tegami-echo
+# key.file = /var/lib/tegami-echo/store.key
+# builtin.nodes = /opt/tegami-echo/conf/builtin-nodes.txt
+#
+# It gets a user of its own, not that of tegami-node, for its key opens the mail:
+#
+#   useradd --system --home /var/lib/tegami-echo --shell /usr/sbin/nologin tegami-echo
+#   install -d -o tegami-echo -g tegami-echo -m 0700 /var/lib/tegami-echo
+#   systemctl enable --now tegami-echo
+
+[Unit]
+Description=I2P-Tegami test address
+Documentation=https://github.com/mhatta/i2p-tegami
+After=network-online.target i2p.service i2pd.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=tegami-echo
+Group=tegami-echo
+ExecStart=/opt/tegami-echo/bin/tegami-echo --config /etc/tegami-echo/echo.conf
+Restart=on-failure
+RestartSec=30
+Environment=JAVA_OPTS=-Xmx256m
+
+# Hardening: it needs its data directory and the network, nothing else.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ReadWritePaths=/var/lib/tegami-echo
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+# the JVM compiles code at run time, so it needs writable and executable memory
+MemoryDenyWriteExecute=no
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
