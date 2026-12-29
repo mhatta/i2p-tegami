@@ -490,4 +490,53 @@ class GateATest {
         net.await(bob.poll(b));
         assertEquals(1, bob.messageIds(b).size());
     }
+
+    /** A mail with more entries than a poll reads of strangers' junk: read at once, and without its own entries in the way. */
+    @Test
+    void aLongMailIsReadToItsEnd() throws Exception {
+        MailConfig d = MailConfig.DEFAULT;
+        MailConfig one = new MailConfig(d.kemLifetime(), d.rotateBefore(), d.pairValid(), d.bundleRepublish(),
+                d.bundleMaxAge(), 0, 0, d.storeAttempts(), d.retryDelay(), d.retention(), 1);
+        MailNet net = new MailNet(NetworkConditions.PERFECT, 8, 8, one);
+        MailClient alice = net.client(tmp.resolve("alice"), 0);
+        int[] pages = {0};
+        int[] lose = {0};
+        MailClient bob = net.client(tmp.resolve("bob"), new HostileNodesTest.Net(net.nodes.get(1)) {
+            @Override
+            public java.util.concurrent.CompletableFuture<i2p.tegami.dht.DhtNode.IndexPage> retrieveIndex(Bytes32 mbx,
+                    int minPow, i2p.tegami.protocol.data.IndexCursor after) {
+                pages[0]++;
+                return super.retrieveIndex(mbx, minPow, after);
+            }
+
+            @Override
+            public java.util.concurrent.CompletableFuture<i2p.tegami.dht.DhtNode.Located<EmailPacket>> retrieveEmailAt(
+                    Bytes32 key) {
+                if (lose[0] > 0 && lose[0]-- == 1) {
+                    return java.util.concurrent.CompletableFuture.failedFuture(new java.io.IOException("the time was up"));
+                }
+                return super.retrieveEmailAt(key);
+            }
+        });
+        bob.setDeletionDelay(Duration.ofHours(6));
+        Identity a = alice.createIdentity("Alice");
+        Identity b = bob.createIdentity("Bob");
+        net.await(alice.publishBundle(a));
+        net.await(bob.publishBundle(b));
+        net.await(bob.send(b, a.address(), text("hello", "x"), true));
+        assertEquals(1, net.await(alice.poll(a)).size());
+
+        net.await(alice.send(a, b.address(), withAttachment("Alice", MessageCodecTest.random(1_600_000)), true));
+        // the first poll breaks off after a page and a half, as on a phone
+        lose[0] = 150;
+        assertNotNull(net.failure(bob.poll(b, true)));
+        assertEquals(0, bob.messages(b).size());
+        lose[0] = 0;
+        assertEquals(1, net.await(bob.poll(b, true)).size(), "what was read before does not hide the rest");
+
+        net.await(bob.poll(b, true));
+        pages[0] = 0;
+        net.await(bob.poll(b, true));
+        assertEquals(2, pages[0], "a page of each mailbox, though the entries are still there");
+    }
 }

@@ -70,6 +70,12 @@ fetched, or looked for in vain, for one address must not change what it asks for
 another. Otherwise someone who puts one entry into the mailboxes of both can tell
 from the requests that they belong together.
 
+A long mail has thousands of entries, which stay in the mailbox for some hours after they
+were read if deletions wait. So a recipient that reads only so many pages at a time
+SHOULD NOT count those that brought mail or that it has dealt with before; the reference
+implementation reads up to 10 pages that brought nothing, and 100 in all. If it stops
+before the end, it has not read that day.
+
 A mailbox for which no storage node answered has not been read, and MUST NOT be
 taken for empty.
 

@@ -40,8 +40,9 @@ import i2p.tegami.protocol.Protocol;
  * @param storeAttempts attempts for each store before a send fails (spec 9.2)
  * @param retryDelay delay before the first retry; doubled each time
  * @param retention spec RETENTION, 100 days
- * @param maxIndexRounds Index fetches per mailbox and epoch in one poll; each
- *        returns at most 100 entries per node (spec 7.3)
+ * @param maxIndexRounds Index fetches per mailbox and epoch in one poll that
+ *        bring new entries but no mail for the reader; each returns at most
+ *        100 entries per node (spec 7.3)
  */
 public record MailConfig(Duration kemLifetime, Duration rotateBefore, Duration pairValid,
         Duration bundleRepublish, Duration bundleMaxAge, int bundlePow, int powFloor, int storeAttempts,

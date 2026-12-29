@@ -527,6 +527,8 @@ public final class MailClient implements AutoCloseable {
     private final java.util.Set<Wanted> fetching = new java.util.HashSet<>();
     /** When all the days of a mailbox were last read, by its base; not kept over a restart. */
     private final Map<Bytes32, Long> readInFull = new HashMap<>();
+    /** When all of a mailbox of one day was last read and nothing in it was missing, by its key; as above. */
+    private final Map<Bytes32, Long> readToEnd = new HashMap<>();
     /** How often a quick poll reads the days before and after today, too. */
     static final long OTHER_DAYS_MILLIS = 3_600_000L;
 
@@ -601,6 +603,7 @@ public final class MailClient implements AutoCloseable {
         long oldest = current - config.retention().toDays();
         synchronized (this) {
             MailState.Account acc = account(id);
+            readToEnd.values().removeIf(t -> now - t >= OTHER_DAYS_MILLIS);
             acc.handled.values().removeIf(t -> t + config.retention().toMillis() <= now);
             acc.contacts.values().removeIf(c -> c.onlyWrote() && now - c.theirPairReceived > config.pairValid().toMillis());
             dropStalePending(id, now);
@@ -646,10 +649,14 @@ public final class MailClient implements AutoCloseable {
                         return CompletableFuture.completedFuture(null);
                     }
                 }
-                return readMailbox(id, b.at(d.epoch()), b.pub(), d.epoch(), IndexCursor.START, 0, got).handle((ok, x) -> {
+                Reading r = new Reading(id, b.at(d.epoch()), b.pub(), d.epoch(), quick, got);
+                return readMailbox(r, IndexCursor.START).handle((ok, x) -> {
                     synchronized (failures) {
                         if (x == null) {
                             failures[0] = 0;
+                            if (r.cutShort) {
+                                unread.add(b); // the next poll goes on, also when the day is over
+                            }
                         } else {
                             failures[0]++;
                             unread.add(b);
@@ -682,43 +689,80 @@ public final class MailClient implements AutoCloseable {
         });
     }
 
+    /** The reading of one mailbox of one day. */
+    private static final class Reading {
+        final Identity id;
+        final Bytes32 mbx;
+        final boolean pub;
+        final long epoch;
+        /** Whether it may stop where the last reading began. */
+        final boolean quick;
+        final List<ReceivedMessage> got;
+        int pages;
+        /** Pages with new entries, none of them mail for this identity. */
+        int useless;
+        /** An entry's packet was not found, so that it is looked for again. */
+        boolean incomplete;
+        /** There were more pages than one reading takes. */
+        boolean cutShort;
+
+        Reading(Identity id, Bytes32 mbx, boolean pub, long epoch, boolean quick, List<ReceivedMessage> got) {
+            this.id = id;
+            this.mbx = mbx;
+            this.pub = pub;
+            this.epoch = epoch;
+            this.quick = quick;
+            this.got = got;
+        }
+    }
+
+    /** The most pages of a mailbox read at once: storage nodes keep no more entries. */
+    static final int MAX_PAGES = 100;
+
     /**
      * Reads a mailbox one page at a time, newest first (spec 9.4), asking the
      * storage nodes only for entries with enough work: entries with old
-     * times or too little work then cannot hide new mail. At most
-     * {@code maxIndexRounds} pages per check.
+     * times or too little work then cannot hide new mail. It ends after
+     * {@code maxIndexRounds} pages of new entries that were not mail for the
+     * reader. Pages that brought mail do not count, nor do those that were
+     * dealt with before: a long mail has thousands of entries, which stay for
+     * some hours after they were read and would hide the rest of it. A quick
+     * reading ends at the first page with nothing new, if all was read before.
      */
-    private CompletableFuture<Void> readMailbox(Identity id, Bytes32 mbx, boolean pub, long epoch, IndexCursor after,
-            int round, List<ReceivedMessage> got) {
+    private CompletableFuture<Void> readMailbox(Reading r, IndexCursor after) {
+        Identity id = r.id;
         int minPow;
         synchronized (this) {
-            minPow = pub ? id.powIn(epoch) : 0;
+            minPow = r.pub ? id.powIn(r.epoch) : 0;
         }
-        return dht.retrieveIndex(mbx, minPow, after).thenCompose(page -> {
-            List<IndexPacket.Entry> entries = page.entries();
+        return dht.retrieveIndex(r.mbx, minPow, after).thenCompose(page -> {
             List<IndexPacket.Entry> todo = new ArrayList<>();
+            boolean known;
             synchronized (this) {
                 MailState.Account acc = account(id);
-                for (IndexPacket.Entry e : entries) {
+                for (IndexPacket.Entry e : page.entries()) {
                     if (acc.handled.containsKey(e.key())) {
                         continue;
                     }
-                    if (pub && e.pow().difficulty() < minPow) {
+                    if (r.pub && e.pow().difficulty() < minPow) {
                         continue; // spec 8.4: not enough work for the public mailbox
                     }
                     Missing m = missing.get(new Wanted(id.address(), e.key()));
                     if (m != null && scheduler.now() < m.next()) {
+                        r.incomplete = true;
                         continue; // looked for not long ago
                     }
                     if (fetching.add(new Wanted(id.address(), e.key()))) {
                         todo.add(e);
+                    } else {
+                        r.incomplete = true; // another poll has it in hand
                     }
                 }
+                known = readToEnd.containsKey(r.mbx);
             }
-            CompletableFuture<Void> next = page.next().isPresent() && round + 1 < config.maxIndexRounds()
-                    ? null : CompletableFuture.completedFuture(null);
+            r.pages++;
             if (todo.isEmpty()) {
-                return next != null ? next : readMailbox(id, mbx, pub, epoch, page.next().get(), round + 1, got);
+                return r.quick && known ? CompletableFuture.completedFuture(null) : nextPage(r, page);
             }
             Deletions del = new Deletions();
             List<CompletableFuture<Void>> lanes = new ArrayList<>();
@@ -726,7 +770,11 @@ public final class MailClient implements AutoCloseable {
                 CompletableFuture<Void> chain = CompletableFuture.completedFuture(null);
                 for (int i = lane; i < todo.size(); i += PARALLEL_FRAGMENTS) {
                     IndexPacket.Entry e = todo.get(i);
-                    chain = chain.thenCompose(v -> fetch(id, e, pub, got, del)).thenAccept(ok -> { });
+                    chain = chain.thenCompose(v -> fetch(id, e, r.pub, r.got, del)).thenAccept(ok -> {
+                        if (!ok) {
+                            r.incomplete = true;
+                        }
+                    });
                 }
                 lanes.add(chain);
             }
@@ -734,12 +782,35 @@ public final class MailClient implements AutoCloseable {
                     .whenComplete((v, x) -> {
                         synchronized (this) {
                             todo.forEach(e -> fetching.remove(new Wanted(id.address(), e.key())));
+                            if (x != null || r.incomplete) {
+                                readToEnd.remove(r.mbx);
+                            }
                         }
                     })
-                    .thenCompose(v -> del.send(mbx))
-                    .thenCompose(v -> next != null ? next
-                            : readMailbox(id, mbx, pub, epoch, page.next().get(), round + 1, got));
+                    .thenCompose(v -> del.send(r.mbx))
+                    .thenCompose(v -> {
+                        if (del.isEmpty()) {
+                            r.useless++;
+                        }
+                        return nextPage(r, page);
+                    });
         });
+    }
+
+    private CompletableFuture<Void> nextPage(Reading r, DhtNode.IndexPage page) {
+        if (!page.next().isPresent()) {
+            if (!r.incomplete) {
+                synchronized (this) {
+                    readToEnd.put(r.mbx, scheduler.now());
+                }
+            }
+            return CompletableFuture.completedFuture(null);
+        }
+        if (r.useless >= config.maxIndexRounds() || r.pages >= MAX_PAGES) {
+            r.cutShort = true;
+            return CompletableFuture.completedFuture(null);
+        }
+        return readMailbox(r, page.next().get());
     }
 
     /**
@@ -753,6 +824,10 @@ public final class MailClient implements AutoCloseable {
         private final List<IndexDeleteRequest.Item> items = new ArrayList<>();
         private final List<CompletableFuture<?>> pending = new ArrayList<>();
         private final List<List<I2PDestination>> where = new ArrayList<>();
+
+        synchronized boolean isEmpty() {
+            return items.isEmpty();
+        }
 
         synchronized void add(Bytes32 key, Bytes32 da, List<I2PDestination> nodes) {
             items.add(new IndexDeleteRequest.Item(key, da));
