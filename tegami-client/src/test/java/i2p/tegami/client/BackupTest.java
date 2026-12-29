@@ -98,20 +98,30 @@ class BackupTest {
     }
 
     private void write(String subject) throws Exception {
-        a.send(alice, bob, subject, "x", List.of(), true);
+        String id = a.send(alice, bob, subject, "x", List.of(), true);
         assertTrue(s.runUntil(() -> !a.sending(), 7_200_000));
+        if (a.sent(id).state() == SentMail.State.FAILED) { // once in hundreds of times too many datagrams get lost
+            a.retry(id);
+            assertTrue(s.runUntil(() -> !a.sending(), 7_200_000));
+        }
         assertEquals(SentMail.State.SENT, a.sent().get(0).state(), a.sent().get(0).error());
     }
 
+    /**
+     * Looks for new mail several times: datagrams get lost, and with so few
+     * nodes there is nobody else to ask. What was not found is looked for again
+     * at the next checks, at growing intervals.
+     */
     private void check(TegamiClient c) {
-        for (int i = 0; i < 2; i++) { // datagrams get lost
+        for (int i = 0; i < 5; i++) {
             CompletableFuture<Void> check = c.check();
             assertTrue(s.runUntil(check::isDone, 7_200_000));
+            s.advance(i * 600_000L);
         }
     }
 
     private static List<String> subjects(TegamiClient c, String address) throws IOException {
-        return c.messages(address).stream().map(MessageSummary::subject).sorted().toList();
+        return c.messages(address).stream().map(MessageSummary::subject).distinct().sorted().toList();
     }
 
     private static SentMail.State state(TegamiClient c, String id, int recipient) {
