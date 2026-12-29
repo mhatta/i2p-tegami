@@ -46,7 +46,7 @@ A copy MUST NOT name those who get a blind one (`Bcc`), and does not tell who ge
 it that it is blind, but for the missing name. Blind copies SHOULD go out at random
 times in the quarter of an hour after the others, not together with them (see
 [10](10-security.md)). The reference implementation keeps copies that wait in its
-store, and sends them later if it was stopped.
+store, and gives those that came due while it was stopped, or had no router, new times.
 
 ## 8.3. Receiving
 

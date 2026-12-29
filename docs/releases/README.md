@@ -8,7 +8,8 @@ made: one command builds, signs, checks and collects them in
 
 1. In `gradle.properties`, set `tegami.version` and `tegami.versionCode`.
 2. Write `docs/releases/VERSION.md`, and for Android
-   `fastlane/metadata/android/*/changelogs/CODE.txt`.
+   `fastlane/metadata/android/*/changelogs/CODE.txt`, in both languages and of at
+   most 500 characters. Without them the build stops, and the tag would have to move.
 3. Commit, push, and wait until CI has passed: the packages for Windows come from
    there. Then tag the same commit, `vVERSION`.
 
@@ -71,12 +72,12 @@ its owner. Then put the `.su3` on the I2P site as
 ## After
 
 Move main on to the next version, higher than the one just released. A snapshot comes
-*before* the version it names: after 0.4.0, `0.4.0-SNAPSHOT` would be a step back. So
-after 0.4.0, in `gradle.properties`:
+*before* the version it names: after 0.5.0, `0.5.0-SNAPSHOT` would be a step back. So
+after 0.5.0, in `gradle.properties`:
 
 ```
-tegami.version=0.4.1-SNAPSHOT
-tegami.versionCode=401
+tegami.version=0.5.1-SNAPSHOT
+tegami.versionCode=501
 ```
 
 If a mistake in the notes turns up later, correct `docs/releases/VERSION.md` on main, and

@@ -14,8 +14,10 @@ Bote, Tegami requires post-quantum cryptography and is not wire-compatible
 with Bote.
 
 **Status: early.** Releases are numbered 0.x: the protocol may still change,
-and then all have to update together. 0.4.0 did so: it cannot exchange mail
-with 0.3.0, and [everybody got a new address](docs/releases/0.4.0.md).
+and then all have to update together. 0.4.0 did so: it and later versions
+cannot exchange mail with 0.3.0, and
+[everybody got a new address](docs/releases/0.4.0.md). 0.5.0 works together
+with 0.4.0.
 Tegami has had no outside review, so do not rely on it where a mistake would
 hurt someone. Mail travels through four built-in nodes, all run by the
 author, and whoever else runs Tegami. While there are so few nodes, their
@@ -55,14 +57,16 @@ I2CP in the router, start `tegami-mail`, and its page opens in the browser. See
 **A node**, to support the network without a mailbox: install
 `tegami-node_VERSION-1_all.deb` on Debian or Ubuntu, or unpack
 `tegami-node-VERSION-windows-x64.zip` on Windows and follow
-`windows/README.txt`; with 0.4.0, also
-[add the list of built-in nodes](docs/getting-started.md#running-a-node). It
-needs a router with I2CP enabled, Java I2P or i2pd.
+`windows/README.txt`. It needs a router with I2CP enabled, Java I2P or i2pd.
 Every node run by someone else makes the network better.
 
 **The Android app** (from 0.3.0), for Android 8.0 or later: install
 `tegami-android-VERSION.apk`. It needs I2P or i2pd on the same device, with I2CP
 enabled; the app says how.
+
+**Before you update** from 0.4.0, copy the data directory if you may want to go
+back: 0.4.0 cannot read what 0.5.0 has opened
+([its notes](docs/releases/0.5.0.md#updating)).
 
 Found a weakness? See [SECURITY.md](SECURITY.md).
 

@@ -48,7 +48,9 @@ matter.
 - Nobody outside the project has reviewed the protocol or the code.
 - The protocol may change before 1.0, and then everyone has to update. 0.4.0 was such a
   change: it does not work together with 0.3.0, and everybody got a new address. If you
-  come from 0.3.0, read [its notes](releases/0.4.0.md) before you update.
+  come from 0.3.0, read [its notes](releases/0.4.0.md) before you update. 0.5.0 works
+  together with 0.4.0, but [there is no way back](releases/0.5.0.md#updating) without a copy
+  of your data.
 
 ## Which one do I want?
 
@@ -81,7 +83,7 @@ under "Assets" of the topmost release. You need only these:
 | Android | `tegami-android-VERSION.apk` |
 | `tegami-node` | see [Running a node](#running-a-node) |
 
-`VERSION` stands for the number of the release, such as 0.4.0.
+`VERSION` stands for the number of the release, such as 0.5.0.
 
 ## The plugin
 
@@ -314,12 +316,9 @@ It starts by itself, now and after a reboot. The configuration is
 **Windows:** unpack `tegami-node-VERSION-windows-x64.zip` and follow
 `windows/README.txt`. No Java is needed.
 
-The Windows package of 0.4.0 and before lacks the list of built-in nodes, and without it
-the node finds nobody. Download
-[builtin-nodes.txt](https://github.com/mhatta/i2p-tegami/raw/v0.4.0/tegami-plugin/src/plugin/builtin-nodes.txt)
-and put it next to the `tegami.conf` the node uses: in `conf\`, or in
-`%ProgramData%\tegami-node\` if the node runs as a service. Then restart the node.
-Later versions bring the list.
+The package brings the list of built-in nodes since 0.5.0. If you set up the service with
+0.4.0 or before, its configuration does not know of it yet: see "To update" in
+`windows/README.txt`.
 
 ## tegami-mail and tegami-node together
 
