@@ -78,7 +78,14 @@ public interface MailBackend {
 
         void setSeen(String id, boolean seen) throws MailException;
 
-        /** Removes a message from this folder. */
+        /**
+         * Marks a message as deleted, or takes the mark away. It is kept until
+         * the message is expunged, for all connections; but a folder may remove
+         * the message at once instead.
+         */
+        void setDeleted(String id, boolean deleted) throws MailException;
+
+        /** Removes a message from this folder, if it is still there. */
         void expunge(String id) throws MailException;
 
         /**
@@ -98,7 +105,7 @@ public interface MailBackend {
     }
 
     /** A message in a folder. */
-    record Entry(long uid, String id, long internalDate, long size, boolean seen) {
+    record Entry(long uid, String id, long internalDate, long size, boolean seen, boolean deleted) {
     }
 
     /** A refusal, with a reason that can be shown to the user. */

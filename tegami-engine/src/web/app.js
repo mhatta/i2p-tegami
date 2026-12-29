@@ -132,6 +132,7 @@ function showError(form, e) {
 }
 
 function notice(text) {
+  state.passing = false;
   $('notice').textContent = text || '';
   $('notice').hidden = !text;
 }
@@ -160,7 +161,7 @@ function wipe() {
   state.current = null;
   state.contacts = [];
   state.identities = [];
-  for (const i of ['m-subject', 'm-from', 'm-signer', 'm-to', 'm-cc', 'm-bcc', 'm-date', 'm-atts', 'm-text', 'm-poses', 'inbox-rows', 'draft-rows', 'draft-count', 'sent-rows',
+  for (const i of ['m-subject', 'm-from', 'm-signer', 'm-to', 'm-cc', 'm-bcc', 'm-date', 'm-atts', 'm-text', 'm-poses', 'inbox-rows', 'trash-rows', 'draft-rows', 'draft-count', 'sent-rows',
     'contact-rows', 'contact-list', 'identity-list', 'mp-rows', 'mp-user', 'mp-new-text', 'mp-new-user', 'mp-new-pw',
     'qr-name', 'qr', 'qr-address', 'unread', 'new-address-list', 'notice', 'identity', 'c-from', 'c-contact',
     'c-to-names', 'c-cc-names', 'c-bcc-names']) $(i).replaceChildren();
@@ -171,6 +172,7 @@ function wipe() {
 }
 
 function view(name) {
+  if (state.passing) notice('');
   if (state.view === 'compose' && name !== 'compose') saveDraft();
   state.view = name;
   for (const v of document.querySelectorAll('.view')) v.hidden = v.id !== 'v-' + name;
@@ -501,14 +503,43 @@ async function showInbox(background) {
   }
   $('inbox-empty').hidden = list.length > 0;
   $('inbox-empty').textContent = t(words ? 'search.none' : 'inbox.empty');
-  $('inbox-rows').replaceChildren(...list.map((m) => {
-    // only the signature says who sent it: the From header is whatever the sender wrote
-    const from = m.signer ? (nameOf(m.signer) || t('inbox.unknown', { address: short(m.signer) })) : t('anonymous');
-    return el('tr', { class: 'click' + (m.seen ? '' : ' unread'), onclick: () => openMessage(m.id) },
-      el('td', { title: !m.signer ? '' : m.from ? t('inbox.header', { address: m.signer, from: m.from }) : m.signer }, from),
-      el('td', null, (m.subject || t('no-subject')) + (m.attachments ? '  📎' : '')),
-      el('td', null, when(m.received)));
-  }));
+  $('inbox-rows').replaceChildren(...list.map((m) => mailRow(m)));
+}
+
+/** A notice that is gone once the user goes on. */
+function passing(text) {
+  notice(text);
+  state.passing = true;
+}
+
+/** A received mail in a list, with more cells after it. */
+function mailRow(m, ...more) {
+  // only the signature says who sent it: the From header is whatever the sender wrote
+  const from = m.signer ? (nameOf(m.signer) || t('inbox.unknown', { address: short(m.signer) })) : t('anonymous');
+  return el('tr', { class: 'click' + (m.seen ? '' : ' unread'), onclick: (e) => { if (!e.target.closest('button')) openMessage(m.id); } },
+    el('td', { title: !m.signer ? '' : m.from ? t('inbox.header', { address: m.signer, from: m.from }) : m.signer }, from),
+    el('td', null, (m.subject || t('no-subject')) + (m.attachments ? '  📎' : '')),
+    el('td', null, when(m.received)), ...more);
+}
+
+// ---- the trash, which mail programs see and fill as well
+
+async function showTrash(background) {
+  if (!background) view('trash');
+  if (!state.identity) return;
+  const turn = ++asked;
+  const list = await api('GET', '/trash' + q(background ? { identity: state.identity, background: 1 } : { identity: state.identity }));
+  if (turn !== asked) return;
+  $('trash-none').hidden = list.length > 0;
+  $('trash-empty').disabled = !list.length;
+  $('trash-rows').replaceChildren(...list.map((m) => mailRow(m,
+    el('td', null, el('button', { class: 'quiet', onclick: () => putBack(m.id) }, t('trash.put-back'))))));
+}
+
+async function putBack(id) {
+  await api('POST', '/message/restore', { identity: state.identity, id });
+  await showTrash();
+  passing(t('trash.is-back'));
 }
 
 async function openMessage(id) {
@@ -541,6 +572,8 @@ async function openMessage(id) {
   $('m-atts').replaceChildren(...m.attachments.map((a) => el('li', null,
     el('button', { class: 'quiet', onclick: () => download('/attachment' + q({ identity: state.identity, id, index: a.index }), a.name) },
       '⬇ ' + a.name + ' (' + size(a.size) + ')'))));
+  $('put-back').hidden = !m.trashed;
+  $('delete').textContent = t(m.trashed ? 'trash.for-good' : 'delete');
   $('reply').hidden = false;
   $('reply').disabled = !m.signer || m.oldSigner;
   $('reply-all').hidden = !m.signer || m.oldSigner || !all.some((a) => !isMine(a) && a !== m.signer);
@@ -606,6 +639,8 @@ async function openSent(id) {
   $('m-atts').replaceChildren(...(m.kept ? m.attachments : []).map((a) => el('li', null,
     el('button', { class: 'quiet', onclick: () => download('/sent/attachment' + q({ id, index: a.index }), a.name) },
       '⬇ ' + a.name + ' (' + size(a.size) + ')'))));
+  $('put-back').hidden = true;
+  $('delete').textContent = t('delete');
   $('reply').hidden = true;
   $('reply-all').hidden = true;
   $('add-sender').hidden = true;
@@ -1061,6 +1096,7 @@ const VIEWS = {
   inbox: () => showInbox(),
   drafts: () => showDrafts(),
   sent: () => showSent(),
+  trash: () => showTrash(),
   contacts: () => { view('contacts'); renderContacts(); },
   identities: () => { view('identities'); renderIdentities(); },
   settings: () => showSettings(),
@@ -1175,7 +1211,8 @@ function wire() {
     };
     setTimeout(wait, 2000);
   });
-  $('back').addEventListener('click', () => (state.currentKind === 'sent' ? showSent() : showInbox()));
+  $('back').addEventListener('click', () => (state.currentKind === 'sent' ? showSent()
+    : state.current && state.current.trashed ? showTrash() : showInbox()));
   $('delete').addEventListener('click', async () => {
     if (state.currentKind === 'sent') {
       if (!confirm(deleteQuestion(state.current))) return;
@@ -1183,9 +1220,22 @@ function wire() {
       showSent();
       return;
     }
-    if (!confirm(t('mail.delete-ask'))) return;
-    await api('POST', '/message/delete', { identity: state.identity, id: state.current.id });
-    showInbox();
+    const mail = { identity: state.identity, id: state.current.id };
+    if (state.current.trashed) {
+      if (!confirm(t('mail.delete-ask'))) return;
+      await api('POST', '/message/delete', mail);
+      showTrash();
+      return;
+    }
+    await api('POST', '/message/trash', mail);
+    await showInbox();
+    passing(t('trash.is-there'));
+  });
+  $('put-back').addEventListener('click', () => putBack(state.current.id));
+  $('trash-empty').addEventListener('click', async () => {
+    if (!confirm(t('trash.empty-ask'))) return;
+    await api('POST', '/trash/empty', { identity: state.identity });
+    showTrash();
   });
   $('mp-identity').addEventListener('change', showMailUser);
   for (const id of ['mp-user', 'mp-new-user', 'mp-new-pw']) {
@@ -1286,6 +1336,7 @@ function wire() {
       const s = await refreshStatus();
       if (!$('app').hidden && !s.mail.unlocked) screen('unlock');
       if (!$('v-inbox').hidden && s.mail.ready && state.identity) showInbox(true);
+      if (!$('v-trash').hidden && s.mail.ready && state.identity) showTrash(true);
     } catch (e) {
       if (e.status === 403 && $('closed').hidden) pageClosed();
       // otherwise the router is restarting

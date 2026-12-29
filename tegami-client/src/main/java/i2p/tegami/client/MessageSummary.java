@@ -28,7 +28,19 @@ package i2p.tegami.client;
  * @param received when it was received, in milliseconds
  * @param size the size of the message in bytes
  * @param seen whether it was opened
+ * @param place where the user has it
  */
 public record MessageSummary(String id, String from, String signer, String subject, String date, long received,
-        int attachments, int size, boolean seen) {
+        int attachments, int size, boolean seen, Place place) {
+
+    /** Where a message is; it stays on this computer in each of them. */
+    public enum Place {
+        INBOX,
+        /**
+         * In the inbox, but marked as deleted by a mail program, which has not
+         * yet said to remove it: shown in the trash, where it can be put back.
+         */
+        MARKED,
+        TRASH
+    }
 }

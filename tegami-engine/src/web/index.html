@@ -72,6 +72,7 @@
         <li><a href="#inbox" data-view="inbox"><span data-t="nav.inbox"></span> <span id="unread"></span></a></li>
         <li><a href="#drafts" data-view="drafts"><span data-t="nav.drafts"></span> <span id="draft-count"></span></a></li>
         <li><a href="#sent" data-view="sent" data-t="nav.sent"></a></li>
+        <li><a href="#trash" data-view="trash" data-t="nav.trash"></a></li>
         <li><a href="#contacts" data-view="contacts" data-t="nav.contacts"></a></li>
         <li><a href="#identities" data-view="identities" data-t="nav.identities"></a></li>
         <li><a href="#settings" data-view="settings" data-t="nav.settings"></a></li>
@@ -107,6 +108,7 @@
           <button id="reply-all" class="quiet" hidden data-t="mail.reply-all"></button>
           <button id="add-sender" class="quiet" data-t="mail.add-sender"></button>
           <button id="block" class="quiet" hidden data-t="mail.block"></button>
+          <button id="put-back" class="quiet" hidden data-t="trash.put-back"></button>
           <button id="delete" class="danger" data-t="delete"></button>
         </div>
         <h2 id="m-subject"></h2>
@@ -123,6 +125,15 @@
         <ul id="m-atts" class="atts"></ul>
         <p id="m-notkept" class="muted" hidden data-t="mail.not-kept"></p>
         <pre id="m-text" class="body"></pre>
+      </div>
+
+      <div id="v-trash" class="view" hidden>
+        <div class="bar"><h2 data-t="nav.trash"></h2><span class="spacer"></span>
+          <button id="trash-empty" class="danger" data-t="trash.empty"></button></div>
+        <p class="muted" data-t="trash.text"></p>
+        <table class="list"><thead><tr><th data-t="from"></th><th data-t="subject"></th><th data-t="inbox.received"></th><th></th></tr></thead>
+          <tbody id="trash-rows"></tbody></table>
+        <p id="trash-none" class="muted" hidden data-t="trash.none"></p>
       </div>
 
       <div id="v-drafts" class="view" hidden>

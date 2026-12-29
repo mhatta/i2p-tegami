@@ -37,6 +37,7 @@ import i2p.tegami.client.ClientException;
 import i2p.tegami.client.MessageSummary;
 import i2p.tegami.client.Mime;
 import i2p.tegami.client.Recipients;
+import i2p.tegami.client.MessageSummary.Place;
 import i2p.tegami.client.SentMail;
 import i2p.tegami.crypto.Address;
 import i2p.tegami.crypto.Bytes;
@@ -45,10 +46,13 @@ import i2p.tegami.mailserver.MailBackend;
 
 /**
  * The mail servers' view of the engine (spec 11): one account per identity,
- * with INBOX, Sent and Trash. Trash holds received mail moved there; mail
- * leaves this computer only when it is removed from Trash, or removed from
- * INBOX without going there. UIDs and the Trash are kept per identity in the
- * encrypted store ({@code imap_<address>}).
+ * with INBOX, Sent and Trash. A received mail is in INBOX or in Trash, not in
+ * both: which one is known to the client, so that the web interface and the
+ * app show the same. Mail leaves this computer when it is removed from INBOX
+ * without going to Trash, or as soon as it is marked as deleted in Trash:
+ * mail programs that take it out of there hide it at once, but may say only
+ * days later that it is to be removed. UIDs are kept per identity in the
+ * encrypted store ({@code imap_<address>}), and so are the marks in Sent.
  */
 final class MailGateway implements MailBackend {
     static final String INBOX = "INBOX";
@@ -162,8 +166,9 @@ final class MailGateway implements MailBackend {
             }
             s.computeIfAbsent("next", k -> new LinkedHashMap<String, Object>());
             s.computeIfAbsent("uids", k -> new LinkedHashMap<String, Object>());
-            s.computeIfAbsent("trash", k -> new ArrayList<Object>());
-            s.computeIfAbsent("hidden", k -> new ArrayList<Object>());
+            s.computeIfAbsent("sentDeleted", k -> new ArrayList<Object>());
+            s.remove("trash"); // until 0.4.0; the client has taken it over
+            s.remove("hidden");
             Map<String, Object> uids = (Map<String, Object>) s.get("uids");
             for (String f : folders()) {
                 uids.computeIfAbsent(f, k -> new LinkedHashMap<String, Object>());
@@ -177,7 +182,7 @@ final class MailGateway implements MailBackend {
     }
 
     /** A mail in a folder; {@code size} is -1 if it is not known yet. */
-    private record Item(String id, long received, long size, boolean seen) {
+    private record Item(String id, long received, long size, boolean seen, boolean deleted) {
     }
 
     private final class Fold implements Folder {
@@ -226,28 +231,21 @@ final class MailGateway implements MailBackend {
             synchronized (MailGateway.this) {
                 try {
                     Map<String, Object> s = acc.state();
-                    List<Object> trash = (List<Object>) s.get("trash");
-                    List<Object> hidden = (List<Object>) s.get("hidden");
                     List<Item> items = new ArrayList<>();
-                    Set<String> present = new LinkedHashSet<>();
                     if (name.equals(SENT)) {
+                        List<Object> deleted = (List<Object>) s.get("sentDeleted");
                         for (SentMail r : engine.client().sent()) {
                             // its own mail, and the anonymous mail sent through this account
                             if (acc.address.equals(r.from()) || acc.address.equals(r.via())) {
-                                items.add(new Item(r.id(), r.time(), -1, true));
+                                items.add(new Item(r.id(), r.time(), -1, true, deleted.contains(r.id())));
                             }
                         }
                     } else {
-                        for (MessageSummary m : engine.client().messages(acc.address)) {
-                            String id = m.id();
-                            present.add(id);
-                            boolean inTrash = trash.contains(id);
-                            if (name.equals(INBOX) ? !hidden.contains(id) : inTrash) {
-                                items.add(new Item(id, m.received(), m.size(), m.seen()));
+                        for (MessageSummary m : engine.client().allMessages(acc.address)) {
+                            if (name.equals(TRASH) == (m.place() == Place.TRASH)) {
+                                items.add(new Item(m.id(), m.received(), m.size(), m.seen(), m.place() == Place.MARKED));
                             }
                         }
-                        trash.retainAll(present);
-                        hidden.retainAll(present);
                     }
                     items.sort(Comparator.comparingLong(Item::received));
                     Map<String, Object> uids = (Map<String, Object>) ((Map<String, Object>) s.get("uids")).get(name);
@@ -264,9 +262,11 @@ final class MailGateway implements MailBackend {
                             changed = true;
                         }
                         long size = m.size() >= 0 ? m.size() : content(id).length;
-                        out.add(new Entry(((Number) uids.get(id)).longValue(), id, m.received(), size, m.seen()));
+                        out.add(new Entry(((Number) uids.get(id)).longValue(), id, m.received(), size, m.seen(),
+                                m.deleted()));
                     }
                     changed |= uids.keySet().retainAll(ids);
+                    changed |= name.equals(SENT) && ((List<Object>) s.get("sentDeleted")).retainAll(ids);
                     if (changed || next.get(name) == null) {
                         next.put(name, n);
                         acc.save(s);
@@ -335,30 +335,31 @@ final class MailGateway implements MailBackend {
             }
         }
 
+        /** Whether a received message is in this folder now: it may have been moved by the web interface, or the app. */
+        private boolean here(Place p) {
+            return p != null && name.equals(TRASH) == (p == Place.TRASH);
+        }
+
         @SuppressWarnings("unchecked")
         @Override
-        public void expunge(String id) throws MailException {
+        public void setDeleted(String id, boolean deleted) throws MailException {
             synchronized (MailGateway.this) {
                 try {
                     if (name.equals(SENT)) {
-                        engine.client().deleteSent(id);
-                        return;
+                        Map<String, Object> s = acc.state();
+                        List<Object> all = (List<Object>) s.get("sentDeleted");
+                        all.remove(id);
+                        if (deleted) {
+                            all.add(id);
+                        }
+                        acc.save(s);
+                    } else if (here(engine.client().place(acc.address, id))) {
+                        if (name.equals(INBOX)) {
+                            engine.client().setPlace(acc.address, id, deleted ? Place.MARKED : Place.INBOX);
+                        } else if (deleted) {
+                            engine.client().deleteMessage(acc.address, id);
+                        }
                     }
-                    Map<String, Object> s = acc.state();
-                    List<Object> trash = (List<Object>) s.get("trash");
-                    List<Object> hidden = (List<Object>) s.get("hidden");
-                    boolean inTrash = trash.contains(id);
-                    boolean inInbox = !hidden.contains(id);
-                    if (name.equals(INBOX) && inTrash) {
-                        hidden.add(id); // still in Trash
-                    } else if (name.equals(TRASH) && inInbox) {
-                        trash.remove(id); // still in INBOX
-                    } else {
-                        engine.client().deleteMessage(acc.address, id);
-                        trash.remove(id);
-                        hidden.remove(id);
-                    }
-                    acc.save(s);
                 } catch (IOException | RuntimeException e) {
                     throw failed(e);
                 }
@@ -367,24 +368,46 @@ final class MailGateway implements MailBackend {
 
         @SuppressWarnings("unchecked")
         @Override
-        public long copyTo(String id, String folder) throws MailException {
+        public void expunge(String id) throws MailException {
             synchronized (MailGateway.this) {
                 try {
-                    Map<String, Object> s = acc.state();
-                    List<Object> list;
-                    if (folder.equals(TRASH) && name.equals(INBOX)) {
-                        list = (List<Object>) s.get("trash");
-                        if (!list.contains(id)) {
-                            list.add(id);
+                    if (name.equals(SENT)) {
+                        engine.client().deleteSent(id);
+                        Map<String, Object> s = acc.state();
+                        if (((List<Object>) s.get("sentDeleted")).remove(id)) {
+                            acc.save(s);
                         }
-                    } else if (folder.equals(INBOX) && name.equals(TRASH)) {
-                        ((List<Object>) s.get("hidden")).remove(id);
-                    } else {
-                        return -1;
+                    } else if (here(engine.client().place(acc.address, id))) {
+                        engine.client().deleteMessage(acc.address, id);
                     }
+                } catch (IOException | RuntimeException e) {
+                    throw failed(e);
+                }
+            }
+        }
+
+        /**
+         * Copying to the trash is moving there, since a mail is in one place
+         * only. A program without MOVE copies, marks the mail as deleted here
+         * and expunges it; that finds nothing left to do.
+         */
+        @SuppressWarnings("unchecked")
+        @Override
+        public long copyTo(String id, String folder) throws MailException {
+            if (!(folder.equals(TRASH) && name.equals(INBOX) || folder.equals(INBOX) && name.equals(TRASH))) {
+                return -1;
+            }
+            synchronized (MailGateway.this) {
+                try {
+                    boolean moved = !here(engine.client().place(acc.address, id)); // already, elsewhere
+                    engine.client().setPlace(acc.address, id, folder.equals(TRASH) ? Place.TRASH : Place.INBOX);
+                    Map<String, Object> s = acc.state();
                     Map<String, Object> uids = (Map<String, Object>) ((Map<String, Object>) s.get("uids")).get(folder);
                     Map<String, Object> next = (Map<String, Object>) s.get("next");
                     long n = next.get(folder) == null ? 1 : ((Number) next.get(folder)).longValue();
+                    if (moved && uids.get(id) instanceof Number known) {
+                        return known.longValue();
+                    }
                     uids.put(id, n); // a new UID: the message comes back into that folder
                     next.put(folder, n + 1);
                     acc.save(s);

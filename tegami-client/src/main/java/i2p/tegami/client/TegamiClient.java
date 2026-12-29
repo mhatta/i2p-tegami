@@ -46,6 +46,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import i2p.tegami.client.ClientException.Reason;
+import i2p.tegami.client.MessageSummary.Place;
 import i2p.tegami.core.Backup;
 import i2p.tegami.core.HeaderFilter;
 import i2p.tegami.core.Identity;
@@ -505,6 +506,23 @@ public final class TegamiClient implements AutoCloseable {
         startMail();
     }
 
+    /**
+     * The trash as it was until 0.4.0, when only mail programs had one: in the
+     * document that the engine keeps for them. A mail could be in the inbox as
+     * well then, if a program had copied it to the trash and not yet removed it.
+     */
+    private Map<String, Place> oldTrash() throws IOException {
+        Map<String, Place> out = new LinkedHashMap<>();
+        for (Identity id : mail.identities()) {
+            for (Address a : new Address[] {id.address(), id.oldAddress()}) {
+                if (a != null && folders.document("imap_" + a) instanceof Map<?, ?> d && d.get("trash") instanceof List<?> l) {
+                    l.forEach(msid -> out.put(id.address() + "_" + msid, Place.TRASH));
+                }
+            }
+        }
+        return out;
+    }
+
     /** The mail client reads saved mail without the node; the rest waits for {@link #startUpkeep}. */
     private void startMail() {
         if (store == null || mail != null || closed) {
@@ -519,6 +537,9 @@ public final class TegamiClient implements AutoCloseable {
                 }
             }
             folders.setMoved(moved);
+            if (folders.places() == null) {
+                folders.setPlaces(oldTrash());
+            }
             applyPrivacySettings();
             mail.setUnwanted(this::unwanted);
             readUnwanted();
@@ -1191,15 +1212,30 @@ public final class TegamiClient implements AutoCloseable {
                 f.setSeen(k, false);
             }
         }
+        Map<String, Place> places = f.places();
+        if (places.keySet().removeIf(k -> k.startsWith(prefix))) {
+            f.setPlaces(places);
+        }
     }
 
     // ---- received mail
 
     /** The messages of an identity, newest first. */
     public List<MessageSummary> messages(String address) throws IOException {
+        return allMessages(address).stream().filter(m -> m.place() == Place.INBOX).toList();
+    }
+
+    /** The messages of an identity that were deleted, but not for good; newest first. */
+    public List<MessageSummary> trash(String address) throws IOException {
+        return allMessages(address).stream().filter(m -> m.place() != Place.INBOX).toList();
+    }
+
+    /** The messages of an identity wherever they are, newest first. */
+    public List<MessageSummary> allMessages(String address) throws IOException {
         Identity id = identity(address);
         MailClient m = mail();
         Set<String> seen = folders().seen();
+        Map<String, Place> places = folders().places();
         List<MessageSummary> out = new ArrayList<>();
         for (Bytes32 msid : m.messageIds(id)) {
             String key = key(id, msid);
@@ -1221,13 +1257,14 @@ public final class TegamiClient implements AutoCloseable {
                     p = new Mime.Parsed(null, null, null, "(unreadable)", null, "", List.of());
                 }
                 s = new MessageSummary(msid.toHex(), p.from(), r.signer() == null ? null : r.signer().toString(),
-                        p.subject(), p.date(), r.received(), p.attachments().size(), r.message().length, false);
+                        p.subject(), p.date(), r.received(), p.attachments().size(), r.message().length, false,
+                        Place.INBOX);
                 synchronized (this) {
                     summaries.put(key, s);
                 }
             }
             out.add(new MessageSummary(s.id(), s.from(), s.signer(), s.subject(), s.date(), s.received(),
-                    s.attachments(), s.size(), seen.contains(key)));
+                    s.attachments(), s.size(), seen.contains(key), places.getOrDefault(key, Place.INBOX)));
         }
         out.sort(Comparator.comparingLong(MessageSummary::received).reversed());
         return out;
@@ -1308,12 +1345,37 @@ public final class TegamiClient implements AutoCloseable {
         folders().setSeen(key(id, parseId(msid)), seen);
     }
 
-    /** Deletes a message from this device; the network was told to delete it when it was received. */
+    /** Where a message is, or {@code null} if it is not there. */
+    public Place place(String address, String msid) throws IOException {
+        Identity id = identity(address);
+        Bytes32 m = parseId(msid);
+        return mail().hasMessage(id, m) ? folders().places().getOrDefault(key(id, m), Place.INBOX) : null;
+    }
+
+    /** Puts a message in the trash, or back in the inbox. */
+    public void setPlace(String address, String msid, Place place) throws IOException {
+        Identity id = identity(address);
+        Bytes32 m = parseId(msid);
+        if (!mail().hasMessage(id, m)) {
+            throw new ClientException(Reason.NO_SUCH_MESSAGE, "no such message");
+        }
+        folders().setPlace(key(id, m), place);
+    }
+
+    /** Deletes everything in the trash of an identity for good. */
+    public void emptyTrash(String address) throws IOException {
+        for (MessageSummary m : trash(address)) {
+            deleteMessage(address, m.id());
+        }
+    }
+
+    /** Deletes a message from this device for good, wherever it is; the network was told to delete it when it was received. */
     public void deleteMessage(String address, String msid) throws IOException {
         Identity id = identity(address);
         Bytes32 m = parseId(msid);
         mail().deleteMessage(id, m);
         folders().setSeen(key(id, m), false);
+        folders().setPlace(key(id, m), Place.INBOX); // which forgets it
         synchronized (this) {
             summaries.remove(key(id, m));
         }
@@ -1375,7 +1437,7 @@ public final class TegamiClient implements AutoCloseable {
         return done;
     }
 
-    /** How many received messages were not opened yet, for a notification; also while the screen is locked. */
+    /** How many messages in the inboxes were not opened yet, for a notification; also while the screen is locked. */
     public int unseen() throws IOException {
         MailClient m;
         Folders f;
@@ -1384,10 +1446,11 @@ public final class TegamiClient implements AutoCloseable {
             f = folders;
         }
         Set<String> seen = f.seen();
+        Set<String> elsewhere = f.places().keySet();
         int n = 0;
         for (Identity id : m.identities()) {
             for (Bytes32 msid : m.messageIds(id)) {
-                if (!seen.contains(key(id, msid))) {
+                if (!seen.contains(key(id, msid)) && !elsewhere.contains(key(id, msid))) {
                     n++;
                 }
             }

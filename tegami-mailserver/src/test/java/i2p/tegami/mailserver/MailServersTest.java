@@ -156,6 +156,21 @@ class MailServersTest {
         assertTrue(mv.contains("[COPYUID 9 1 1]") && mv.contains("* 1 EXPUNGE") && mv.contains("k OK"), mv);
         assertTrue(backend.trash.containsKey("m1") && !backend.inbox.containsKey("m1"));
         assertTrue(c.cmd("l STORE 1 +FLAGS (\\Deleted)").contains("FLAGS (\\Seen \\Deleted)"));
+        // the mark is still there after the folder was left without EXPUNGE, and can be taken away
+        assertTrue(c.cmd("l1 SELECT Trash").contains("* 1 EXISTS"));
+        c.cmd("l2 SELECT INBOX");
+        assertTrue(c.cmd("l3 FETCH 1 (FLAGS)").contains("\\Deleted"));
+        assertTrue(c.cmd("l4 SEARCH DELETED").contains("* SEARCH 1"));
+        c.cmd("l5 STORE 1 -FLAGS.SILENT (\\Deleted)");
+        assertFalse(backend.inbox.get("m2").deleted);
+        backend.inbox.get("m2").deleted = true; // by another connection
+        assertTrue(c.cmd("l6 NOOP").contains("* 1 FETCH (FLAGS (\\Seen \\Deleted))"));
+        // marked in the trash, it is gone at once
+        c.cmd("l7 SELECT Trash");
+        assertTrue(c.cmd("l8 UID STORE 1 +FLAGS (\\Deleted)").contains("l8 OK"));
+        assertTrue(backend.trash.isEmpty());
+        assertTrue(c.cmd("l9 NOOP").contains("* 1 EXPUNGE"));
+        c.cmd("l10 SELECT INBOX");
         assertTrue(c.cmd("m EXPUNGE").contains("* 1 EXPUNGE"));
         assertTrue(backend.inbox.isEmpty());
 
@@ -297,6 +312,7 @@ class MailServersTest {
             final byte[] data;
             final long uid;
             boolean seen;
+            boolean deleted;
 
             Msg(String text, long uid) {
                 this.data = text.getBytes(StandardCharsets.UTF_8);
@@ -386,7 +402,7 @@ class MailServersTest {
                 List<Entry> out = new ArrayList<>();
                 for (Map.Entry<String, Msg> e : msgs.entrySet()) {
                     out.add(new Entry(e.getValue().uid, e.getKey(), 1_797_400_000_000L, e.getValue().data.length,
-                            e.getValue().seen));
+                            e.getValue().seen, e.getValue().deleted));
                 }
                 return out;
             }
@@ -399,6 +415,15 @@ class MailServersTest {
             @Override
             public void setSeen(String id, boolean seen) {
                 msgs.get(id).seen = seen;
+            }
+
+            @Override
+            public void setDeleted(String id, boolean deleted) {
+                if (name.equals("Trash") && deleted) {
+                    msgs.remove(id);
+                } else {
+                    msgs.get(id).deleted = deleted;
+                }
             }
 
             @Override

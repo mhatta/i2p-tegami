@@ -42,9 +42,10 @@ import java.util.TreeSet;
 /**
  * The local IMAP server for reading (spec 11): IMAP4rev1 as mail programs
  * use it, with STARTTLS (and no login before it), IDLE, UIDPLUS, MOVE,
- * UNSELECT, NAMESPACE, ID, ENABLE and SPECIAL-USE. Flags other than
- * {@code \Seen} last as long as the connection; {@code \Deleted} until
- * EXPUNGE.
+ * UNSELECT, NAMESPACE, ID, ENABLE and SPECIAL-USE. {@code \Seen} and
+ * {@code \Deleted} are the backend's to keep: many programs mark a mail as
+ * deleted and send EXPUNGE only much later, over another connection. The
+ * other flags last as long as the connection.
  */
 public final class ImapServer implements Closeable {
     static final int MAX_LITERAL = SmtpServer.MAX_MESSAGE + 64 * 1024;
@@ -81,6 +82,7 @@ public final class ImapServer implements Closeable {
 
     /** A message of the selected folder, as this connection knows it. */
     private static final class View {
+        static final String DELETED = "\\Deleted";
         final MailBackend.Entry entry;
         boolean seen;
         final Set<String> flags = new LinkedHashSet<>();
@@ -88,6 +90,19 @@ public final class ImapServer implements Closeable {
         View(MailBackend.Entry entry) {
             this.entry = entry;
             this.seen = entry.seen();
+            setDeleted(entry.deleted());
+        }
+
+        boolean deleted() {
+            return flags.contains(DELETED);
+        }
+
+        void setDeleted(boolean deleted) {
+            if (deleted) {
+                flags.add(DELETED);
+            } else {
+                flags.remove(DELETED);
+            }
         }
 
         long uid() {
@@ -700,8 +715,9 @@ public final class ImapServer implements Closeable {
             for (int i = 0; i < views.size(); i++) {
                 View v = views.get(i);
                 MailBackend.Entry e = byUid.get(v.uid());
-                if (e != null && e.seen() != v.seen) {
+                if (e != null && (e.seen() != v.seen || e.deleted() != v.deleted())) {
                     v.seen = e.seen();
+                    v.setDeleted(e.deleted());
                     c.write("* " + (i + 1) + " FETCH (FLAGS " + flags(v) + ")\r\n");
                 }
             }
@@ -890,6 +906,7 @@ public final class ImapServer implements Closeable {
                     folder.setSeen(v.entry.id(), seen);
                     v.seen = seen;
                 }
+                boolean deleted = v.deleted();
                 Set<String> others = new HashSet<>(given);
                 others.remove("\\Seen");
                 switch (op) {
@@ -899,6 +916,9 @@ public final class ImapServer implements Closeable {
                     }
                     case "+FLAGS" -> v.flags.addAll(others);
                     default -> v.flags.removeAll(others);
+                }
+                if (v.deleted() != deleted) {
+                    folder.setDeleted(v.entry.id(), v.deleted()); // if it is removed at once, sync() will say so
                 }
                 if (!silent) {
                     c.write("* " + (i + 1) + " FETCH (" + (uid ? "UID " + v.uid() + " " : "") + "FLAGS " + flags(v)
@@ -973,7 +993,7 @@ public final class ImapServer implements Closeable {
         private void expunge(Set<Integer> only, boolean tell) throws IOException, MailBackend.MailException {
             for (int i = views.size() - 1; i >= 0; i--) {
                 View v = views.get(i);
-                if (v.flags.contains("\\Deleted") && (only == null || only.contains(i))) {
+                if (v.deleted() && (only == null || only.contains(i))) {
                     folder.expunge(v.entry.id());
                     views.remove(i);
                     if (tell) {

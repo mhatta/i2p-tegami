@@ -145,8 +145,10 @@ class UpgradeTest {
         assertEquals(List.of(), list(ok(a, "GET", "/identities/new", null, null)));
 
         // mail, what was read, sent mail and the Trash are as they were
-        assertEquals(2, messages(b, bob).size());
-        for (Map<String, Object> m : messages(b, bob)) {
+        assertEquals(1, messages(b, bob).size());
+        List<Map<String, Object>> received = new java.util.ArrayList<>(messages(b, bob));
+        received.add(only(ok(b, "GET", "/trash", "identity=" + bob, null)));
+        for (Map<String, Object> m : received) {
             assertEquals("first".equals(m.get("subject")), m.get("seen"), () -> "" + m);
             assertEquals(oldAlice, m.get("signer"));
             Map<String, Object> full = map(ok(b, "GET", "/message", "identity=" + bob + "&id=" + m.get("id"), null));
@@ -187,7 +189,7 @@ class UpgradeTest {
         assertTrue(s.runUntil(() -> list(ok(a, "GET", "/sent", null, null)).stream()
                 .allMatch(m -> "sent".equals(m.get("status"))), 3_600_000), () -> "" + ok(a, "GET", "/sent", null, null));
         ok(b, "POST", "/check", null, body());
-        assertTrue(s.runUntil(() -> messages(b, bob).size() == 3, 3_600_000));
+        assertTrue(s.runUntil(() -> messages(b, bob).size() == 2, 3_600_000));
         Map<String, Object> got = messages(b, bob).get(0);
         assertEquals("new", got.get("subject"));
         assertEquals(alice, got.get("signer"));

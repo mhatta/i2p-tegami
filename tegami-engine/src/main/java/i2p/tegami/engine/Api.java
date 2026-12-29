@@ -73,11 +73,14 @@ import i2p.tegami.crypto.Address;
  *     of work it asks of strangers
  * GET  /blocked   POST /blocked {address, blocked}     whose mail is dropped
  * GET  /contacts   POST /contacts {name, address}   POST /contacts/delete {address}
- * GET  /messages?identity=A            summaries, newest first
+ * GET  /messages?identity=A            summaries of what is in the inbox, newest first
+ * GET  /trash?identity=A               and of what is in the trash
+ * POST /trash/empty {identity}         deletes that for good
+ * POST /message/trash {identity, id}   POST /message/restore {identity, id}   to the trash, and back
  * POST /messages/search {identity, words}   those in which all of the words are found
  * GET  /message?identity=A&amp;id=M        headers, text, attachments
  * GET  /attachment?identity=A&amp;id=M&amp;index=N
- * POST /message/seen {identity, id, seen}   POST /message/delete {identity, id}
+ * POST /message/seen {identity, id, seen}   POST /message/delete {identity, id}   (for good)
  * POST /check                          reads all mailboxes now
  * POST /send {identity?, to, cc, bcc, subject, text, signed, attachments: [{name, type, data}],
  *     answers: {identity, id}, draft}  to, cc and bcc: an address or a list of them; draft: the ID of
@@ -243,6 +246,23 @@ final class Api {
                     }
                     result = l;
                 }
+                case "GET /trash" -> {
+                    List<Object> l = new ArrayList<>();
+                    for (MessageSummary m : client.trash(need(q, "identity"))) {
+                        l.add(summary(m));
+                    }
+                    result = l;
+                }
+                case "POST /trash/empty" -> {
+                    client.emptyTrash(str(json(body), "identity", true));
+                    result = Map.of("ok", true);
+                }
+                case "POST /message/trash", "POST /message/restore" -> {
+                    Map<String, Object> j = json(body);
+                    client.setPlace(str(j, "identity", true), str(j, "id", true),
+                            path.endsWith("trash") ? MessageSummary.Place.TRASH : MessageSummary.Place.INBOX);
+                    result = Map.of("ok", true);
+                }
                 case "POST /messages/search" -> {
                     Map<String, Object> j = json(body);
                     List<Object> l = new ArrayList<>();
@@ -251,8 +271,11 @@ final class Api {
                     }
                     result = l;
                 }
-                case "GET /message" -> result = message(client.message(need(q, "identity"), need(q, "id")),
-                        need(q, "id"));
+                case "GET /message" -> {
+                    Map<String, Object> m = message(client.message(need(q, "identity"), need(q, "id")), need(q, "id"));
+                    m.put("trashed", client.place(need(q, "identity"), need(q, "id")) != MessageSummary.Place.INBOX);
+                    result = m;
+                }
                 case "GET /attachment" -> {
                     ReceivedMessage r = client.message(need(q, "identity"), need(q, "id"));
                     return attachment(r.message(), need(q, "index"));

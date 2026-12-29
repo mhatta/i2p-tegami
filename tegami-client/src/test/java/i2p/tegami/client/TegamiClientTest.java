@@ -45,7 +45,9 @@ import i2p.tegami.client.ClientException.Reason;
 import i2p.tegami.core.MailConfig;
 import i2p.tegami.core.ReceivedMessage;
 import i2p.tegami.crypto.Address;
+import i2p.tegami.core.LocalStore;
 import i2p.tegami.crypto.store.KdfParameters;
+import i2p.tegami.crypto.store.MasterKey;
 import i2p.tegami.protocol.ProtocolParams;
 import i2p.tegami.transport.Scheduler;
 import i2p.tegami.transport.VirtualScheduler;
@@ -189,6 +191,60 @@ class TegamiClientTest {
         refused(Reason.BAD_ID, () -> a.deleteDraft("../state"));
         refused(Reason.BAD_ID, () -> a.saveDraft(new Draft("x", 0, null, false, "", "", "", "", "", null)));
         assertThrows(IllegalArgumentException.class, () -> a.setDocument("drafts", 1L));
+    }
+
+    @Test
+    void theTrashKeepsMailUntilItIsEmptied() throws Exception {
+        a = client("a");
+        a.startNode(net.addNode());
+        Files.copy(tmp.resolve("a/node/destination.txt"), tmp.resolve("nodes.txt"));
+        b = client("b");
+        b.startNode(net.addNode());
+        assertTrue(s.runUntil(() -> a.status().peers() > 0 && b.status().peers() > 0, 600_000));
+        a.setup(utf8("correct horse"));
+        b.setup(utf8("battery staple"));
+        a.setAutoLockMinutes(0);
+        b.setAutoLockMinutes(0);
+        String bob = b.createIdentity("Bob").address().toString();
+        assertTrue(s.runUntil(() -> b.identity(bob).published() > 0, 3_600_000));
+        for (String subject : List.of("one", "two", "three")) {
+            a.send(null, bob, subject, "x", List.of(), false);
+        }
+        deliver(a, b);
+        assertEquals(3, b.unseen());
+        java.util.Map<String, String> ids = new java.util.HashMap<>();
+        b.messages(bob).forEach(m -> ids.put(m.subject(), m.id()));
+
+        b.setPlace(bob, ids.get("one"), MessageSummary.Place.TRASH);
+        b.setPlace(bob, ids.get("two"), MessageSummary.Place.MARKED);
+        assertEquals(List.of("three"), b.messages(bob).stream().map(MessageSummary::subject).toList());
+        assertEquals(List.of("three"), b.search(bob, "x").stream().map(MessageSummary::subject).toList());
+        assertEquals(2, b.trash(bob).size());
+        assertEquals(1, b.unseen());
+        b.lock();
+        b.unlock(utf8("battery staple"));
+        assertEquals(MessageSummary.Place.TRASH, b.place(bob, ids.get("one")));
+        assertEquals(MessageSummary.Place.MARKED, b.place(bob, ids.get("two")));
+        assertEquals(MessageSummary.Place.INBOX, b.place(bob, ids.get("three")));
+        b.setPlace(bob, ids.get("two"), MessageSummary.Place.INBOX);
+        assertEquals(2, b.messages(bob).size());
+
+        b.emptyTrash(bob);
+        assertEquals(List.of(), b.trash(bob));
+        assertEquals(2, b.messages(bob).size());
+        assertEquals(null, b.place(bob, ids.get("one")));
+        refused(Reason.NO_SUCH_MESSAGE, () -> b.setPlace(bob, ids.get("one"), MessageSummary.Place.INBOX));
+
+        // until 0.4.0 the trash was in the engine's document for mail programs
+        b.setDocument("imap_" + bob, java.util.Map.of("trash", List.of(ids.get("two")), "hidden", List.of()));
+        b.lock();
+        MasterKey mk = MasterKey.derive(utf8("battery staple"),
+                KdfParameters.decode(Files.readAllBytes(tmp.resolve("b/mail/derivparams"))));
+        try (LocalStore store = LocalStore.withKey(tmp.resolve("b/mail"), mk, new SecureRandom())) {
+            store.delete("trash");
+        }
+        b.unlock(utf8("battery staple"));
+        assertEquals(List.of("two"), b.trash(bob).stream().map(MessageSummary::subject).toList());
     }
 
     @Test

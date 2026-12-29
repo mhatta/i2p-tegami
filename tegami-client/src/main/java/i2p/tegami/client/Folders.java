@@ -41,6 +41,7 @@ import i2p.tegami.crypto.DecryptionException;
  * seen          ["OWNER_MSID", ...]   messages that were opened
  * sent/ID       one sent mail: from, subject, time, signed, message (Base64), and recipients:
  *               for each address, kind, status, due, error and what came of it
+ * trash         {trashed, marked: ["OWNER_MSID", ...]}   messages that are not in the inbox (MessageSummary.Place)
  * outbox        ["ID", ...]   sent mail of which copies are still to be sent
  * drafts/ID     mail being written: saved, from, signed, to, cc, bcc, subject, text, answers [address, ID]
  * settings      keepSentContent, autoLockMinutes, relays, delayDeletions, confirmDelivery,
@@ -52,6 +53,7 @@ import i2p.tegami.crypto.DecryptionException;
 final class Folders {
     static final String CONTACTS = "contacts";
     static final String SEEN = "seen";
+    static final String TRASH = "trash";
     static final String SENT = "sent";
     static final String OUTBOX = "outbox";
     static final String DRAFTS = "drafts";
@@ -161,7 +163,7 @@ final class Folders {
     }
 
     private static String own(String name) {
-        if (name.contains("/") || Set.of(CONTACTS, SEEN, SENT, OUTBOX, DRAFTS, SETTINGS, "state").contains(name)) {
+        if (name.contains("/") || Set.of(CONTACTS, SEEN, TRASH, SENT, OUTBOX, DRAFTS, SETTINGS, "state").contains(name)) {
             throw new IllegalArgumentException("not a name for an application's document: " + name);
         }
         return name;
@@ -218,6 +220,42 @@ final class Folders {
         Set<String> s = seen();
         if (seen ? s.add(key) : s.remove(key)) {
             write(SEEN, new ArrayList<>(s));
+        }
+    }
+
+    // ---- the trash
+
+    /** The messages that are not in the inbox, or {@code null} if this was never written. */
+    synchronized Map<String, MessageSummary.Place> places() throws IOException {
+        if (!(read(TRASH, null) instanceof Map<?, ?> m)) {
+            return null;
+        }
+        Map<String, MessageSummary.Place> out = new LinkedHashMap<>();
+        for (Object k : (List<?>) m.get("trashed")) {
+            out.put((String) k, MessageSummary.Place.TRASH);
+        }
+        for (Object k : (List<?>) m.get("marked")) {
+            out.put((String) k, MessageSummary.Place.MARKED);
+        }
+        return out;
+    }
+
+    synchronized void setPlaces(Map<String, MessageSummary.Place> places) throws IOException {
+        List<String> trashed = new ArrayList<>();
+        List<String> marked = new ArrayList<>();
+        places.forEach((k, p) -> {
+            if (p != MessageSummary.Place.INBOX) {
+                (p == MessageSummary.Place.TRASH ? trashed : marked).add(k);
+            }
+        });
+        write(TRASH, Map.of("trashed", trashed, "marked", marked));
+    }
+
+    synchronized void setPlace(String key, MessageSummary.Place place) throws IOException {
+        Map<String, MessageSummary.Place> all = places();
+        if (all.getOrDefault(key, MessageSummary.Place.INBOX) != place) {
+            all.put(key, place);
+            setPlaces(all);
         }
     }
 

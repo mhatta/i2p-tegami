@@ -84,7 +84,7 @@
   "mail.not-signed": "Anonymous (not signed)",
   "mail.header-differs": "⚠ not the address that signed this mail",
   "mail.poses": "The sender goes by the name of {name}, who is in your contacts, but wrote from another address. It may be someone else. Ask {name} in another way whether this address is theirs.",
-  "mail.delete-ask": "Delete this mail from this computer?",
+  "mail.delete-ask": "Delete this mail from this computer for good? It cannot be brought back.",
   "mail.reply-blind": "This mail came to you as a blind copy. If you reply to all, the others learn that you got it. Go on?",
   "mail.name-ask": "Name for {address}\n\nThis is the address that signed the mail. Give it a name only if you know whose it is.",
   "sent.time": "Time",
@@ -273,5 +273,14 @@
   "restore.done": "Everything is back. Mail programs need a new application password; make it under Settings.",
   "error.BAD_BACKUP": "This file is no backup of Tegami, or it is damaged.",
   "error.NEWER_BACKUP": "This backup comes from a newer version of Tegami. Update first.",
-  "error.MOVED_AWAY": "Your mail has moved to another device; nothing is sent from here."
+  "error.MOVED_AWAY": "Your mail has moved to another device; nothing is sent from here.",
+  "nav.trash": "Trash",
+  "trash.text": "Mail you deleted here or in a mail program. It stays on this computer until you empty the trash.",
+  "trash.none": "The trash is empty.",
+  "trash.empty": "Empty the trash",
+  "trash.empty-ask": "Delete everything in the trash for good? It cannot be brought back.",
+  "trash.put-back": "Put back",
+  "trash.for-good": "Delete for good",
+  "trash.is-there": "The mail is in the trash.",
+  "trash.is-back": "The mail is in the inbox again."
 }

@@ -224,6 +224,8 @@ under, so make one just for that.
 - **Do not use one address on two devices.** Whichever fetches a mail first takes it off the network.
   To go on with another device, use **Settings → Move to another device** (from 0.5.0) and choose
   the file on the first page there.
+- Mail you delete is in the **Trash** until you empty it, also if you delete it in a mail program
+  (from 0.5.0).
 - What you write is kept under **Drafts** until you send it, but for attachments, and the inbox can be
   searched (from 0.5.0).
 - The page is in your browser's language if it has it, so far English or Japanese; the list

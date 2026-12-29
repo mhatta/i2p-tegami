@@ -557,9 +557,28 @@ class EngineTest {
         assertFalse(body.contains("User-Agent"), "the mail program's headers did not travel");
         assertFalse(body.contains("Bcc"), body);
         assertTrue(imap.say("5 UID MOVE 1 Trash").until("5 ").contains("5 OK"));
-        assertEquals(1, list(ok(b, "GET", "/messages", qb, null)).size(), "still on this computer, in Trash");
+        assertEquals(List.of(), list(ok(b, "GET", "/messages", qb, null)), "not in the inbox of the page either");
+        Object msid = list(ok(b, "GET", "/trash", qb, null)).get(0).get("id");
+        // back by the page, and there again as a program without MOVE does it
+        ok(b, "POST", "/message/restore", null, body("identity", bob, "id", msid));
+        assertTrue(imap.say("5a NOOP").until("5a ").contains("* 1 EXISTS"));
+        assertTrue(imap.say("5b COPY 1 Trash").until("5b ").contains("5b OK"));
+        assertTrue(imap.say("5c STORE 1 +FLAGS (\\Deleted)").until("5c ").contains("5c OK"));
+        assertTrue(imap.say("5d EXPUNGE").until("5d ").contains("* 1 EXPUNGE"));
+        assertEquals(1, list(ok(b, "GET", "/trash", qb, null)).size());
+        // marked in the inbox only (Shift+Delete), it is in the trash of the page, and the mark lasts
+        ok(b, "POST", "/message/restore", null, body("identity", bob, "id", msid));
+        imap.say("5e NOOP").until("5e ");
+        imap.say("5f STORE 1 +FLAGS (\\Deleted)").until("5f ");
+        assertEquals(List.of(), list(ok(b, "GET", "/messages", qb, null)));
+        assertEquals(true, map(ok(b, "GET", "/message", qb + "&id=" + msid, null)).get("trashed"));
+        assertTrue(imap.say("5g SELECT INBOX").until("5g ").contains("* 1 EXISTS"));
+        assertTrue(imap.say("5h FETCH 1 (FLAGS)").until("5h ").contains("\\Deleted"));
+        ok(b, "POST", "/message/trash", null, body("identity", bob, "id", msid));
+        assertTrue(imap.say("5i NOOP").until("5i ").contains("* 1 EXPUNGE"));
         assertTrue(imap.say("6 SELECT Trash").until("6 ").contains("* 1 EXISTS"));
         imap.say("7 STORE 1 +FLAGS (\\Deleted)").until("7 ");
+        assertEquals(List.of(), list(ok(b, "GET", "/trash", qb, null)), "at once: EXPUNGE may come days later");
         assertTrue(imap.say("8 EXPUNGE").until("8 ").contains("* 1 EXPUNGE"));
         assertTrue(list(ok(b, "GET", "/messages", qb, null)).isEmpty(), "emptied from Trash: gone");
         imap.say("9 LOGOUT").until("9 ");

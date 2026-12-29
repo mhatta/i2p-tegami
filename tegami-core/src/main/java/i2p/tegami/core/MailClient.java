@@ -1112,6 +1112,11 @@ public final class MailClient implements AutoCloseable {
      * The IDs of the messages saved for {@code id}, without reading them; in
      * no particular order.
      */
+    /** Whether a message is there, without reading it. */
+    public synchronized boolean hasMessage(Identity id, Bytes32 msid) {
+        return store.exists("mail/" + owner(id) + "_" + msid.toHex());
+    }
+
     public synchronized List<Bytes32> messageIds(Identity id) throws IOException {
         List<Bytes32> out = new ArrayList<>();
         String prefix = "mail/" + owner(id) + "_";
