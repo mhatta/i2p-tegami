@@ -31,6 +31,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.security.SecureRandom;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -265,6 +266,16 @@ public final class Engine implements Function<Object[], Object[]>, AutoCloseable
         }
         // they were sealed for the store the backup was made of
         client.setDocument(APP_PASSWORDS, null);
+        // mail that came after the backup had numbers, which will be given to other mail: a program that knows
+        // the old ones would delete the wrong one, unless it is told to forget them
+        for (Identity id : client.identities()) {
+            String address = id.address().toString();
+            Map<String, Object> d = imapDocument(address);
+            if (d.get("validity") instanceof Number before) {
+                d.put("validity", Math.max(before.longValue() + 10, Instant.now().getEpochSecond()));
+                client.setDocument(imapState(address), d);
+            }
+        }
         // the one draft of the Android app, which the page would not show
         if (client.document(ANDROID_DRAFT) instanceof Map<?, ?> d) {
             client.saveDraft(androidDraft(d));

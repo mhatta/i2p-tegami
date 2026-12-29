@@ -989,11 +989,30 @@ public final class ImapServer implements Closeable {
             return b.toString();
         }
 
-        /** Removes the messages marked \Deleted (of {@code only}, if given), telling the client if {@code tell}. */
+        /**
+         * Removes the messages marked \Deleted (of {@code only}, if given), telling the client if {@code tell}. One whose
+         * mark was taken away elsewhere stays, even if this connection does not know of it yet: it was put back.
+         */
         private void expunge(Set<Integer> only, boolean tell) throws IOException, MailBackend.MailException {
+            if (views.stream().noneMatch(View::deleted)) {
+                return;
+            }
+            Set<Long> kept = new HashSet<>();
+            for (MailBackend.Entry e : folder.entries()) {
+                if (!e.deleted()) {
+                    kept.add(e.uid());
+                }
+            }
             for (int i = views.size() - 1; i >= 0; i--) {
                 View v = views.get(i);
                 if (v.deleted() && (only == null || only.contains(i))) {
+                    if (kept.contains(v.uid())) {
+                        v.setDeleted(false);
+                        if (tell) {
+                            c.write("* " + (i + 1) + " FETCH (FLAGS " + flags(v) + ")\r\n");
+                        }
+                        continue;
+                    }
                     folder.expunge(v.entry.id());
                     views.remove(i);
                     if (tell) {

@@ -165,6 +165,12 @@ class MailServersTest {
         assertFalse(backend.inbox.get("m2").deleted);
         backend.inbox.get("m2").deleted = true; // by another connection
         assertTrue(c.cmd("l6 NOOP").contains("* 1 FETCH (FLAGS (\\Seen \\Deleted))"));
+        // put back meanwhile, as in the web interface: this connection does not know of it yet
+        backend.inbox.get("m2").deleted = false;
+        String kept = c.cmd("l6a EXPUNGE");
+        assertTrue(!kept.contains("* 1 EXPUNGE") && kept.contains("* 1 FETCH (FLAGS (\\Seen))"), kept);
+        assertTrue(backend.inbox.containsKey("m2"));
+        c.cmd("l6b STORE 1 +FLAGS (\\Deleted)");
         // marked in the trash, it is gone at once
         c.cmd("l7 SELECT Trash");
         assertTrue(c.cmd("l8 UID STORE 1 +FLAGS (\\Deleted)").contains("l8 OK"));

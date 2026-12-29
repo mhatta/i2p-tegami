@@ -85,7 +85,7 @@ public interface MailBackend {
          */
         void setDeleted(String id, boolean deleted) throws MailException;
 
-        /** Removes a message from this folder, if it is still there. */
+        /** Removes a message from this folder, if it is still there and marked as deleted. */
         void expunge(String id) throws MailException;
 
         /**

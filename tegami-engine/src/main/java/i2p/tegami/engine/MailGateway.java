@@ -377,8 +377,8 @@ final class MailGateway implements MailBackend {
                         if (((List<Object>) s.get("sentDeleted")).remove(id)) {
                             acc.save(s);
                         }
-                    } else if (here(engine.client().place(acc.address, id))) {
-                        engine.client().deleteMessage(acc.address, id);
+                    } else if (engine.client().place(acc.address, id) == Place.MARKED && name.equals(INBOX)) {
+                        engine.client().deleteMessage(acc.address, id); // in the trash, it was when it was marked
                     }
                 } catch (IOException | RuntimeException e) {
                     throw failed(e);

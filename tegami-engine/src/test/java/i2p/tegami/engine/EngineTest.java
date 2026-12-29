@@ -322,6 +322,7 @@ class EngineTest {
         ok(a, "POST", "/apppasswords", null, body("identity", alice, "label", "Thunderbird"));
         a.client().setDocument("draft", body("from", alice, "to", "x", "cc", "", "bcc", "", "answers", List.of(),
                 "subject", "from the phone", "text", "y", "signed", true, "attachments", List.of()));
+        a.client().setDocument(Engine.imapState(alice), body("validity", 1_700_000_000L, "next", body("INBOX", 7L)));
         assertEquals(403, call(a, "POST", "/backup", null, body("password", "wrong one"), true)[0]);
         assertEquals(400, call(a, "POST", "/backup", null, body("password", "correct horse", "move", "yes"), true)[0]);
         Object[] r = call(a, "POST", "/backup", null, body("password", "correct horse", "move", true), true);
@@ -345,6 +346,8 @@ class EngineTest {
         assertEquals(alice, list(ok(b, "GET", "/identities", null, null)).get(0).get("address"));
         assertEquals(List.of(), list(ok(b, "GET", "/apppasswords", null, null)), "they open the other store only");
         assertEquals("from the phone", list(ok(b, "GET", "/drafts", null, null)).get(0).get("subject"));
+        // the numbers of mail begin at 7 here, but a mail program may have seen more before
+        assertTrue(((Number) b.imapDocument(alice).get("validity")).longValue() > 1_700_000_002L);
         assertEquals(409, b.apply(new Object[] {"POST", "/restore/file", null, new java.io.ByteArrayInputStream(file), token})[0]);
 
         ok(a, "POST", "/backup/undo", null, body());
