@@ -71,6 +71,7 @@ class I2cpReconnectTest {
         private final ServerSocket server = new ServerSocket();
         private final Thread acceptor;
         private volatile Socket client;
+        /** Counted when the last message of a client arrives, which has its session up by then: wait for it. */
         final AtomicInteger sessions = new AtomicInteger();
         /** How often it was asked for its limits. */
         final AtomicInteger asked = new AtomicInteger();
@@ -260,7 +261,7 @@ class I2cpReconnectTest {
             router.close();
             try (Router next = new Router(port)) {
                 await(() -> t.connection() == Connection.UP);
-                assertEquals(1, next.sessions.get());
+                await(() -> next.sessions.get() == 1);
             }
         }
     }
@@ -281,7 +282,7 @@ class I2cpReconnectTest {
             assertThrows(TransportException.class, () -> t.send(t.localDestination(), new byte[1]));
             router.frozen = false;
             await(() -> t.connection() == Connection.UP);
-            assertEquals(2, router.sessions.get());
+            await(() -> router.sessions.get() == 2);
             t.send(t.localDestination(), new byte[1]);
         }
     }
