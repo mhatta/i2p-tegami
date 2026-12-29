@@ -1414,7 +1414,7 @@ function wire() {
       if (!$('app').hidden && !s.mail.unlocked) screen('unlock');
       if (!$('v-inbox').hidden && s.mail.ready && state.identity) showInbox(true);
       if (!$('v-trash').hidden && s.mail.ready && state.identity) showTrash(true);
-      if (!$('v-sent').hidden && s.mail.ready) showSent(true);
+      if (!$('v-sent').hidden && s.mail.ready && !$('sent-rows').contains(document.activeElement)) showSent(true);
     } catch (e) {
       if (e.status === 403 && $('closed').hidden) pageClosed();
       // otherwise the router is restarting
