@@ -615,7 +615,7 @@ class MainViewModel(
     fun backup(password: String, move: Boolean, cache: File, to: () -> OutputStream?, remove: () -> Unit, saved: () -> Unit) = act(after = saved) {
         saveDraft()
         val before = client.status().movedAway
-        val made = File.createTempFile("backup", null, cache)
+        val made = File.createTempFile(ClientHost.BACKUP_FILE, null, cache)
         var done = false
         try {
             made.outputStream().buffered().use { out -> wiping(password) { client.backup(it, move, out) } }

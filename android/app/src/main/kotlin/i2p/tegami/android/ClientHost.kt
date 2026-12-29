@@ -63,6 +63,8 @@ class ClientHost(
         context.assets.open("builtin-nodes.txt").use {
             Files.copy(it, nodes, StandardCopyOption.REPLACE_EXISTING) // a new release brings a new list
         }
+        // of a backup during which the process ended; it opens with the password of then
+        context.cacheDir.listFiles { f -> f.name.startsWith(BACKUP_FILE) }?.forEach { it.delete() }
         config = ClientConfig(dataDir.toPath(), nodes, 0, null, ClientConfig.AutoLock.SCREEN)
         client = start(config, router)
     }
@@ -124,6 +126,9 @@ class ClientHost(
     }
 
     companion object {
+        /** What the names of backups in the making begin with. */
+        const val BACKUP_FILE = "backup"
+
         const val DEFAULT_ROUTER = "127.0.0.1:7654"
 
         /** The choices for [checkMinutes]; Android allows no less than 15. */
