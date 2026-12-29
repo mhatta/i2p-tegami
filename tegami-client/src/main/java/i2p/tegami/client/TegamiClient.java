@@ -2045,12 +2045,17 @@ public final class TegamiClient implements AutoCloseable {
         if (next != Long.MAX_VALUE && (o.timer <= now || next < o.timer)) {
             long at = next;
             o.timer = next;
+            String id = o.id; // not o: see below
             scheduler.schedule(next - now, () -> {
                 synchronized (this) {
-                    if (scheduler.now() - at > SLEPT_MS) {
-                        scheduleOverdue(o.rec); // the computer slept, and others have come due meanwhile
+                    Outgoing there = outgoing.get(id);
+                    if (there == null) {
+                        return; // locked, deleted or cancelled meanwhile
                     }
-                    pump(o);
+                    if (scheduler.now() - at > SLEPT_MS) {
+                        scheduleOverdue(there.rec); // the computer slept, and others have come due meanwhile
+                    }
+                    pump(there);
                 }
             });
         }

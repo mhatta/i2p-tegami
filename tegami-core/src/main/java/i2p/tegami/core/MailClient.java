@@ -117,7 +117,7 @@ public final class MailClient implements AutoCloseable {
     private final SecureRandom random;
     private final MailState state;
     private final Map<String, Scheduler.Cancellable> timers = new HashMap<>();
-    private boolean closed;
+    private volatile boolean closed;
     private volatile java.util.function.BiPredicate<Identity, Address> unwanted = (id, signer) -> false;
     /** Index entries whose Email packet was not found, by KEY; not kept over a restart. */
     private final Map<Wanted, Missing> missing = new java.util.LinkedHashMap<>();
@@ -245,6 +245,9 @@ public final class MailClient implements AutoCloseable {
     public CompletableFuture<Void> publishBundle(Identity id) {
         KeyBundle b;
         synchronized (this) {
+            if (closed) {
+                return Futures.failed(new IllegalStateException("the mail client is closed")); // the keys are erased
+            }
             b = id.bundle(random);
         }
         return storeWithRetry(b.withWork(config.powFloor() == 0 ? 0 : Protocol.BUNDLE_POW), 0, () -> { }, () -> { },
@@ -383,7 +386,8 @@ public final class MailClient implements AutoCloseable {
                 save();
             }
         }
-        sending.cut(fragments.size());
+        int n = fragments.size(); // the fragments themselves must not stay in memory once they are sent
+        sending.cut(n);
         boolean p = priv;
         List<Bytes32[]> sent = new ArrayList<>();
         return bundleFor(from, to).thenCompose(bundle -> {
@@ -398,11 +402,8 @@ public final class MailClient implements AutoCloseable {
             List<java.util.function.Supplier<CompletableFuture<Void>>> tasks = new ArrayList<>();
             for (Fragment f : fragments) {
                 tasks.add(() -> {
-                    if (sending.cancelled()) {
-                        return Futures.failed(cancelled());
-                    }
-                    if (gaveUp.isDone()) {
-                        return gaveUp; // one could not be stored: the rest is of no use
+                    if (sending.over()) {
+                        return Futures.failed(over(sending));
                     }
                     CompletableFuture<Void> lane = new CompletableFuture<>();
                     CompletableFuture<Void> done = storeFragment(f, bundle, mbx, pow, sent, sending,
@@ -410,7 +411,8 @@ public final class MailClient implements AutoCloseable {
                     stored.add(done);
                     done.whenComplete((v, e) -> {
                         if (e != null) {
-                            gaveUp.completeExceptionally(e);
+                            sending.fail();
+                            gaveUp.completeExceptionally(e); // the first tells why; the others only stop
                         } else {
                             sending.storedOne();
                         }
@@ -419,8 +421,16 @@ public final class MailClient implements AutoCloseable {
                     return lane;
                 });
             }
-            return storing.run(tasks).thenCompose(v ->
-                    CompletableFuture.allOf(stored.toArray(new CompletableFuture<?>[0]))).thenApply(v -> {
+            CompletableFuture<Void> all = storing.run(sending, tasks).thenCompose(v ->
+                    CompletableFuture.allOf(stored.toArray(new CompletableFuture<?>[0])));
+            all.whenComplete((v, e) -> {
+                if (e != null) {
+                    gaveUp.completeExceptionally(e);
+                } else {
+                    gaveUp.complete(null);
+                }
+            });
+            return gaveUp.thenApply(v -> {
                 List<Bytes32> keys = new ArrayList<>();
                 List<Bytes32> dvs = new ArrayList<>();
                 synchronized (sent) {
@@ -429,7 +439,7 @@ public final class MailClient implements AutoCloseable {
                         dvs.add(kd[1]);
                     }
                 }
-                return new SendResult(msid, fragments.size(), p, keys, dvs);
+                return new SendResult(msid, n, p, keys, dvs);
             });
         });
     }
@@ -460,7 +470,7 @@ public final class MailClient implements AutoCloseable {
     /** Stores a packet, retrying after {@code retryDelay}, then twice that, and so on (spec 9.2), but no longer than ten times. */
     private CompletableFuture<Void> storeWithRetry(DataPacket p, int attempt, Runnable taken, Runnable later,
             Sending sending) {
-        return dht.store(p, taken).handle((r, err) -> {
+        return storeOnce(p, attempt, taken, sending).handle((r, err) -> {
             if (err != null) {
                 Throwable c = err instanceof java.util.concurrent.CompletionException && err.getCause() != null
                         ? err.getCause() : err;
@@ -472,6 +482,9 @@ public final class MailClient implements AutoCloseable {
                 storing.succeeded();
                 return CompletableFuture.completedFuture(null);
             }
+            if (sending.over()) {
+                return Futures.failed(over(sending));
+            }
             storing.failed();
             if (attempt + 1 >= config.storeAttempts()) {
                 return Futures.failed(new MailException("store failed after "
@@ -482,13 +495,28 @@ public final class MailClient implements AutoCloseable {
                     + r.key().toHex().substring(0, 12) + " failed (" + r + "); trying again in "
                     + wait / 1000 + " s");
             later.run();
-            return delay(wait).thenCompose(v -> sending.cancelled() ? Futures.failed(cancelled())
+            return delay(wait).thenCompose(v -> sending.over() ? Futures.failed(over(sending))
                     : storeWithRetry(p, attempt + 1, taken, later, sending));
         });
     }
 
-    private static MailException cancelled() {
-        return new MailException("cancelled");
+    /** The first try is made in the lane of its fragment, any other waits for one. */
+    private CompletableFuture<DhtNode.StoreResult> storeOnce(DataPacket p, int attempt, Runnable taken, Sending sending) {
+        if (attempt == 0) {
+            return dht.store(p, taken);
+        }
+        CompletableFuture<DhtNode.StoreResult> result = new CompletableFuture<>();
+        storing.run(sending, List.of(() -> sending.over() ? Futures.failed(over(sending))
+                : dht.store(p, taken).thenAccept(result::complete))).whenComplete((v, e) -> {
+                    if (e != null) {
+                        result.completeExceptionally(e);
+                    }
+                });
+        return result;
+    }
+
+    private static MailException over(Sending sending) {
+        return new MailException(sending.cancelled() ? "cancelled" : "another part could not be stored");
     }
 
     private CompletableFuture<Void> delay(long millis) {
@@ -817,22 +845,28 @@ public final class MailClient implements AutoCloseable {
             CompletableFuture<Void> failure = new CompletableFuture<>();
             List<java.util.function.Supplier<CompletableFuture<Void>>> tasks = new ArrayList<>();
             for (IndexPacket.Entry e : todo) {
-                tasks.add(() -> fetch(id, e, r.pub, r.got, del).handle((ok, x) -> {
-                    if (x != null) {
-                        failure.completeExceptionally(x); // the others are read all the same
+                tasks.add(() -> {
+                    if (closed) { // there is no key to open the rest with; what was saved is still deleted below
+                        failure.completeExceptionally(new IllegalStateException("the mail client is closed"));
+                        return CompletableFuture.completedFuture(null);
                     }
-                    if (x != null || !ok) {
-                        r.incomplete = true;
-                    }
-                    if (x == null && ok) {
-                        fetchLanes.succeeded();
-                    } else if (x != null || !r.pub) { // in a public mailbox, anyone can name what is not there
-                        fetchLanes.failed();
-                    }
-                    return null;
-                }));
+                    return fetch(id, e, r.pub, r.got, del).handle((ok, x) -> {
+                        if (x != null) {
+                            failure.completeExceptionally(x); // the others are read all the same
+                        }
+                        if (x != null || !ok) {
+                            r.incomplete = true;
+                        }
+                        if (x == null && ok) {
+                            fetchLanes.succeeded();
+                        } else if (x != null || !r.pub) { // in a public mailbox, anyone can name what is not there
+                            fetchLanes.failed();
+                        }
+                        return null;
+                    });
+                });
             }
-            return fetchLanes.run(tasks)
+            return fetchLanes.run(r, tasks)
                     .whenComplete((v, x) -> {
                         synchronized (this) {
                             todo.forEach(e -> fetching.remove(new Wanted(id.address(), e.key())));
@@ -1234,6 +1268,8 @@ public final class MailClient implements AutoCloseable {
     public record Incoming(Bytes32 msid, int have, int of, long last) {
     }
 
+    static final int MOST_INCOMING = 5;
+
     /** What {@link #incoming} found before, by the names of the fragments without their number. */
     private final Map<String, Incoming> counted = new HashMap<>();
 
@@ -1241,7 +1277,9 @@ public final class MailClient implements AutoCloseable {
      * The long mails that are arriving for {@code id}, as far as the fragments
      * on this device tell; nobody is asked. Only those with more fragments than
      * a public mailbox takes: anyone can send there parts of a mail that never
-     * becomes whole. One of which nothing came for a day is left out.
+     * becomes whole. One of which nothing came for a day is left out, and of
+     * many only the last {@link #MOST_INCOMING} are told: a correspondent can
+     * begin as many as they like.
      */
     public synchronized List<Incoming> incoming(Identity id) throws IOException {
         String mine = "pending/" + owner(id) + "_";
@@ -1278,7 +1316,8 @@ public final class MailClient implements AutoCloseable {
                 out.add(i);
             }
         }
-        return out;
+        out.sort(java.util.Comparator.comparingLong(Incoming::last).reversed());
+        return List.copyOf(out.subList(0, Math.min(MOST_INCOMING, out.size())));
     }
 
     /** The messages saved for {@code id}, oldest first. */

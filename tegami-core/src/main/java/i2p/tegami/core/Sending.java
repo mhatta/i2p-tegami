@@ -28,6 +28,7 @@ public final class Sending {
     private int total;
     private int stored;
     private volatile boolean cancelled;
+    private volatile boolean failed;
 
     /** Into how many fragments the mail was cut; 0 before that. */
     public synchronized int total() {
@@ -50,6 +51,15 @@ public final class Sending {
 
     boolean cancelled() {
         return cancelled;
+    }
+
+    /** One fragment could not be stored: the rest is of no use. */
+    void fail() {
+        failed = true;
+    }
+
+    boolean over() {
+        return cancelled || failed;
     }
 
     synchronized void cut(int fragments) {

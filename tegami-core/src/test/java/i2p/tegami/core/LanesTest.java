@@ -52,7 +52,7 @@ class LanesTest {
 
     @Test
     void moreWhileItGoesWellAndFewerWhenItDoesNot() {
-        CompletableFuture<Void> done = lanes.run(mail("a", 100));
+        CompletableFuture<Void> done = lanes.run(new Object(), mail("a", 100));
         assertEquals(Lanes.FIRST, started.size());
         for (int i = 0; i < 50; i++) {
             lanes.succeeded();
@@ -77,8 +77,8 @@ class LanesTest {
 
     @Test
     void aShortMailDoesNotWaitForALongOne() {
-        lanes.run(mail("long", 1000));
-        CompletableFuture<Void> small = lanes.run(mail("small", 2));
+        lanes.run(new Object(), mail("long", 1000));
+        CompletableFuture<Void> small = lanes.run(new Object(), mail("small", 2));
         for (int i = 0; i < Lanes.FIRST; i++) {
             running.remove(0).complete(null);
         }
@@ -89,15 +89,15 @@ class LanesTest {
 
     @Test
     void afterAFailureNothingMoreIsStarted() {
-        CompletableFuture<Void> done = lanes.run(mail("a", 50));
+        CompletableFuture<Void> done = lanes.run(new Object(), mail("a", 50));
         running.get(3).completeExceptionally(new IllegalStateException("no"));
         assertFalse(done.isDone(), "others are under way");
         int n = started.size();
         List.copyOf(running).forEach(f -> f.complete(null));
         assertTrue(done.isCompletedExceptionally());
         assertEquals(n, started.size());
-        assertTrue(lanes.run(List.of()).isDone());
-        lanes.run(mail("b", 1));
+        assertTrue(lanes.run(this, List.of()).isDone());
+        lanes.run(new Object(), mail("b", 1));
         assertEquals(n + 1, started.size(), "the lanes are free again");
     }
 
@@ -108,6 +108,32 @@ class LanesTest {
         for (int i = 0; i < 200_000; i++) {
             many.add(() -> CompletableFuture.completedFuture(null));
         }
-        assertTrue(lanes.run(many).isDone());
+        assertTrue(lanes.run(this, many).isDone());
+    }
+
+    /** What is sent again takes a lane too, before the rest of its mail and not at the expense of others. */
+    @Test
+    void whatIsAddedLaterSharesTheTurnsOfItsMail() {
+        lanes.run("long", mail("long", 100));
+        for (int i = 0; i < 20; i++) {
+            lanes.run("long", mail("again" + i + "-", 1));
+        }
+        lanes.run("small", mail("small", 3));
+        assertEquals(Lanes.FIRST, started.size());
+        for (int i = 0; i < 6; i++) {
+            running.remove(0).complete(null);
+        }
+        assertEquals(List.of("again19-0", "small0", "again18-0", "small1", "again17-0", "small2"),
+                started.subList(Lanes.FIRST, started.size()));
+    }
+
+    @Test
+    void anErrorDoesNotBlockTheLanes() {
+        CompletableFuture<Void> bad = lanes.run("a", List.of(() -> {
+            throw new StackOverflowError();
+        }));
+        assertTrue(bad.isCompletedExceptionally());
+        lanes.run("b", mail("b", 1));
+        assertEquals(List.of("b0"), started);
     }
 }
