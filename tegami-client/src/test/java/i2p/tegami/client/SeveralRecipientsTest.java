@@ -117,8 +117,14 @@ class SeveralRecipientsTest {
         }, 3_600_000));
     }
 
-    private List<MessageSummary> got(String who) throws Exception {
+    /** Without waiting, in which blind copies would come. */
+    private List<MessageSummary> gotSoFar(String who) throws Exception {
         assertTrue(s.runUntil(b.check()::isDone, 3_600_000));
+        return b.messages(who);
+    }
+
+    private List<MessageSummary> got(String who) throws Exception {
+        TegamiClientTest.fetch(s, b);
         return b.messages(who);
     }
 
@@ -140,7 +146,7 @@ class SeveralRecipientsTest {
         assertEquals(List.of(State.SENT, State.SENT, State.WAITING, State.WAITING), states(a, id));
         assertEquals(State.SENDING, a.sent(id).state());
         assertTrue(a.sending());
-        assertTrue(got(dave).isEmpty() && got(erin).isEmpty());
+        assertTrue(gotSoFar(dave).isEmpty() && gotSoFar(erin).isEmpty());
         done(id);
         assertEquals(State.SENT, a.sent(id).state());
         assertFalse(a.sending());

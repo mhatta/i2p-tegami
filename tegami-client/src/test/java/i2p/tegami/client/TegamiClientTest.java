@@ -140,6 +140,7 @@ class TegamiClientTest {
         assertTrue(b.checking());
         assertTrue(s.runUntil(check::isDone, 3_600_000));
         assertFalse(check.isCompletedExceptionally());
+        fetch(s, b);
         assertEquals(1, b.unseen());
         refused(Reason.LOCKED, () -> b.messages(bob));
         b.unlock(utf8("battery staple"));
@@ -162,8 +163,20 @@ class TegamiClientTest {
     /** Delivers what {@code from} was told to send, and fetches it, also behind a locked screen. */
     private void deliver(TegamiClient from, TegamiClient to) throws Exception {
         assertTrue(s.runUntil(() -> !from.sending(), 7_200_000));
-        CompletableFuture<Void> check = to.check();
-        assertTrue(s.runUntil(check::isDone, 7_200_000));
+        fetch(s, to);
+    }
+
+    /**
+     * Looks for new mail several times: datagrams get lost, and with so few
+     * nodes there is nobody else to ask. What was not found is looked for again
+     * at the next checks, at growing intervals.
+     */
+    static void fetch(VirtualScheduler s, TegamiClient c) {
+        for (int i = 0; i < 5; i++) {
+            CompletableFuture<Void> check = c.check();
+            assertTrue(s.runUntil(check::isDone, 7_200_000));
+            s.advance(i * 600_000L);
+        }
     }
 
     @Test
@@ -365,8 +378,7 @@ class TegamiClientTest {
                 "an identity made before the node ran is published once it has peers");
         a.send(alice, alice, "to myself", "x", List.of(), true);
         assertTrue(s.runUntil(() -> state(a, only(a)) == SentMail.State.SENT, 3_600_000), () -> error(a, only(a)));
-        CompletableFuture<Void> check = a.check();
-        assertTrue(s.runUntil(check::isDone, 3_600_000));
+        fetch(s, a);
         assertEquals(1, a.messages(alice).size());
         a.close();
 
@@ -682,8 +694,7 @@ class TegamiClientTest {
         a.changePassword(utf8("correct horse"), utf8("another horse"));
         assertTrue(s.runUntil(() -> !a.sending(), 7_200_000));
         assertEquals("SENT", a.sent().get(0).state().name());
-        b.check();
-        assertTrue(s.runUntil(() -> !b.checking(), 7_200_000));
+        fetch(s, b);
         assertEquals(1, b.messages(bob).size());
         a.lock();
         refused(Reason.WRONG_PASSWORD, () -> a.unlock(utf8("correct horse")));

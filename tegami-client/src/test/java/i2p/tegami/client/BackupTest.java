@@ -107,17 +107,8 @@ class BackupTest {
         assertEquals(SentMail.State.SENT, a.sent().get(0).state(), a.sent().get(0).error());
     }
 
-    /**
-     * Looks for new mail several times: datagrams get lost, and with so few
-     * nodes there is nobody else to ask. What was not found is looked for again
-     * at the next checks, at growing intervals.
-     */
     private void check(TegamiClient c) {
-        for (int i = 0; i < 5; i++) {
-            CompletableFuture<Void> check = c.check();
-            assertTrue(s.runUntil(check::isDone, 7_200_000));
-            s.advance(i * 600_000L);
-        }
+        TegamiClientTest.fetch(s, c);
     }
 
     private static List<String> subjects(TegamiClient c, String address) throws IOException {
