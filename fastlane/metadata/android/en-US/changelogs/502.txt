@@ -1,0 +1,5 @@
+- Long mail is sent and fetched faster where the connection allows
+- See how far a long mail is, and stop one that is being sent
+- The last parts of a long mail no longer take hours
+- Mail that was being sent when Tegami was locked is no longer shown as failed
+- Notices more reliably when the I2P router hangs
