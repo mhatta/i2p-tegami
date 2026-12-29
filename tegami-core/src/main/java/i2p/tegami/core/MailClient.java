@@ -98,6 +98,8 @@ public final class MailClient implements AutoCloseable {
      * one missing past this is junk (or lost), and the entry is passed over.
      */
     static final long MISSING_GRACE_MILLIS = 86_400_000L;
+    /** How long an Email packet named in a private mailbox is looked for at every poll. */
+    static final long SOON_MILLIS = 3_600_000L;
 
     /**
      * The most proof of work a sender does for one fragment, in bits: about
@@ -1003,7 +1005,7 @@ public final class MailClient implements AutoCloseable {
             List<ReceivedMessage> got, Deletions del) {
         return dht.retrieveEmailAt(entry.key()).thenCompose(located -> {
             if (!located.value().isPresent()) {
-                if (perhapsLater(new Wanted(id.address(), entry.key()))) {
+                if (perhapsLater(new Wanted(id.address(), entry.key()), pub)) {
                     return CompletableFuture.completedFuture(false);
                 }
                 // its packet never came: not ours to wait for, and an entry
@@ -1052,13 +1054,16 @@ public final class MailClient implements AutoCloseable {
      * Notes that an Email packet was not found, and tells whether to look
      * again: at the next poll, then at growing intervals for
      * {@link #MISSING_GRACE_MILLIS}, so that entries without a packet, which
-     * anyone can make, do not cost a lookup each at every poll.
+     * anyone can make, do not cost a lookup each at every poll. In a private
+     * mailbox, which only the correspondent and the nodes around it know, it is
+     * looked for at every poll for {@link #SOON_MILLIS} first: most likely it is
+     * the last part of a long mail, which waits for it.
      */
-    private synchronized boolean perhapsLater(Wanted key) {
+    private synchronized boolean perhapsLater(Wanted key, boolean pub) {
         long now = scheduler.now();
         Missing m = missing.remove(key);
-        int tries = m == null ? 1 : m.tries() + 1;
         long since = m == null ? now : m.since();
+        int tries = m == null || !pub && now - since < SOON_MILLIS ? 1 : m.tries() + 1;
         if (now - since >= MISSING_GRACE_MILLIS) {
             return false;
         }

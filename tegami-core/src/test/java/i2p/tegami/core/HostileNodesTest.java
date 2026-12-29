@@ -319,4 +319,37 @@ class HostileNodesTest {
         assertEquals(List.of(), s.list("pending"));
         s.close();
     }
+
+    /** The last part of a long mail is not waited for longer each time it is not found (0.5.1: 10 minutes, 20, 40). */
+    @Test
+    void aPartThatIsMissingInAPrivateMailboxIsLookedForAtEveryPoll() throws Exception {
+        boolean[] hidden = {false};
+        Bytes32[] one = {null};
+        MailClient alice = client("alice", 0, n -> n);
+        MailClient bob = client("bob", 1, n -> new Net(n) {
+            @Override
+            public CompletableFuture<DhtNode.Located<EmailPacket>> retrieveEmailAt(Bytes32 key) {
+                if (hidden[0] && (one[0] == null || one[0].equals(key))) {
+                    one[0] = key;
+                    return CompletableFuture.completedFuture(new DhtNode.Located<>(Optional.empty(), List.of()));
+                }
+                return n.retrieveEmailAt(key);
+            }
+        });
+        Identity a = alice.createIdentity("Alice");
+        Identity b = bob.createIdentity("Bob");
+        net.await(alice.publishBundle(a));
+        net.await(bob.publishBundle(b));
+        net.await(bob.send(b, a.address(), GateATest.text("hello", "x"), true));
+        assertEquals(1, net.await(alice.poll(a)).size());
+        assertTrue(net.await(alice.send(a, b.address(), GateATest.withAttachment("Alice", MessageCodecTest.random(60_000)), true))
+                .privateMailbox());
+        hidden[0] = true;
+        for (int i = 0; i < 10; i++) {
+            assertEquals(0, net.await(bob.poll(b, true)).size());
+            net.run(120_000);
+        }
+        hidden[0] = false;
+        assertEquals(1, net.await(bob.poll(b, true)).size(), "at the next poll, not in some hours");
+    }
 }
