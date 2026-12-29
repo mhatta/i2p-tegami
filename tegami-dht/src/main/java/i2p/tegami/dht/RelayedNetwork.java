@@ -39,14 +39,14 @@ import i2p.tegami.protocol.data.EmailPacket;
 import i2p.tegami.protocol.data.IndexCursor;
 import i2p.tegami.protocol.data.KeyBundle;
 import i2p.tegami.protocol.relay.ReturnData;
-import i2p.tegami.transport.Futures;
 
 /**
  * The mail layer's DHT operations through relays (spec 9.3), so that the
  * storage nodes see a relay, not this node, store, read and delete. Each
  * operation that fails through one set of relays is tried once more through
  * others. A relay can take a packet and drop it, so a store counts only once
- * the packet has been read back through other relays. When too few relays are known, {@code fallback} decides: with
+ * the packet has been read back through other relays. When too few relays are
+ * known, also after waiting for them a while, {@code fallback} decides: with
  * {@code true} the operation goes directly, as without relays; with
  * {@code false} it fails.
  */
@@ -77,18 +77,62 @@ public final class RelayedNetwork implements MailNetwork {
         return Boolean.TRUE.equals(use.get()) && relays.ready();
     }
 
-    private boolean direct() {
+    /**
+     * How long an operation waits for enough relays before {@code fallback}
+     * decides. A node that has just started, or found its router again, first
+     * has to find the others; going directly meanwhile would show the storage
+     * nodes at every start which mailboxes it reads.
+     */
+    static final long WAIT_MILLIS = 90_000;
+    private static final long LOOK_MILLIS = 1_000;
+    private static final long NOT_WAITING = Long.MIN_VALUE;
+    /**
+     * Since when there are too few relays. With {@code fallback}, the wait is
+     * over for all operations at once: where there are no relays, only the
+     * first ones take longer.
+     */
+    private long fewSince = NOT_WAITING;
+
+    /** Whether to go directly, once that is known; fails if relays are required and there are too few. */
+    private CompletableFuture<Boolean> direct() {
+        CompletableFuture<Boolean> decided = new CompletableFuture<>();
+        decide(decided, dht.scheduler().now());
+        return decided;
+    }
+
+    private void decide(CompletableFuture<Boolean> decided, long asked) {
         if (!Boolean.TRUE.equals(use.get())) {
-            return true;
+            decided.complete(true);
+            return;
         }
-        if (relays.ready()) {
-            return false;
+        long now = dht.scheduler().now();
+        boolean fall = Boolean.TRUE.equals(fallback.get());
+        boolean over;
+        synchronized (this) {
+            if (relays.ready()) {
+                fewSince = NOT_WAITING;
+                decided.complete(false);
+                return;
+            }
+            if (fewSince == NOT_WAITING) {
+                fewSince = now;
+            }
+            over = now - (fall ? fewSince : asked) >= WAIT_MILLIS;
         }
-        relays.refresh();
-        if (Boolean.TRUE.equals(fallback.get())) {
-            return true;
+        relays.refresh(); // asks each peer only now and then
+        if (!over) {
+            dht.scheduler().schedule(LOOK_MILLIS, () -> decide(decided, asked));
+        } else if (fall) {
+            decided.complete(true);
+        } else {
+            decided.completeExceptionally(new Relays.NoRelaysException(
+                    "too few relays are known yet (" + relays.known() + ")"));
         }
-        throw new Relays.NoRelaysException("too few relays are known yet (" + relays.known() + ")");
+    }
+
+    /** Does {@code directly} or {@code relayed}, as {@link #direct} says. */
+    private <T> CompletableFuture<T> go(Supplier<CompletableFuture<T>> directly, Supplier<CompletableFuture<T>> relayed) {
+        return direct().thenCompose(d -> d ? directly.get() : relayed.get());
     }
 
     private <T> CompletableFuture<T> twice(Supplier<CompletableFuture<T>> op) {
@@ -169,23 +213,18 @@ public final class RelayedNetwork implements MailNetwork {
 
     @Override
     public CompletableFuture<DhtNode.StoreResult> store(DataPacket packet, Runnable taken) {
-        try {
-            if (direct()) {
-                return dht.store(packet).thenApply(r -> {
-                    if (r.ok()) {
-                        taken.run();
-                    }
-                    return r;
-                });
-            }
-        } catch (Relays.NoRelaysException e) {
-            return Futures.failed(e);
-        }
-        Bytes32 key = DhtNode.keyOf(packet);
-        // the last relay stores it in its own name; this node only sees the first one take it
-        return send(new StoreRequest(cid(), packet)).thenCompose(v -> {
-            taken.run();
-            return confirm(packet, key, 0);
+        return go(() -> dht.store(packet).thenApply(r -> {
+                if (r.ok()) {
+                    taken.run();
+                }
+                return r;
+            }), () -> {
+            Bytes32 key = DhtNode.keyOf(packet);
+            // the last relay stores it in its own name; this node only sees the first one take it
+            return send(new StoreRequest(cid(), packet)).thenCompose(v -> {
+                taken.run();
+                return confirm(packet, key, 0);
+            });
         });
     }
 
@@ -244,16 +283,11 @@ public final class RelayedNetwork implements MailNetwork {
 
     @Override
     public CompletableFuture<Optional<KeyBundle>> retrieveBundle(Bytes32 bkey) {
-        try {
-            if (direct()) {
-                return dht.retrieveBundle(bkey);
-            }
-        } catch (Relays.NoRelaysException e) {
-            return Futures.failed(e);
-        }
-        long now = dht.scheduler().now();
-        return fetch(DataPacket.TYPE_BUNDLE, bkey, 0, IndexCursor.START).thenApply(r -> packet(r)
-                .filter(p -> p instanceof KeyBundle b && valid(b, bkey, now)).map(p -> (KeyBundle) p));
+        return go(() -> dht.retrieveBundle(bkey), () -> {
+            long now = dht.scheduler().now();
+            return fetch(DataPacket.TYPE_BUNDLE, bkey, 0, IndexCursor.START).thenApply(r -> packet(r)
+                    .filter(p -> p instanceof KeyBundle b && valid(b, bkey, now)).map(p -> (KeyBundle) p));
+        });
     }
 
     private static boolean valid(KeyBundle b, Bytes32 bkey, long now) {
@@ -267,17 +301,12 @@ public final class RelayedNetwork implements MailNetwork {
 
     @Override
     public CompletableFuture<DhtNode.Located<EmailPacket>> retrieveEmailAt(Bytes32 key) {
-        try {
-            if (direct()) {
-                return dht.retrieveEmailAt(key);
-            }
-        } catch (Relays.NoRelaysException e) {
-            return Futures.failed(e);
-        }
-        return fetch(DataPacket.TYPE_EMAIL, key, 0, IndexCursor.START).thenApply(r -> {
-            Optional<EmailPacket> e = packet(r).filter(p -> p instanceof EmailPacket x && verified(x, key))
-                    .map(p -> (EmailPacket) p);
-            return new DhtNode.Located<>(e, List.of());
+        return go(() -> dht.retrieveEmailAt(key), () -> {
+            return fetch(DataPacket.TYPE_EMAIL, key, 0, IndexCursor.START).thenApply(r -> {
+                Optional<EmailPacket> e = packet(r).filter(p -> p instanceof EmailPacket x && verified(x, key))
+                        .map(p -> (EmailPacket) p);
+                return new DhtNode.Located<>(e, List.of());
+            });
         });
     }
 
@@ -292,69 +321,47 @@ public final class RelayedNetwork implements MailNetwork {
 
     @Override
     public CompletableFuture<DhtNode.IndexPage> retrieveIndex(Bytes32 mbx, int minPow, IndexCursor after) {
-        try {
-            if (direct()) {
-                return dht.retrieveIndex(mbx, minPow, after);
-            }
-        } catch (Relays.NoRelaysException e) {
-            return Futures.failed(e);
-        }
-        return fetch(DataPacket.TYPE_INDEX, mbx, minPow, after).thenApply(r -> {
-            if ((Integer) r[0] != ReturnData.FOUND) {
-                return new DhtNode.IndexPage(List.of(), Optional.empty());
-            }
-            try {
-                return RelayService.IndexPages.decode(mbx, (byte[]) r[1], dht.params());
-            } catch (MalformedPacketException e) {
-                throw new Relays.NoRelaysException("a malformed Index page: " + e.getMessage());
-            }
+        return go(() -> dht.retrieveIndex(mbx, minPow, after), () -> {
+            return fetch(DataPacket.TYPE_INDEX, mbx, minPow, after).thenApply(r -> {
+                if ((Integer) r[0] != ReturnData.FOUND) {
+                    return new DhtNode.IndexPage(List.of(), Optional.empty());
+                }
+                try {
+                    return RelayService.IndexPages.decode(mbx, (byte[]) r[1], dht.params());
+                } catch (MalformedPacketException e) {
+                    throw new Relays.NoRelaysException("a malformed Index page: " + e.getMessage());
+                }
+            });
         });
     }
 
     @Override
     public CompletableFuture<Integer> deleteEmail(Bytes32 key, Bytes32 da, List<I2PDestination> nodes) {
-        try {
-            if (direct()) {
-                return dht.deleteEmail(key, da, nodes);
-            }
-        } catch (Relays.NoRelaysException e) {
-            return Futures.failed(e);
-        }
-        return send(new EmailDeleteRequest(cid(), key, da)).thenApply(v -> 1);
+        return go(() -> dht.deleteEmail(key, da, nodes),
+                () -> send(new EmailDeleteRequest(cid(), key, da)).thenApply(v -> 1));
     }
 
     @Override
     public CompletableFuture<Integer> deleteIndexEntries(Bytes32 mbx, List<IndexDeleteRequest.Item> items) {
-        try {
-            if (direct()) {
-                return dht.deleteIndexEntries(mbx, items);
-            }
-        } catch (Relays.NoRelaysException e) {
-            return Futures.failed(e);
-        }
-        return send(new IndexDeleteRequest(cid(), mbx, items)).thenApply(v -> items.size());
+        return go(() -> dht.deleteIndexEntries(mbx, items),
+                () -> send(new IndexDeleteRequest(cid(), mbx, items)).thenApply(v -> items.size()));
     }
 
     @Override
     public CompletableFuture<Optional<DeletionInfo.Entry>> queryDeletion(Bytes32 key, Bytes32 dv) {
-        try {
-            if (direct()) {
-                return dht.queryDeletion(key, dv);
-            }
-        } catch (Relays.NoRelaysException e) {
-            return Futures.failed(e);
-        }
-        return fetch(DataPacket.TYPE_DELETION, key, 0, IndexCursor.START).thenApply(r -> {
-            Optional<DataPacket> p = packet(r);
-            if (!p.isPresent() || !(p.get() instanceof DeletionInfo t)) {
-                return Optional.<DeletionInfo.Entry>empty();
-            }
-            for (DeletionInfo.Entry e : t.entries()) {
-                if (e.key().equals(key) && EmailPacket.dvOf(e.da()).constantTimeEquals(dv)) {
-                    return Optional.of(e);
+        return go(() -> dht.queryDeletion(key, dv), () -> {
+            return fetch(DataPacket.TYPE_DELETION, key, 0, IndexCursor.START).thenApply(r -> {
+                Optional<DataPacket> p = packet(r);
+                if (!p.isPresent() || !(p.get() instanceof DeletionInfo t)) {
+                    return Optional.<DeletionInfo.Entry>empty();
                 }
-            }
-            return Optional.<DeletionInfo.Entry>empty();
+                for (DeletionInfo.Entry e : t.entries()) {
+                    if (e.key().equals(key) && EmailPacket.dvOf(e.da()).constantTimeEquals(dv)) {
+                        return Optional.of(e);
+                    }
+                }
+                return Optional.<DeletionInfo.Entry>empty();
+            });
         });
     }
 }

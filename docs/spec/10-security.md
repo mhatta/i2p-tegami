@@ -4,8 +4,8 @@ What follows is known, and not solved in version 1.
 
 **The network is small.** As long as there are fewer than `K` nodes, each stores
 everything, and as long as most are run by one person, relays hide little from
-that person. Without enough relays the reference implementation goes directly,
-unless told not to; storage nodes then see which node reads which mailbox.
+that person. If too few relays are known for 90 seconds, the reference implementation
+goes directly, unless told not to; storage nodes then see which node reads which mailbox.
 
 **Sybil and eclipse attacks.** I2P destinations cost nothing, so someone can
 make enough of them to surround a DHT key: a public mailbox can be computed for

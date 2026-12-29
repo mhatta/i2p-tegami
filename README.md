@@ -91,7 +91,7 @@ Mail is end-to-end encrypted, and I2P hides your IP address. Since M7 a
 node also sends its stores, reads and deletions through relays, other
 Tegami nodes, so that the storage nodes do not see which destination reads
 which mailbox (docs/milestones/m7.md). This needs enough relays: while too
-few are known, as on a young network, the plugin by default goes directly,
+few are known for a minute and a half, as on a young network, the plugin by default goes directly,
 and then the storage nodes can see which mailboxes this router's Tegami
 destination reads, and when. Settings → Privacy shows which is the case,
 and can require relays. The setup screen says so too.

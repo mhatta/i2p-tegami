@@ -19,7 +19,16 @@
 
 package i2p.tegami.dht;
 
+import java.io.BufferedInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.security.SecureRandom;
+import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -29,9 +38,12 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 import i2p.tegami.protocol.Bytes32;
 import i2p.tegami.protocol.I2PDestination;
+import i2p.tegami.protocol.InvalidPacketException;
 import i2p.tegami.protocol.MalformedPacketException;
 import i2p.tegami.protocol.comm.CommPacket;
 import i2p.tegami.protocol.comm.FetchRequest;
@@ -53,9 +65,11 @@ import i2p.tegami.transport.Futures;
  * is never on the return path: the last relay there knows who asked, and
  * the fetch node knows for what. The node
  * records of the candidates are fetched with {@code O} and kept until they
- * are about to expire.
+ * are about to expire, in a file, too.
  */
 public final class Relays {
+    private static final Logger LOG = Logger.getLogger(Relays.class.getName());
+
     /**
      * @param sendHops     relays for a store or a deletion ({@code N_RELAY})
      * @param fetchHops    relays to the fetch node, which is the last of them
@@ -121,10 +135,96 @@ public final class Relays {
     private record Asked(int times, long again) {
     }
 
+    /** The most node records that are kept in the file. */
+    static final int MAX_KEPT = 200;
+    private static final byte[] MAGIC = {'T', 'G', 'r', 'r', 1};
+    private final Path file;
+    /** Whether {@link #records} has what is not in the file. */
+    private boolean changed;
+
     public Relays(DhtNode dht, Settings settings, SecureRandom random) {
+        this(dht, settings, random, null);
+    }
+
+    /**
+     * @param file where the node records are kept, so that relays are known
+     *     from the start: they are asked for one by one, and until then mail
+     *     would be looked for without relays each time the program starts;
+     *     {@code null} to keep them in memory only
+     */
+    public Relays(DhtNode dht, Settings settings, SecureRandom random, Path file) {
         this.dht = dht;
         this.settings = settings;
         this.random = random;
+        this.file = file;
+        load();
+    }
+
+    private void load() {
+        if (file == null || !Files.exists(file)) {
+            return;
+        }
+        long now = dht.scheduler().now();
+        try (DataInputStream in = new DataInputStream(new BufferedInputStream(Files.newInputStream(file)))) {
+            byte[] magic = new byte[MAGIC.length];
+            in.readFully(magic);
+            if (!Arrays.equals(magic, MAGIC)) {
+                throw new IOException("not a file of node records");
+            }
+            int n = in.readUnsignedShort();
+            for (int i = 0; i < n; i++) {
+                byte[] b = new byte[in.readUnsignedShort()];
+                in.readFully(b);
+                NodeRecord r = NodeRecord.decode(b);
+                try {
+                    r.verify(now);
+                    if (!r.destination().equals(dht.localDestination())) {
+                        records.put(r.destination(), r);
+                    }
+                } catch (InvalidPacketException e) {
+                    LOG.log(Level.FINE, "a node record ran out", e);
+                }
+            }
+        } catch (IOException | MalformedPacketException e) {
+            LOG.log(Level.WARNING, "cannot read " + file + "; relays are looked for anew: " + e.getMessage());
+        }
+    }
+
+    /** Writes the known records, if there are new ones. */
+    private synchronized void save() {
+        if (file == null || !changed) {
+            return;
+        }
+        changed = false;
+        List<NodeRecord> all = new ArrayList<>(records.values());
+        Collections.shuffle(all, random);
+        all = all.subList(0, Math.min(MAX_KEPT, all.size()));
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (DataOutputStream out = new DataOutputStream(bytes)) {
+            out.write(MAGIC);
+            out.writeShort(all.size());
+            for (NodeRecord r : all) {
+                byte[] b = r.encode();
+                out.writeShort(b.length);
+                out.write(b);
+            }
+            Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
+            Files.write(tmp, bytes.toByteArray());
+            Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException e) {
+            LOG.log(Level.WARNING, "cannot save the node records: " + e.getMessage());
+        }
+    }
+
+    private synchronized void learnt(NodeRecord r) {
+        records.put(r.destination(), r);
+        asked.remove(r.destination());
+        changed = true;
+    }
+
+    /** The relays whose records are at hand, whether they are there now or not. */
+    List<I2PDestination> destinations() {
+        return new ArrayList<>(records.keySet());
     }
 
     public Settings settings() {
@@ -161,12 +261,9 @@ public final class Relays {
             // a little less, or the next call would come just too early
             asked.put(d, new Asked(times, now + Math.min(ASK_AGAIN_MAX_MILLIS, ASK_AGAIN_MILLIS << Math.min(times - 1, 8))
                     - ASK_AGAIN_MILLIS / 4));
-            fs.add(dht.nodeRecordOf(d).thenAccept(o -> o.ifPresent(r -> {
-                records.put(d, r);
-                asked.remove(d);
-            })));
+            fs.add(dht.nodeRecordOf(d).thenAccept(o -> o.ifPresent(this::learnt)));
         }
-        return CompletableFuture.allOf(fs.toArray(new CompletableFuture<?>[0]));
+        return CompletableFuture.allOf(fs.toArray(new CompletableFuture<?>[0])).thenRun(this::save);
     }
 
     /** Known relays now. */

@@ -93,4 +93,45 @@ class NodeTest {
         n2.close();
         n1.close();
     }
+
+    /** Relays are asked for their records one by one; a node that starts again must not be without them until then. */
+    @Test
+    void relaysAreKnownAgainAfterARestart() throws Exception {
+        VirtualScheduler s = new VirtualScheduler(1_797_400_000_000L);
+        SimNetwork net = new SimNetwork(s, NetworkConditions.PERFECT, 3);
+        List<Node> others = new java.util.ArrayList<>();
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < 4; i++) {
+            Node n = node("o" + i, s, net);
+            n.run();
+            others.add(n);
+            b.append(BuiltinNodes.encode(n.destination())).append('\n');
+            Files.writeString(tmp.resolve("builtin-nodes.txt"), b);
+        }
+        SimNetwork.SimTransport mine = net.addNode();
+        Node a = new Node(tmp.resolve("a"), tmp.resolve("builtin-nodes.txt"), 0, s, mine, ProtocolParams.DEFAULT);
+        assertEquals(0, a.relays().known());
+        a.run();
+        s.advance(5_000);
+        assertEquals(4, a.relays().known(), "right after joining");
+        // not closed: Android ends a process without a word
+
+        Path file = tmp.resolve("a").resolve("relays.dat");
+        assertTrue(Files.exists(file));
+        Files.delete(tmp.resolve("builtin-nodes.txt"));
+        others.forEach(o -> o.dht().enableRelaying(null)); // nobody gives a record now
+        Node again = new Node(tmp.resolve("a"), tmp.resolve("builtin-nodes.txt"), 0, s, mine, ProtocolParams.DEFAULT);
+        assertEquals(4, again.seeds().size(), "they are nodes to join through, too");
+        again.run();
+        s.advance(5_000);
+        assertEquals(4, again.relays().known());
+
+        Files.write(file, new byte[] {'T', 'G', 'r', 'r', 1, 0, 9, 1});
+        Node damaged = new Node(tmp.resolve("a"), tmp.resolve("builtin-nodes.txt"), 0, s, mine, ProtocolParams.DEFAULT);
+        assertEquals(0, damaged.relays().known());
+        damaged.close();
+        again.close();
+        a.close();
+        others.forEach(Node::close);
+    }
 }

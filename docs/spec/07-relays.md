@@ -5,7 +5,9 @@ stores or reads, and no single relay sees both who asks and what for.
 
 The path is chosen by the one who asks, from nodes whose record it has checked.
 No relay may occur twice in a path. The reference implementation uses two relays
-each way, and needs to know three.
+each way, and needs to know three. It keeps the records it has, so that it knows
+relays again as soon as it is started, and what it has to do before then waits for up to
+90 seconds.
 
 ## 7.1. Relay requests (R)
 

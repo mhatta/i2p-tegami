@@ -52,6 +52,7 @@ import i2p.tegami.transport.Transport;
  * dataDir/dht/              the DHT store ({@link FilePacketStore})
  * dataDir/peers.txt         peers seen, to rejoin after a restart
  * dataDir/relay.keys        the keys it relays with
+ * dataDir/relays.dat        node records of other relays ({@link Relays})
  * </pre>
  *
  * On start the node joins through the built-in nodes and the peers it saved
@@ -107,7 +108,8 @@ public final class Node implements AutoCloseable {
             dht.enableRelaying(RelayKeys.load(dataDir.resolve("relay.keys"), transport.localDestination(),
                     seed, new SecureRandom()));
         }
-        this.relays = new Relays(dht, Relays.Settings.DEFAULT, new SecureRandom());
+        this.relays = new Relays(dht, Relays.Settings.DEFAULT, new SecureRandom(),
+                dataDir.resolve("relays.dat"));
     }
 
     /**
@@ -166,8 +168,12 @@ public final class Node implements AutoCloseable {
         dht.setAnchors(builtins());
         List<I2PDestination> seeds = seeds();
         LOG.log(Level.INFO, "joining through " + seeds.size() + " known nodes");
-        dht.bootstrap(seeds).whenComplete((n, e) -> LOG.log(Level.INFO,
-                e == null ? "joined; routing table has " + n + " peers" : "joining failed: " + e));
+        dht.bootstrap(seeds).whenComplete((n, e) -> {
+            LOG.log(Level.INFO, e == null ? "joined; routing table has " + n + " peers" : "joining failed: " + e);
+            if (e == null && !closed) {
+                relays.refresh(); // mail waits for them
+            }
+        });
     }
 
     private void scheduleRejoin() {
@@ -196,7 +202,7 @@ public final class Node implements AutoCloseable {
         }
     }
 
-    /** The built-in nodes and the peers saved last time, without this node. */
+    /** The built-in nodes, the peers saved last time and the relays known then, without this node. */
     public List<I2PDestination> seeds() throws IOException {
         Set<I2PDestination> out = new LinkedHashSet<>(builtins());
         Path peers = dataDir.resolve("peers.txt");
@@ -208,6 +214,7 @@ public final class Node implements AutoCloseable {
                 LOG.log(Level.WARNING, "ignoring unreadable " + peers + ": " + e.getMessage());
             }
         }
+        out.addAll(relays.destinations());
         out.remove(transport.localDestination());
         return new ArrayList<>(out);
     }

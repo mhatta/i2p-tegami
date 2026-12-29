@@ -376,4 +376,40 @@ class RelayNetworkTest {
             assertEquals(7, a.relays().known(), "nobody was dropped for it");
         }
     }
+
+    /** At the start no relay is known: what the client does then waits for them instead of going directly. */
+    @Test
+    void anOperationWaitsForRelaysAtTheStart() throws Exception {
+        List<SimDht.Node> ns = relayingNetwork(8);
+        for (boolean fallback : new boolean[] {true, false}) {
+            RelayedNetwork a = client(ns.get(0), fallback);
+            int[] direct = {0};
+            for (SimDht.Node x : ns.subList(1, 8)) {
+                x.messenger().setRequestHandler((from, p) -> {
+                    if (from.equals(ns.get(0).destination()) && p instanceof i2p.tegami.protocol.comm.RetrieveRequest) {
+                        direct[0]++;
+                    }
+                    return x.dht().handle(from, p);
+                });
+            }
+            CompletableFuture<DhtNode.IndexPage> f = a.retrieveIndex(Bytes32.random(R), 0, IndexCursor.START);
+            assertTrue(sim.await(f).entries().isEmpty());
+            assertTrue(a.relayed());
+            assertEquals(0, direct[0], "nothing went out in its own name");
+        }
+    }
+
+    @Test
+    void withoutRelaysOnlyTheFirstOperationsWait() throws Exception {
+        List<SimDht.Node> ns = relayingNetwork(4);
+        ns.forEach(x -> x.dht().enableRelaying(null));
+        RelayedNetwork a = client(ns.get(0), true);
+        long start = sim.scheduler.now();
+        sim.await(a.retrieveIndex(Bytes32.random(R), 0, IndexCursor.START));
+        long first = sim.scheduler.now() - start;
+        assertTrue(first >= RelayedNetwork.WAIT_MILLIS && first < RelayedNetwork.WAIT_MILLIS + 5_000, "took " + first);
+        start = sim.scheduler.now();
+        sim.await(a.retrieveIndex(Bytes32.random(R), 0, IndexCursor.START));
+        assertTrue(sim.scheduler.now() - start < 5_000);
+    }
 }
