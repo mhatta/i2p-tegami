@@ -23,6 +23,7 @@ import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.Consumer;
 
 /**
  * What the user looks for: words, all of which must be found, each in any
@@ -42,7 +43,22 @@ final class Search {
         }
     }
 
-    private static String plain(String s) {
+    /**
+     * How much of a text is looked through at a time. Some characters become
+     * 18 in {@link #plain}: a whole text of them, which a stranger can send
+     * in 4 KB, would fill the memory.
+     */
+    static final int PIECE = 32_768;
+    /** How much of a piece is in the next one as well, so that a word across the end is found; words have at most 200. */
+    private static final int OVERLAP = 2_048;
+
+    static void pieces(String s, Consumer<String> each) {
+        for (int i = 0; i == 0 || i < s.length(); i += PIECE) {
+            each.accept(s.substring(i, Math.min(s.length(), i + PIECE + OVERLAP)));
+        }
+    }
+
+    static String plain(String s) {
         return Normalizer.normalize(s, Normalizer.Form.NFKC).toLowerCase(Locale.ROOT);
     }
 
@@ -55,9 +71,13 @@ final class Search {
         private final List<String> missing = new ArrayList<>(words);
 
         Looking in(String s) {
-            if (s != null && !missing.isEmpty()) {
-                String p = plain(s);
-                missing.removeIf(p::contains);
+            if (s != null) {
+                pieces(s, piece -> {
+                    if (!missing.isEmpty()) {
+                        String p = plain(piece);
+                        missing.removeIf(p::contains);
+                    }
+                });
             }
             return this;
         }

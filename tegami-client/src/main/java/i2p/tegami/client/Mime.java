@@ -327,7 +327,16 @@ public final class Mime {
         String name = cd.containsKey("filename") ? cd.get("filename") : ct.get("name");
         boolean att = cd.getOrDefault("", "").equalsIgnoreCase("attachment") || (name != null && !type.startsWith("text/"));
         byte[] data = decodeBody(p.body(), p.header("content-transfer-encoding"));
-        out.add(new Leaf(type, ct.get("charset"), name == null ? null : decodeHeader(name), att, data));
+        out.add(new Leaf(type, ct.get("charset"), name == null ? null : shown(decodeHeader(name)), att, data));
+    }
+
+    /**
+     * A file name without control characters, those that turn the direction of
+     * writing among them: with one, {@code photo[RLO]gnp.html} looks like
+     * {@code photolmth.png}.
+     */
+    private static String shown(String name) {
+        return name.replaceAll("[\\p{Cc}\\u061C\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069]", "_");
     }
 
     private static Part part(byte[] raw) {
