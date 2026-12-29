@@ -186,4 +186,36 @@ class MessengerTest {
         assertEquals(1, handled[0]);
         assertEquals(Duration.ofSeconds(30), Messenger.DEFAULT_TIMEOUT);
     }
+
+    /** A request may be sent once more: one lost datagram then costs seconds, not the request. */
+    @Test
+    void anUnansweredRequestIsSentAgainIfAsked() throws Exception {
+        Messenger a = m(RateLimits.UNLIMITED, 10);
+        Messenger b = m(RateLimits.UNLIMITED, 10);
+        java.util.List<Bytes32> seen = new java.util.ArrayList<>();
+        int[] lose = {1};
+        b.setRequestHandler((from, req) -> {
+            seen.add(req.cid());
+            return lose[0]-- > 0 ? null : Reply.of(Status.SUCCESS);
+        });
+        CompletableFuture<Response> f = a.request(b.localDestination(), PeerListRequest::new, 8_000);
+        s.advance(7_999);
+        assertEquals(1, seen.size());
+        s.advance(1);
+        assertEquals(Status.SUCCESS, f.get().status());
+        assertEquals(2, seen.size());
+        assertEquals(seen.get(0), seen.get(1), "the same datagram");
+
+        assertTrue(a.request(b.localDestination(), PeerListRequest::new, 8_000).isDone() || s.runUntil(() -> seen.size() == 3, 10));
+        s.advance(60_000);
+        assertEquals(3, seen.size(), "not again once it was answered");
+
+        lose[0] = 2;
+        CompletableFuture<Response> g = a.request(b.localDestination(), PeerListRequest::new, 8_000);
+        s.advance(29_999);
+        assertTrue(!g.isDone());
+        s.advance(1);
+        assertTrue(g.isCompletedExceptionally(), "no longer than one that is sent once");
+        assertEquals(5, seen.size());
+    }
 }

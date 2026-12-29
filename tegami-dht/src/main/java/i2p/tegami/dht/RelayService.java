@@ -145,7 +145,7 @@ final class RelayService {
         return carry(from, l.next(), "R" + digest(r.sealed()), l.delaySeconds(), now, () -> {
             if (l.action() == RelayLayer.FORWARD) {
                 RelayRequest inner = (RelayRequest) l.inner();
-                return dht.askQuietly(l.next(), cid -> inner.repadded(cid, params, random));
+                return dht.handOn(l.next(), cid -> inner.repadded(cid, params, random));
             }
             return execute(l.inner());
         });
@@ -210,7 +210,7 @@ final class RelayService {
             return dht.deleteIndexEntries(x.mailbox(), x.items());
         }
         if (inner instanceof FetchRequest g) {
-            return fetch(g).thenCompose(data -> dht.askQuietly(g.first(),
+            return fetch(g).thenCompose(data -> dht.handOn(g.first(),
                     cid -> new RelayReturn(cid, g.returnPath(), data)));
         }
         // a Y with nowhere to answer: a fetch with DTYP T is the way to ask through relays
@@ -263,7 +263,7 @@ final class RelayService {
         // a return path is used once (spec 8.3)
         String id = "K" + digest(java.util.Arrays.copyOf(ret, ReturnPath.BLOCK_SIZE));
         return carry(from, q.hop().next(), id, q.hop().delaySeconds(), now,
-                () -> dht.askQuietly(q.hop().next(), cid -> new RelayReturn(cid, q.returnPath(), q.data())));
+                () -> dht.handOn(q.hop().next(), cid -> new RelayReturn(cid, q.returnPath(), q.data())));
     }
 
     /** Whether DATA opens with the layer keys of one of this node's fetches; completes it if so. */

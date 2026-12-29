@@ -39,7 +39,12 @@ The inner `R` in a layer is not padded, and its length is not checked.
 
 Status 0 means only that the first relay took the request. Someone who stores
 through relays SHOULD look, through others, whether the item arrived, and
-repeat the store if not.
+repeat the store if not. An Index page that is full says nothing about the entries
+after it: the search goes on with the next page.
+
+A message to a relay, `R` or `K`, that gets no answer SHOULD be sent again once, the
+same one, for instance after 8 seconds: many datagrams make up one relayed request, and
+each lost one would cost all of it. Status 7 then means that the first arrived.
 
 A relay MUST remember what it opened for at least 24 hours. It SHOULD do so for
 as long as it keeps the key; the reference implementation does not

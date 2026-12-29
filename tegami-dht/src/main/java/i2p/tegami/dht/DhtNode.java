@@ -293,7 +293,12 @@ public final class DhtNode implements AutoCloseable, MailNetwork {
      * failure. Completes exceptionally if no answer comes.
      */
     CompletableFuture<Response> ask(I2PDestination to, Function<Bytes32, ? extends CommPacket> build) {
-        return messenger.request(to, build).whenComplete((r, e) -> {
+        return ask(to, build, 0);
+    }
+
+    private CompletableFuture<Response> ask(I2PDestination to, Function<Bytes32, ? extends CommPacket> build,
+            long resendMillis) {
+        return messenger.request(to, build, resendMillis).whenComplete((r, e) -> {
             long now = scheduler.now();
             if (e == null) {
                 if (r.status() == Status.RATE_LIMITED) {
@@ -310,6 +315,19 @@ public final class DhtNode implements AutoCloseable, MailNetwork {
     /** As {@link #ask}, but completes with {@code null} instead of an exception. */
     CompletableFuture<Response> askQuietly(I2PDestination to, Function<Bytes32, ? extends CommPacket> build) {
         return ask(to, build).handle((r, e) -> e == null ? r : null);
+    }
+
+    /** When a packet for a relay is sent again: longer than nearly every answer takes. */
+    static final long RELAY_RESEND_MILLIS = 8_000;
+
+    /**
+     * Hands a relay packet ({@code R} or {@code K}) to the next node, and once
+     * more if no answer comes: with a dozen datagrams on a relayed path and
+     * back, each lost one would cost the whole path. A relay that got both
+     * carries one and answers status 7 to the other (spec 7.1).
+     */
+    CompletableFuture<Response> handOn(I2PDestination to, Function<Bytes32, ? extends CommPacket> build) {
+        return ask(to, build, RELAY_RESEND_MILLIS).handle((r, e) -> e == null ? r : null);
     }
 
     private static Throwable unwrap(Throwable e) {

@@ -159,6 +159,17 @@ public final class Messenger implements AutoCloseable {
      *         {@link RequestTimeoutException} or {@link TransportException}
      */
     public CompletableFuture<Response> request(I2PDestination to, Function<Bytes32, ? extends CommPacket> build) {
+        return request(to, build, 0);
+    }
+
+    /**
+     * As {@link #request(I2PDestination, Function)}, and sends the same
+     * datagram once more if there is no answer {@code resendMillis} after the
+     * first; 0 for never. An answer to either counts, and the time to wait is
+     * not longer. Only for requests that may be handled twice.
+     */
+    public CompletableFuture<Response> request(I2PDestination to, Function<Bytes32, ? extends CommPacket> build,
+            long resendMillis) {
         CompletableFuture<Response> f = new CompletableFuture<>();
         if (closed) {
             f.completeExceptionally(new TransportException("messenger closed"));
@@ -179,7 +190,12 @@ public final class Messenger implements AutoCloseable {
         Pending w = new Pending(to, p.type(), f);
         pending.put(cid, w);
         byte[] bytes = p.encode();
-        afterTurn(to, () -> paced(bytes.length, () -> sendRequest(cid, w, bytes)));
+        afterTurn(to, () -> paced(bytes.length, () -> {
+            sendRequest(cid, w, bytes);
+            if (resendMillis > 0 && pending.get(cid) == w) {
+                scheduleResend(cid, w, bytes, resendMillis);
+            }
+        }));
         return f;
     }
 
@@ -206,6 +222,26 @@ public final class Messenger implements AutoCloseable {
             w.cancelTimer();
             w.future.completeExceptionally(e);
         }
+    }
+
+    private void scheduleResend(Bytes32 cid, Pending w, byte[] bytes, long after) {
+        Scheduler.Cancellable t = scheduler.schedule(after, () -> {
+            if (pending.get(cid) != w) {
+                return;
+            }
+            afterTurn(w.peer, () -> paced(bytes.length, () -> {
+                if (pending.get(cid) != w) {
+                    return; // answered while this waited for its turn
+                }
+                try {
+                    transport.send(w.peer, bytes);
+                    sent.incrementAndGet();
+                } catch (TransportException e) {
+                    LOG.log(Level.FINE, "could not send a request again", e);
+                }
+            }));
+        });
+        w.future.whenComplete((r, e) -> t.cancel());
     }
 
     /** Runs {@code send} now if the send rate allows, otherwise when it does. */

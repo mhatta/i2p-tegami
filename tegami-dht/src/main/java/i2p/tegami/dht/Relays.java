@@ -250,10 +250,11 @@ public final class Relays {
             r = RelayRequest.unpadded(Bytes32.random(random), layer.seal(path.get(i).relayKemPublicKey(), random));
         }
         RelayRequest outer = r;
-        return dht.askQuietly(path.get(0).destination(), cid -> outer.repadded(cid, dht.params(), random))
+        return dht.handOn(path.get(0).destination(), cid -> outer.repadded(cid, dht.params(), random))
                 .thenApply(resp -> {
                     I2PDestination first = path.get(0).destination();
-                    if (resp == null || resp.status() != Status.SUCCESS) {
+                    // status 7: it has the packet already, and only its first answer was lost
+                    if (resp == null || resp.status() != Status.SUCCESS && resp.status() != Status.DUPLICATE) {
                         if (resp == null) {
                             if (misses.merge(first, 1, Integer::sum) >= MAX_MISSES) {
                                 drop(first);

@@ -27,6 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.security.SecureRandom;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 
 import org.junit.jupiter.api.Test;
@@ -43,7 +44,7 @@ import i2p.tegami.transport.sim.NetworkConditions;
 
 /** M7: storing, reading and deleting through relays on a simulated network. */
 class RelayNetworkTest {
-    final SimDht sim = new SimDht(NetworkConditions.PERFECT, 11, DhtConfig.DEFAULT);
+    SimDht sim = new SimDht(NetworkConditions.PERFECT, 11, DhtConfig.DEFAULT);
 
     List<SimDht.Node> relayingNetwork(int n) throws Exception {
         SimDht.Node first = sim.add();
@@ -339,5 +340,40 @@ class RelayNetworkTest {
             }
         }
         return false;
+    }
+
+    /** Every datagram between relays is lost once, or its answer is: the path holds all the same, and nothing is done twice. */
+    @Test
+    void lostDatagramsBetweenRelaysAreSentAgain() throws Exception {
+        for (boolean answerLost : new boolean[] {false, true}) {
+            sim = new SimDht(NetworkConditions.PERFECT, 12, DhtConfig.DEFAULT);
+            List<SimDht.Node> ns = relayingNetwork(8);
+            RelayedNetwork a = client(ns.get(0), false);
+            sim.await(a.relays().refresh());
+            java.util.Set<Bytes32> once = new java.util.HashSet<>();
+            int[] lost = {0};
+            for (SimDht.Node x : ns) {
+                x.messenger().setRequestHandler((from, p) -> {
+                    if ((p instanceof RelayRequest || p instanceof i2p.tegami.protocol.comm.RelayReturn) && once.add(p.cid())) {
+                        lost[0]++;
+                        if (answerLost) {
+                            x.dht().handle(from, p);
+                        }
+                        return null;
+                    }
+                    return x.dht().handle(from, p);
+                });
+            }
+            TestPackets.Mail m = TestPackets.mail();
+            CompletableFuture<Void> sent = a.relays().send(new StoreRequest(Bytes32.random(R), m.packet()));
+            sim.await(sent);
+            sim.run(60_000);
+            assertTrue(ns.stream().anyMatch(x -> x.dht().storage().email(m.key()) != null));
+            assertEquals(2, lost[0]);
+            Object[] r = sim.await(a.relays().fetch(i2p.tegami.protocol.data.DataPacket.TYPE_EMAIL, m.key(), 0, IndexCursor.START));
+            assertEquals(i2p.tegami.protocol.relay.ReturnData.FOUND, r[0]);
+            assertTrue(lost[0] >= 6, "on each of the ways: " + lost[0]);
+            assertEquals(7, a.relays().known(), "nobody was dropped for it");
+        }
     }
 }
