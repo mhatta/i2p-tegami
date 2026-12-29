@@ -170,6 +170,10 @@ public final class MailClient implements AutoCloseable {
     }
 
     private void save() {
+        if (closed) {
+            // the state is empty by now; and what still runs must not write to a store that is locked
+            throw new IllegalStateException("the mail client is closed");
+        }
         try {
             store.write(LocalStore.STATE, state.encode());
         } catch (IOException e) {
@@ -499,10 +503,12 @@ public final class MailClient implements AutoCloseable {
             }
             if (from != null) {
                 synchronized (this) {
-                    Contact c = account(from).contact(to);
-                    c.bundle = b;
-                    c.bundleFetched = scheduler.now();
-                    save();
+                    if (!closed) { // locked meanwhile: the mail goes on, and next time the bundle is fetched again
+                        Contact c = account(from).contact(to);
+                        c.bundle = b;
+                        c.bundleFetched = scheduler.now();
+                        save();
+                    }
                 }
             }
             return b;
@@ -1292,9 +1298,20 @@ public final class MailClient implements AutoCloseable {
         }
     }
 
+    /**
+     * Stops polling and upkeep, and erases the secret keys. Mail that is being
+     * sent goes on: all that is needed for it was made at the start of
+     * {@link #send}.
+     */
     @Override
     public synchronized void close() {
+        if (closed) {
+            return;
+        }
         closed = true;
+        List<MailState.Account> all = List.copyOf(state.accounts);
+        state.accounts.clear();
+        all.forEach(a -> a.identity.destroy());
         for (Scheduler.Cancellable t : timers.values()) {
             t.cancel();
         }

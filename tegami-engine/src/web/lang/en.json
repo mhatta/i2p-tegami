@@ -133,7 +133,7 @@
   "settings.keep-sent-off": "Sent mail will keep only its recipient, subject and time.",
   "settings.keep-sent-forgot": "Sent mail will keep only its recipient, subject and time; removed from earlier mail too.",
   "settings.autolock": "Lock after this long without use",
-  "settings.autolock-text": "While Tegami is locked it does not fetch mail; the storage nodes keep it for 100 days. A mail program logged in through IMAP keeps it in use.",
+  "settings.autolock-text": "While Tegami is locked it does not fetch mail; the storage nodes keep it for 100 days. A mail that is being sent goes on. A mail program logged in through IMAP keeps it in use.",
   "settings.never": "never",
   "settings.minutes_one": "{n} minute",
   "settings.minutes_other": "{n} minutes",

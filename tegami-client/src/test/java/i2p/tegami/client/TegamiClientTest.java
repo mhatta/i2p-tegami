@@ -75,8 +75,12 @@ class TegamiClientTest {
     }
 
     TegamiClient client(String name) {
+        return client(name, ClientConfig.AutoLock.SCREEN);
+    }
+
+    TegamiClient client(String name, ClientConfig.AutoLock lock) {
         return new TegamiClient(new ClientConfig(tmp.resolve(name), tmp.resolve("nodes.txt"), 0, null,
-                ClientConfig.AutoLock.SCREEN, TegamiClientTest::cheap, ProtocolParams.DEFAULT, MailConfig.DEFAULT), s);
+                lock, TegamiClientTest::cheap, ProtocolParams.DEFAULT, MailConfig.DEFAULT), s);
     }
 
     static byte[] utf8(String t) {
@@ -773,5 +777,54 @@ class TegamiClientTest {
         assertEquals(Map.of("minutes", 60L), a.document("poll"));
         a.setDocument("poll", null);
         assertNull(a.document("poll"));
+    }
+
+    /** A long mail takes longer to send than the store stays open by itself (in 0.5.1 it counted as failed, though it arrived). */
+    @Test
+    void lockingDoesNotStopAMailOnItsWay() throws Exception {
+        a = client("a", ClientConfig.AutoLock.STORE);
+        a.startNode(net.addNode());
+        Files.copy(tmp.resolve("a/node/destination.txt"), tmp.resolve("nodes.txt"));
+        b = client("b");
+        b.startNode(net.addNode());
+        assertTrue(s.runUntil(() -> a.status().peers() > 0 && b.status().peers() > 0, 600_000));
+        a.setup(utf8("correct horse"));
+        b.setup(utf8("battery staple"));
+        a.setAutoLockMinutes(0);
+        b.setAutoLockMinutes(0);
+        String alice = a.createIdentity("Alice").address().toString();
+        String bob = b.createIdentity("Bob").address().toString();
+        assertTrue(s.runUntil(() -> a.identity(alice).published() > 0 && b.identity(bob).published() > 0, 3_600_000));
+        int arrived = 0;
+        // before the recipient's key bundle is there, in the middle, and unlocked again before it is done
+        for (int[] times : new int[][] {{0, 3_600_000}, {20_000, 3_600_000}, {20_000, 1_000}}) {
+            String id = a.send(alice, bob, "手紙", "こんにちは", List.of(new Mime.Attachment("x.bin", null, random(40_000))), true);
+            s.advance(times[0]);
+            assertEquals(SentMail.State.SENDING, a.sent(id).state());
+            a.lock();
+            refused(Reason.LOCKED, () -> a.sent(id));
+            s.advance(times[1]);
+            a.unlock(utf8("correct horse"));
+            assertEquals(times[1] > 60_000 ? SentMail.State.SENT : SentMail.State.SENDING, a.sent().get(0).state(), () -> error(a, id));
+            if (times[1] < 60_000) {
+                refused(Reason.BUSY, () -> a.retry(id));
+            }
+            assertTrue(s.runUntil(() -> state(a, id) == SentMail.State.SENT, 3_600_000), () -> error(a, id));
+            s.advance(60_000);
+            assertFalse(a.sending());
+            fetch(s, b);
+            assertEquals(++arrived, b.messages(bob).size(), "once");
+        }
+        assertEquals(alice, a.identities().get(0).address().toString(), "the keys and the state are as they were");
+        String back = b.send(bob, alice, "Re", "x", List.of(), true);
+        assertTrue(s.runUntil(() -> state(b, back) == SentMail.State.SENT, 3_600_000));
+        fetch(s, a);
+        assertEquals(1, a.messages(alice).size());
+    }
+
+    private static byte[] random(int n) {
+        byte[] b = new byte[n];
+        R.nextBytes(b);
+        return b;
     }
 }

@@ -33,6 +33,7 @@ import java.util.Base64;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -156,6 +157,8 @@ public final class TegamiClient implements AutoCloseable {
     private boolean checkIncomplete;
     /** Sent mail of which copies are being sent or wait for it, by ID. */
     private final Map<String, Outgoing> outgoing = new HashMap<>();
+    /** Copies that were being sent when the store was locked, by the ID of the mail; see {@link #lock}. */
+    private final Map<String, Unattended> unattended = new HashMap<>();
     private volatile RelayMode relayMode = RelayMode.AUTO;
     private volatile boolean confirmDelivery;
     /** What {@link #unwanted} goes by; the mail client asks under its own lock, so this is replaced, not changed. */
@@ -587,6 +590,7 @@ public final class TegamiClient implements AutoCloseable {
             if (folders.places() == null) {
                 folders.setPlaces(oldTrash());
             }
+            takeBack();
             applyPrivacySettings();
             mail.setUnwanted(this::unwanted);
             readUnwanted();
@@ -642,8 +646,25 @@ public final class TegamiClient implements AutoCloseable {
         scheduler.schedule(DELIVERY_CHECK_MS, () -> deliveryRound(m));
     }
 
-    /** Closes the store: no mail is fetched until it is opened again, and the key is gone from memory. */
+    /**
+     * Closes the store: no mail is fetched until it is opened again, and the
+     * keys are gone from memory. Copies that are being sent go on, since they
+     * were encrypted at the start and need nothing of the store: a long mail
+     * takes longer than the store stays open by itself. What comes of them is
+     * remembered, without what they say, and recorded when it is open again.
+     */
     public synchronized void lock() {
+        for (Outgoing o : outgoing.values()) {
+            if (o.running > 0) {
+                Unattended u = new Unattended();
+                for (Map<String, Object> r : Folders.recipients(o.rec)) {
+                    if ("sending".equals(r.get("status"))) {
+                        u.running.add((String) r.get("address"));
+                    }
+                }
+                unattended.put(o.id, u);
+            }
+        }
         if (mail != null) {
             mail.close();
             mail = null;
@@ -1741,6 +1762,16 @@ public final class TegamiClient implements AutoCloseable {
         }
     }
 
+    /** What came of a copy: one of the two is {@code null}. */
+    private record Result(MailClient.SendResult sent, Throwable error) {
+    }
+
+    /** The copies of a mail that are sent while the store is locked, by recipient. */
+    private static final class Unattended {
+        final Set<String> running = new HashSet<>();
+        final Map<String, Result> done = new HashMap<>();
+    }
+
     /** A sent mail that is not done with; its fields are used under the client's lock. */
     private static final class Outgoing {
         final String id;
@@ -1852,7 +1883,9 @@ public final class TegamiClient implements AutoCloseable {
     private void resumeOutbox() {
         try {
             for (String id : folders.outbox()) {
-                if (outgoing.containsKey(id)) {
+                Outgoing there = outgoing.get(id);
+                if (there != null) {
+                    pump(there); // taken back before there was a node
                     continue;
                 }
                 Map<String, Object> rec = folders.sent(id);
@@ -1862,12 +1895,7 @@ public final class TegamiClient implements AutoCloseable {
                 }
                 interrupted(rec);
                 scheduleOverdue(rec);
-                Identity from = null;
-                for (Identity i : mail.identities()) {
-                    if (i.address().toString().equals(rec.get("from"))) {
-                        from = i;
-                    }
-                }
+                Identity from = sender(rec);
                 if (from == null && rec.get("from") != null) {
                     for (Map<String, Object> r : Folders.recipients(rec)) {
                         if ("waiting".equals(r.get("status"))) {
@@ -1882,6 +1910,49 @@ public final class TegamiClient implements AutoCloseable {
         } catch (IOException | RuntimeException e) {
             LOG.log(Level.WARNING, "cannot go on with mail that was to be sent", e);
         }
+    }
+
+    /** The identity a recorded mail is from, or {@code null} if it is anonymous or the identity is gone. */
+    private Identity sender(Map<String, Object> rec) {
+        for (Identity i : mail.identities()) {
+            if (i.address().toString().equals(rec.get("from"))) {
+                return i;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Records what came of the copies that were being sent when the store was
+     * locked, and looks after those that still are. Called under this object's
+     * lock, as soon as the store is open: whoever looks at the sent mail
+     * before would find them interrupted.
+     */
+    private void takeBack() {
+        for (Map.Entry<String, Unattended> e : unattended.entrySet()) {
+            Unattended u = e.getValue();
+            try {
+                Map<String, Object> rec = folders.sent(e.getKey());
+                if (rec == null || !(rec.get("message") instanceof String b64)) {
+                    continue; // of another store
+                }
+                Outgoing o = new Outgoing(e.getKey(), folders, rec, sender(rec), Base64.getDecoder().decode(b64));
+                for (Map<String, Object> r : Folders.recipients(rec)) {
+                    Object to = r.get("address");
+                    if (u.done.containsKey(to)) {
+                        finished(o, r, u.done.get(to).sent(), u.done.get(to).error());
+                    } else if (u.running.contains(to)) {
+                        o.running++;
+                    }
+                }
+                scheduleOverdue(rec);
+                outgoing.put(o.id, o);
+                save(o);
+            } catch (IOException | RuntimeException x) {
+                LOG.log(Level.WARNING, "cannot record what became of a mail that was being sent", x);
+            }
+        }
+        unattended.clear();
     }
 
     /** Copies that were being sent when the program stopped: nobody knows whether they arrived. */
@@ -1971,17 +2042,31 @@ public final class TegamiClient implements AutoCloseable {
             } catch (IOException | RuntimeException e) {
                 sending = CompletableFuture.failedFuture(e);
             }
-            sending.whenComplete((v, e) -> {
-                synchronized (this) {
-                    if (outgoing.get(o.id) != o) {
-                        return; // locked meanwhile; the record stays "sending", which is put right later
-                    }
-                    o.running--;
-                    finished(o, r, v, e);
-                    save(o);
-                    pump(o);
-                }
-            });
+            // not o itself: it has the text of the mail, which must not stay in memory when the store is locked
+            String id = o.id;
+            String to = (String) r.get("address");
+            sending.whenComplete((v, e) -> done(id, to, v, e));
+        }
+    }
+
+    /** A copy was sent, or could not be. */
+    private synchronized void done(String id, String to, MailClient.SendResult v, Throwable e) {
+        Outgoing o = outgoing.get(id);
+        if (o == null) {
+            Unattended u = unattended.get(id); // null if its record was deleted, or the program is stopping
+            if (u != null && u.running.remove(to)) {
+                u.done.put(to, new Result(v, e));
+            }
+            return;
+        }
+        for (Map<String, Object> r : Folders.recipients(o.rec)) {
+            if (to.equals(r.get("address")) && "sending".equals(r.get("status"))) {
+                o.running--;
+                finished(o, r, v, e);
+                save(o);
+                pump(o);
+                return;
+            }
         }
     }
 

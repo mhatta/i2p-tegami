@@ -131,7 +131,7 @@
   "settings.keep-sent-off": "これから送るメールは、あて先、件名、日時だけを残します。",
   "settings.keep-sent-forgot": "送ったメールは、あて先、件名、日時だけを残します。これまでのメールの内容も消しました。",
   "settings.autolock": "使わないとき、自動でロックするまでの時間",
-  "settings.autolock-text": "ロック中はメールを取りに行きません。メールは保管ノードに 100 日間残ります。IMAP でログインしているメールソフトがあるあいだは、使用中とみなします。",
+  "settings.autolock-text": "ロック中はメールを取りに行きません。メールは保管ノードに 100 日間残ります。送信中のメールは、そのまま送り続けます。IMAP でログインしているメールソフトがあるあいだは、使用中とみなします。",
   "settings.never": "ロックしない",
   "settings.minutes_other": "{n}分",
   "settings.hours_other": "{n}時間",
