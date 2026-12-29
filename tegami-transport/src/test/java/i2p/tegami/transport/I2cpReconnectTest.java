@@ -40,9 +40,11 @@ import java.util.function.BooleanSupplier;
 import net.i2p.data.Hash;
 import net.i2p.data.Lease;
 import net.i2p.data.TunnelId;
+import net.i2p.data.i2cp.BandwidthLimitsMessage;
 import net.i2p.data.i2cp.CreateLeaseSet2Message;
 import net.i2p.data.i2cp.CreateSessionMessage;
 import net.i2p.data.i2cp.DisconnectMessage;
+import net.i2p.data.i2cp.GetBandwidthLimitsMessage;
 import net.i2p.data.i2cp.GetDateMessage;
 import net.i2p.data.i2cp.I2CPMessage;
 import net.i2p.data.i2cp.I2CPMessageException;
@@ -70,6 +72,12 @@ class I2cpReconnectTest {
         private final Thread acceptor;
         private volatile Socket client;
         final AtomicInteger sessions = new AtomicInteger();
+        /** How often it was asked for its limits. */
+        final AtomicInteger asked = new AtomicInteger();
+        /** Takes everything and answers nothing, as a process that was stopped. */
+        volatile boolean frozen;
+        /** Does not know the question for the limits. */
+        volatile boolean old;
 
         Router(int port) throws IOException {
             server.setReuseAddress(true);
@@ -114,7 +122,15 @@ class I2cpReconnectTest {
             in.read(); // the protocol byte
             while (true) {
                 I2CPMessage m = I2CPMessageHandler.readMessage(in);
-                if (m instanceof GetDateMessage) {
+                if (frozen) {
+                    continue;
+                }
+                if (m instanceof GetBandwidthLimitsMessage) {
+                    asked.incrementAndGet();
+                    if (!old) {
+                        new BandwidthLimitsMessage(100, 100).writeMessage(out);
+                    }
+                } else if (m instanceof GetDateMessage) {
                     new SetDateMessage("0.9.70").writeMessage(out);
                 } else if (m instanceof CreateSessionMessage) {
                     SessionId id = new SessionId(7);
@@ -239,6 +255,42 @@ class I2cpReconnectTest {
             try (Router next = new Router(port)) {
                 await(() -> t.connection() == Connection.UP);
                 assertEquals(1, next.sessions.get());
+            }
+        }
+    }
+
+    /** The connection stays open, but nobody is there: Android had frozen the router, say. */
+    @Test
+    void afterARouterThatFroze() throws Exception {
+        try (Router router = new Router(0);
+                I2cpTransport t = I2cpTransport.open(new I2cpConfig("127.0.0.1", router.port(), Map.of()),
+                        tmp.resolve("node.key"))) {
+            await(() -> router.asked.get() == 1);
+            t.setSilence(500);
+            await(() -> router.asked.get() >= 5);
+            assertEquals(Connection.UP, t.connection(), "nothing to do, but it answers");
+            router.frozen = true;
+            await(() -> t.connection() != Connection.UP);
+            assertNotNull(t.connectionProblem());
+            assertThrows(TransportException.class, () -> t.send(t.localDestination(), new byte[1]));
+            router.frozen = false;
+            await(() -> t.connection() == Connection.UP);
+            assertEquals(2, router.sessions.get());
+            t.send(t.localDestination(), new byte[1]);
+        }
+    }
+
+    @Test
+    void aRouterThatDoesNotKnowTheQuestionIsNotGivenUp() throws Exception {
+        try (Router router = new Router(0)) {
+            router.old = true;
+            try (I2cpTransport t = I2cpTransport.open(new I2cpConfig("127.0.0.1", router.port(), Map.of()),
+                    tmp.resolve("node.key"))) {
+                t.setSilence(100);
+                await(() -> router.asked.get() == 1);
+                Thread.sleep(8_000);
+                assertEquals(1, router.asked.get());
+                assertEquals(Connection.UP, t.connection());
             }
         }
     }

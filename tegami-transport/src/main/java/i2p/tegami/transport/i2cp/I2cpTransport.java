@@ -70,7 +70,8 @@ import i2p.tegami.transport.TransportException;
  * When the router goes away, the session is replaced by a new one for the same
  * destination as soon as there is a router again. The I2P library does so only
  * if the connection breaks, with waits of up to 5 minutes, and never if the
- * router said goodbye, so it is kept from trying.
+ * router said goodbye, so it is kept from trying. A router that is silent for
+ * a while is asked whether it is there, and counts as gone if it is not.
  */
 public final class I2cpTransport implements Transport {
     private static final Logger LOG = Logger.getLogger(I2cpTransport.class.getName());
@@ -89,6 +90,16 @@ public final class I2cpTransport implements Transport {
     private static final long FIRST_RETRY_MS = 10_000;
     /** Between the attempts after that. */
     private static final long RETRY_MS = 60_000;
+    /**
+     * How long the router may say nothing before it is asked whether it is
+     * still there. One that hangs, or that Android has frozen, keeps the
+     * connection open, and everything sent to it is lost without an error.
+     */
+    private static final long SILENCE_MS = 60_000;
+    /** How often it is asked before it is given up. */
+    private static final int ASK_TIMES = 3;
+    /** The library waits 5 seconds for the answer and does not tell whether it came: an answer takes less. */
+    private static final long NO_ANSWER_MS = 4_500;
     /** How long {@link #close()} waits for the thread that connects again. */
     private static final long JOIN_MS = 5_000;
 
@@ -119,6 +130,10 @@ public final class I2cpTransport implements Transport {
     private String problem;
     private boolean retryNow;
     private Thread reconnecter;
+    private Thread watcher;
+    private volatile long silence = SILENCE_MS;
+    /** When something last came from the router, in the time of {@link System#nanoTime}, which stands still while a phone sleeps. */
+    private volatile long heard;
 
     private I2cpTransport(I2PClient client, Path keyFile, I2cpConfig config) throws IOException, I2PSessionException {
         this.context = I2PAppContext.getGlobalContext();
@@ -204,6 +219,8 @@ public final class I2cpTransport implements Transport {
             connection = Connection.UP;
             if (session.isClosed()) {
                 lost(session); // the listener was called before this
+            } else {
+                watch(session);
             }
         }
     }
@@ -246,6 +263,81 @@ public final class I2cpTransport implements Transport {
         reconnecter = new Thread(this::reconnect, "Tegami reconnect");
         reconnecter.setDaemon(true);
         reconnecter.start();
+    }
+
+    /** Sets how long the router may say nothing before it is asked whether it is there; for tests. */
+    public synchronized void setSilence(long millis) {
+        silence = millis;
+        notifyAll();
+    }
+
+    /** Looks after a session that is up; called with this object's lock. */
+    private void watch(I2PSession s) {
+        heard = System.nanoTime();
+        watcher = new Thread(() -> watchOver(s), "Tegami router watch");
+        watcher.setDaemon(true);
+        watcher.start();
+    }
+
+    private boolean watched(I2PSession s) {
+        return !closing && s == session && connection == Connection.UP;
+    }
+
+    private void watchOver(I2PSession s) {
+        if (!answers(s)) {
+            // a router that does not know the question cannot be judged by it
+            LOG.log(Level.FINE, "the router did not say its limits; it is not watched");
+            return;
+        }
+        int unanswered = 0;
+        while (true) {
+            synchronized (this) {
+                try {
+                    while (watched(s)) {
+                        long left = silence - (System.nanoTime() - heard) / 1_000_000;
+                        if (left <= 0) {
+                            break;
+                        }
+                        unanswered = 0;
+                        wait(left);
+                    }
+                } catch (InterruptedException e) {
+                    return; // only close() would
+                }
+                if (!watched(s)) {
+                    return;
+                }
+            }
+            if (answers(s)) {
+                heard = System.nanoTime();
+                continue;
+            }
+            if (Thread.currentThread().isInterrupted() || ++unanswered < ASK_TIMES) {
+                continue;
+            }
+            LOG.log(Level.WARNING, "the I2P router does not answer any more");
+            lost(s);
+            destroy(s);
+            return;
+        }
+    }
+
+    /** Whether the router answers a question that costs it nothing. */
+    private static boolean answers(I2PSession s) {
+        long start = System.nanoTime();
+        try {
+            s.bandwidthLimits();
+        } catch (I2PSessionException | RuntimeException e) {
+            LOG.log(Level.FINE, "cannot ask the router", e);
+            // not at once again: what is wrong may pass
+            try {
+                Thread.sleep(Math.max(0, NO_ANSWER_MS - (System.nanoTime() - start) / 1_000_000));
+            } catch (InterruptedException x) {
+                Thread.currentThread().interrupt();
+            }
+            return false;
+        }
+        return (System.nanoTime() - start) / 1_000_000 < NO_ANSWER_MS;
     }
 
     private void reconnect() {
@@ -298,6 +390,7 @@ public final class I2cpTransport implements Transport {
                 if (!closing && !s.isClosed()) {
                     connection = Connection.UP;
                     problem = null;
+                    watch(s);
                     return true;
                 }
             }
@@ -420,19 +513,26 @@ public final class I2cpTransport implements Transport {
     public void close() {
         I2PSession s;
         Thread r;
+        Thread w;
         synchronized (this) {
             closing = true;
             connection = Connection.DOWN;
             s = session;
             r = reconnecter;
+            w = watcher;
             notifyAll();
         }
+        if (w != null) {
+            w.interrupt();
+        }
         destroy(s);
-        if (r != null && r != Thread.currentThread()) {
-            try {
-                r.join(JOIN_MS);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
+        for (Thread t : new Thread[] {r, w}) {
+            if (t != null && t != Thread.currentThread()) {
+                try {
+                    t.join(JOIN_MS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
             }
         }
         if (attempted) {
@@ -443,6 +543,7 @@ public final class I2cpTransport implements Transport {
     private final class Listener implements I2PSessionMuxedListener {
         @Override
         public void messageAvailable(I2PSession s, int msgId, long size, int proto, int fromPort, int toPort) {
+            heard = System.nanoTime();
             if (proto != I2PSession.PROTO_DATAGRAM2) {
                 return;
             }
