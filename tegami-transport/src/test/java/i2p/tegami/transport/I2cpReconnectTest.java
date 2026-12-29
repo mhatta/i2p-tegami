@@ -125,35 +125,41 @@ class I2cpReconnectTest {
                 if (frozen) {
                     continue;
                 }
-                if (m instanceof GetBandwidthLimitsMessage) {
-                    asked.incrementAndGet();
-                    if (!old) {
-                        new BandwidthLimitsMessage(100, 100).writeMessage(out);
-                    }
-                } else if (m instanceof GetDateMessage) {
-                    new SetDateMessage("0.9.70").writeMessage(out);
-                } else if (m instanceof CreateSessionMessage) {
-                    SessionId id = new SessionId(7);
-                    SessionStatusMessage created = new SessionStatusMessage();
-                    created.setSessionId(id);
-                    created.setStatus(SessionStatusMessage.STATUS_CREATED);
-                    created.writeMessage(out);
-                    Lease l = new Lease();
-                    l.setGateway(new Hash(new byte[32]));
-                    l.setTunnelId(new TunnelId(5));
-                    l.setEndDate(System.currentTimeMillis() + 600_000);
-                    RequestVariableLeaseSetMessage r = new RequestVariableLeaseSetMessage();
-                    r.setSessionId(id);
-                    r.addEndpoint(l);
-                    r.writeMessage(out);
-                } else if (m instanceof CreateLeaseSet2Message) {
-                    sessions.incrementAndGet();
+                synchronized (this) { // not in the middle of a goodbye
+                    answer(m, out);
+                    out.flush();
                 }
-                out.flush();
             }
         }
 
-        void sayGoodbye() throws IOException, I2CPMessageException {
+        private void answer(I2CPMessage m, OutputStream out) throws Exception {
+            if (m instanceof GetBandwidthLimitsMessage) {
+                asked.incrementAndGet();
+                if (!old) {
+                    new BandwidthLimitsMessage(100, 100).writeMessage(out);
+                }
+            } else if (m instanceof GetDateMessage) {
+                new SetDateMessage("0.9.70").writeMessage(out);
+            } else if (m instanceof CreateSessionMessage) {
+                SessionId id = new SessionId(7);
+                SessionStatusMessage created = new SessionStatusMessage();
+                created.setSessionId(id);
+                created.setStatus(SessionStatusMessage.STATUS_CREATED);
+                created.writeMessage(out);
+                Lease l = new Lease();
+                l.setGateway(new Hash(new byte[32]));
+                l.setTunnelId(new TunnelId(5));
+                l.setEndDate(System.currentTimeMillis() + 600_000);
+                RequestVariableLeaseSetMessage r = new RequestVariableLeaseSetMessage();
+                r.setSessionId(id);
+                r.addEndpoint(l);
+                r.writeMessage(out);
+            } else if (m instanceof CreateLeaseSet2Message) {
+                sessions.incrementAndGet();
+            }
+        }
+
+        synchronized void sayGoodbye() throws IOException, I2CPMessageException {
             DisconnectMessage d = new DisconnectMessage();
             d.setReason("Router shutdown");
             d.writeMessage(client.getOutputStream());
