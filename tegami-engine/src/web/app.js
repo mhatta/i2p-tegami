@@ -169,6 +169,8 @@ function wipe() {
   $('mp-new').hidden = true;
   $('notice').hidden = true;
   $('new-addresses').hidden = true;
+  $('reserve-hint').hidden = true;
+  clearReserve();
   for (const d of document.querySelectorAll('dialog[open]')) d.close();
 }
 
@@ -245,6 +247,7 @@ async function openApp() {
   await loadIdentities();
   await loadContacts();
   await showNewAddresses();
+  await showReserveHint();
   await loadDrafts();
   if (unsaved()) { // it was locked while this was being written
     $('c-from').value = state.draft.from;
@@ -308,7 +311,83 @@ function renderIdentities() {
       } }, t('identities.publish')),
       el('button', { class: 'quiet', onclick: () => renameIdentity(i) }, t('identities.rename')),
       el('button', { class: 'danger', onclick: () => deleteIdentity(i) }, t('delete'))),
-    unwantedOf(i))));
+    reserveOf(i), unwantedOf(i))));
+}
+
+/** The reserve key of an identity: whether the user has a copy, and whether it is still here. */
+function reserveOf(i) {
+  const r = i.reserve;
+  return el('p', { class: 'reserve' },
+    el('span', { class: 'muted' }, r.copied ? t(r.here ? 'reserve.copied' : 'reserve.only-copy', { when: when(r.copied) })
+      : t('reserve.none')), ' ',
+    r.here ? el('button', { class: 'quiet', onclick: () => showReserve(i) }, t('reserve.show')) : null, ' ',
+    el('button', { class: 'quiet', onclick: () => reserveDialog(i) }, t('reserve.check-copy')));
+}
+
+async function showReserve(i) {
+  if (!confirm(t('reserve.ask'))) return;
+  const password = await askPassword(t('reserve.password', { name: i.name }));
+  if (password === null) return;
+  try {
+    reserveDialog(i, await api('POST', '/identities/reserve', { identity: i.address, password }));
+  } catch (e) {
+    notice(e.message);
+  }
+}
+
+/** Shows a copy, if there is one to show, and reads what the user has written down. */
+function reserveDialog(i, copy) {
+  const d = $('reserve-dialog');
+  $('rk-name').textContent = t('reserve.title', { name: i.name });
+  $('rk-show').hidden = !copy;
+  if (copy) {
+    $('rk-qr').replaceChildren(qrImage(copy.rows, t('reserve.qr')));
+    $('rk-copy').textContent = copy.copy;
+    $('rk-address').textContent = i.mailAddress;
+  }
+  $('rk-typed').value = '';
+  $('rk-result').textContent = '';
+  $('rk-forget').hidden = true;
+  const check = async (forget) => {
+    try {
+      const now = await api('POST', '/identities/reserve/check', { identity: i.address, copy: $('rk-typed').value, forget });
+      $('rk-result').className = '';
+      $('rk-result').textContent = t(forget ? 'reserve.forgotten' : 'reserve.right');
+      $('rk-forget').hidden = !now.reserve.here;
+      if (forget) $('rk-show').hidden = true;
+    } catch (e) {
+      $('rk-result').className = 'error';
+      $('rk-result').textContent = e.message;
+      $('rk-forget').hidden = true;
+    }
+  };
+  $('rk-typed').oninput = () => { $('rk-forget').hidden = true; $('rk-result').textContent = ''; };
+  $('rk-form').onsubmit = (e) => { e.preventDefault(); check(false); };
+  $('rk-forget').onclick = () => { if (confirm(t('reserve.forget-ask'))) check(true); };
+  $('rk-print').onclick = () => {
+    document.body.classList.add('copy-only');
+    window.print();
+    document.body.classList.remove('copy-only');
+  };
+  $('rk-close').onclick = () => d.close();
+  d.onclose = async () => {
+    clearReserve();
+    if (!$('v-identities').hidden) {
+      await loadIdentities();
+      renderIdentities();
+    }
+  };
+  d.showModal();
+}
+
+function clearReserve() {
+  $('rk-qr').replaceChildren();
+  for (const x of ['rk-copy', 'rk-address', 'rk-name', 'rk-result']) $(x).textContent = '';
+  $('rk-typed').value = '';
+}
+
+async function showReserveHint() {
+  $('reserve-hint').hidden = !(await api('GET', '/identities/reserve/hint')).show;
 }
 
 /** What strangers have to do to write to an identity. */
@@ -347,21 +426,25 @@ async function showQr(i) {
     notice(e.message);
     return;
   }
+  $('qr').replaceChildren(qrImage(rows, t('qr.label', { address: i.mailAddress })));
+  $('qr-name').textContent = i.name;
+  $('qr-address').textContent = i.mailAddress;
+  $('qr-dialog').showModal();
+}
+
+function qrImage(rows, label) {
   const ns = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(ns, 'svg');
   svg.setAttribute('viewBox', '0 0 ' + rows.length + ' ' + rows.length);
   svg.setAttribute('shape-rendering', 'crispEdges');
   svg.setAttribute('role', 'img');
-  svg.setAttribute('aria-label', t('qr.label', { address: i.mailAddress }));
+  svg.setAttribute('aria-label', label);
   const path = document.createElementNS(ns, 'path');
   path.setAttribute('fill', '#2b2622');
   path.setAttribute('d', rows.map((r, y) => [...r].map((c, x) => (c === '1' ? 'M' + x + ' ' + y + 'h1v1h-1z' : ''))
     .join('')).join(''));
   svg.append(path);
-  $('qr').replaceChildren(svg);
-  $('qr-name').textContent = i.name;
-  $('qr-address').textContent = i.mailAddress;
-  $('qr-dialog').showModal();
+  return svg;
 }
 
 async function renameIdentity(i) {
@@ -557,7 +640,8 @@ async function openMessage(id) {
   $('m-from').textContent = m.signer
     ? t('named', { name: nameOf(m.signer) || t('mail.not-in-contacts'), address: m.signer })
       + (m.oldSigner ? '  ' + t('mail.old-address') : '')
-    : t('mail.not-signed');
+    : m.unproven ? t('mail.unproven-' + m.unproven.why, { address: m.unproven.address, name: nameOf(m.unproven.address) || t('mail.not-in-contacts') })
+      : t('mail.not-signed');
   $('m-signer-label').textContent = t('mail.from-header');
   $('m-signer').textContent = (m.from || '—') + (m.signer && m.from && !headerMatches(m.from, m.signer)
     ? '  ' + t('mail.header-differs') : '');
@@ -1241,6 +1325,11 @@ function wire() {
     await api('POST', '/identities/new/seen');
     $('new-addresses').hidden = true;
   });
+  $('reserve-hint-ok').addEventListener('click', async () => {
+    await api('POST', '/identities/reserve/hint/seen');
+    $('reserve-hint').hidden = true;
+  });
+  $('reserve-hint-go').addEventListener('click', () => document.querySelector('.side a[data-view=identities]').click());
   $('c-close').addEventListener('click', () => showInbox());
   $('c-discard').addEventListener('click', discardDraft);
   $('compose-form').addEventListener('input', draftChanged);

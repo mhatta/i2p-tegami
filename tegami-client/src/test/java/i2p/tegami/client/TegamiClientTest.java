@@ -691,6 +691,41 @@ class TegamiClientTest {
     }
 
     @Test
+    void theReserveKeyIsKeptOnPaper() throws Exception {
+        a = client("a");
+        a.setup(utf8("correct horse"));
+        a.setAutoLockMinutes(0);
+        String alice = a.createIdentity("Alice").address().toString();
+        assertFalse(a.reserveHint(), "not on the first day");
+        s.advance(TegamiClient.RESERVE_HINT_AFTER_MS);
+        assertTrue(a.reserveHint());
+        refused(Reason.WRONG_PASSWORD, () -> a.reserveCopy(alice, utf8("something else")));
+        String copy = a.reserveCopy(alice, utf8("correct horse")).toString();
+        assertTrue(a.reserveHint(), "shown is not written down");
+        refused(Reason.BAD_COPY, () -> a.checkReserveCopy(alice, copy.substring(1), false));
+        a.checkReserveCopy(alice, copy, false);
+        assertFalse(a.reserveHint());
+
+        a.lockScreen();
+        refused(Reason.LOCKED, () -> a.reserveCopy(alice, utf8("correct horse")));
+        refused(Reason.LOCKED, () -> a.checkReserveCopy(alice, copy, true));
+        a.unlock(utf8("correct horse"));
+        assertTrue(a.identity(alice).hasReserveKey());
+        a.checkReserveCopy(alice, copy, true);
+        a.lock();
+        a.unlock(utf8("correct horse"));
+        assertFalse(a.identity(alice).hasReserveKey(), "erased from the store too");
+        assertEquals(alice, a.identity(alice).address().toString());
+        refused(Reason.NO_RESERVE_KEY, () -> a.reserveCopy(alice, utf8("correct horse")));
+
+        a.createIdentity("Second");
+        s.advance(TegamiClient.RESERVE_HINT_AFTER_MS);
+        assertTrue(a.reserveHint());
+        a.reserveHintSeen();
+        assertFalse(a.reserveHint());
+    }
+
+    @Test
     void aStoreWithoutAPassword() throws Exception {
         a = client("a");
         refused(Reason.NOT_SET_UP, () -> a.unlockWithKey(() -> new byte[32]));

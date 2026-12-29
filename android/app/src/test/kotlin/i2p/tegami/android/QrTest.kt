@@ -23,6 +23,7 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Color
 import i2p.tegami.android.ui.qrCode
+import i2p.tegami.crypto.ReserveCopy
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -77,6 +78,15 @@ class QrTest {
         for (t in listOf("", "https://example.org/", "$address@example.org", address.dropLast(1) + "a", "tg1")) {
             assertEquals(t, null, Qr.address(t))
         }
+    }
+
+    @Test
+    fun aCopyOfAReserveKeyIsNoAddress() {
+        val copy = ReserveCopy(ByteArray(32) { 7 }, ByteArray(32) { 9 }).toString()
+        assertEquals(null, Qr.address(copy))
+        assertEquals(true, Qr.isCopy(copy))
+        assertEquals(false, Qr.isCopy(address))
+        assertEquals(copy, Qr.read(page(copy, 6, 1280, 720, 1280, 40, 210), 1280, 1280, 720))
     }
 
     /** An address of 0.3.0 is taken, so that whatever gets it can say what is wrong with it. */

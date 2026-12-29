@@ -47,6 +47,14 @@ public final class ClientException extends RuntimeException {
         BAD_ADDRESS,
         /** An address of the form that was used until 0.3.0; nothing can be sent to it. */
         OLD_ADDRESS,
+        /** The copy of a reserve key was given as an address: a secret, which must not go to anybody. */
+        COPY_IS_SECRET,
+        /** What was typed is no copy of a reserve key, or it is mistyped. */
+        BAD_COPY,
+        /** It is the copy of the reserve key of another address. */
+        OTHER_COPY,
+        /** The reserve key is not on this device any more, only in the copy. */
+        NO_RESERVE_KEY,
         /** {@link ClientException#detail} is how many there may be. */
         TOO_MANY_RECIPIENTS,
         /** Anonymous mail cannot be signed. */

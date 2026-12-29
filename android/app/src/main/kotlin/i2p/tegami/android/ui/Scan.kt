@@ -85,7 +85,24 @@ import kotlinx.coroutines.withContext
 
 /** Reads the address of someone from the QR code on their screen, or from a picture of it. */
 @Composable
-fun ScanScreen(model: MainViewModel) {
+fun ScanScreen(model: MainViewModel) = Scanner(model, R.string.scan, R.string.scan_text, pictures = true) { text ->
+    val address = Qr.address(text)
+    when {
+        Qr.isCopy(text) -> R.string.error_copy_secret
+        address == null -> R.string.error_address
+        else -> null.also { model.scanned(address) }
+    }
+}
+
+/** Reads the copy of a reserve key from paper; not from a picture, for there should be none. */
+@Composable
+fun ScanCopyScreen(model: MainViewModel) = Scanner(model, R.string.reserve_scan, R.string.reserve_scan_text, pictures = false) { text ->
+    if (Qr.isCopy(text)) null.also { model.scannedCopy(text) } else R.string.error_copy_bad
+}
+
+/** @param take what is done with the text of a code; returns what is wrong with it */
+@Composable
+private fun Scanner(model: MainViewModel, title: Int, note: Int, pictures: Boolean, take: (String) -> Int?) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var allowed by remember { mutableStateOf(mayUseCamera(context)) }
@@ -107,8 +124,7 @@ fun ScanScreen(model: MainViewModel) {
         }
     }
     fun found(text: String) {
-        val address = Qr.address(text)
-        if (address == null) wrong = R.string.error_address else model.scanned(address)
+        wrong = take(text)
     }
     val pick = rememberLauncherForActivityResult(OpenDocument()) { uri ->
         if (uri != null) {
@@ -118,14 +134,14 @@ fun ScanScreen(model: MainViewModel) {
             }
         }
     }
-    Scaffold(topBar = { BackBar(stringResource(R.string.scan), { model.back() }) }) { padding ->
+    Scaffold(topBar = { BackBar(stringResource(title), { model.back() }) }) { padding ->
         Column(
             Modifier.padding(padding).fillMaxSize().padding(horizontal = 20.dp, vertical = 8.dp),
             Arrangement.spacedBy(16.dp),
             Alignment.CenterHorizontally,
         ) {
             if (allowed) {
-                Text(stringResource(R.string.scan_text))
+                Text(stringResource(note))
                 Camera(Modifier.weight(1f).fillMaxWidth(), ::found) { wrong = R.string.scan_no_camera }
             } else {
                 Text(stringResource(R.string.scan_allow_text))
@@ -145,8 +161,10 @@ fun ScanScreen(model: MainViewModel) {
                     color = MaterialTheme.colorScheme.error,
                 )
             }
-            OutlinedButton({ wrong = null; pick.launch(arrayOf("image/*")) }, Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.scan_picture))
+            if (pictures) {
+                OutlinedButton({ wrong = null; pick.launch(arrayOf("image/*")) }, Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.scan_picture))
+                }
             }
         }
     }

@@ -124,6 +124,7 @@ fun AddressScreen(model: MainViewModel) {
                 ) { Text(stringResource(R.string.share)) }
             }
             Quiet(stringResource(R.string.address_text), Modifier.fillMaxWidth())
+            TextButton({ model.openReserve() }, Modifier.fillMaxWidth()) { Text(stringResource(R.string.reserve)) }
             TextButton({ model.go(Place.Unwanted) }, Modifier.fillMaxWidth()) { Text(stringResource(R.string.unwanted)) }
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
                 TextButton({ model.go(Place.RenameAddress) }, Modifier.weight(1f)) {
@@ -182,7 +183,7 @@ fun DeleteAddressScreen(model: MainViewModel, s: Status) {
 internal fun qrCode(text: String): ByteMatrix = Encoder.encode(text, ErrorCorrectionLevel.M).matrix
 
 @Composable
-private fun QrCode(text: String, description: String) {
+internal fun QrCode(text: String, description: String) {
     val m = remember(text) { qrCode(text) }
     Canvas(
         Modifier.fillMaxWidth().aspectRatio(1f).semantics {

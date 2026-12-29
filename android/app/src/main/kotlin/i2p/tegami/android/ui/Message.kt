@@ -68,6 +68,7 @@ import i2p.tegami.android.shortAddress
 import i2p.tegami.client.ContactEntry
 import i2p.tegami.client.Mime
 import i2p.tegami.client.Recipients
+import i2p.tegami.core.HeaderFilter
 
 @Composable
 fun MessageScreen(model: MainViewModel) {
@@ -201,7 +202,14 @@ private fun Content(model: MainViewModel, open: OpenMail, snackbar: SnackbarHost
     }
     when (val s = m.sender) {
         is Sender.Known -> {}
-        Sender.Anonymous -> Quiet(stringResource(R.string.anonymous_text))
+        Sender.Anonymous -> {
+            val u = open.unproven
+            if (u == null) {
+                Quiet(stringResource(R.string.anonymous_text))
+            } else {
+                Unproven(u, model.names(listOf(u.claimed().toString()))[u.claimed().toString()])
+            }
+        }
         is Sender.Unknown -> {
             val claims = s.claims
             if (claims != null && s.posesAs) {
@@ -246,6 +254,22 @@ private fun Content(model: MainViewModel, open: OpenMail, snackbar: SnackbarHost
             TextButton({ block(signer) }, Modifier.fillMaxWidth(), !model.working) {
                 Text(stringResource(R.string.block), color = MaterialTheme.colorScheme.error)
             }
+        }
+    }
+}
+
+/** A mail that names a sender whose key does not prove it. */
+@Composable
+private fun Unproven(u: HeaderFilter.Unproven, name: String?) {
+    val who = (name ?: stringResource(R.string.unknown_sender)) + " (" + shortAddress(u.claimed().toString()) + ")"
+    val text = when (u.why()) {
+        HeaderFilter.Why.OLD_KEY -> R.string.unproven_old_key
+        HeaderFilter.Why.NO_CERTIFICATE -> R.string.unproven_no_certificate
+    }
+    Surface(color = MaterialTheme.colorScheme.tertiaryContainer, shape = MaterialTheme.shapes.medium) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(stringResource(R.string.unproven_title), fontWeight = FontWeight.Bold)
+            Text(stringResource(text, who), style = MaterialTheme.typography.bodyMedium)
         }
     }
 }

@@ -428,6 +428,47 @@ class EngineTest {
     }
 
     @Test
+    void theReserveKeyIsWrittenDownThroughTheApi() throws Exception {
+        a = engine("a", "");
+        ok(a, "POST", "/setup", null, body("password", "correct horse"));
+        String alice = (String) map(ok(a, "POST", "/identities", null, body("name", "Alice"))).get("address");
+        String work = (String) map(ok(a, "POST", "/identities", null, body("name", "Work"))).get("address");
+        assertEquals(false, map(ok(a, "GET", "/identities/reserve/hint", null, null)).get("show"), "not on the first day");
+
+        assertEquals(403, call(a, "POST", "/identities/reserve", null, body("identity", alice, "password", "wrong one"), true)[0]);
+        Map<String, Object> c = map(ok(a, "POST", "/identities/reserve", null, body("identity", alice, "password", "correct horse")));
+        String copy = (String) c.get("copy");
+        assertTrue(copy.startsWith("tgk1 "), copy.substring(0, 5));
+        assertEquals(45, ((List<?>) c.get("rows")).size(), "version 7, which a phone reads from paper");
+        Map<String, Object> reserve = map(list(ok(a, "GET", "/identities", null, null)).get(0).get("reserve"));
+        assertEquals(true, reserve.get("here"));
+        assertEquals(0L, ((Number) reserve.get("copied")).longValue(), "shown is not written down");
+
+        String wrong = copy.substring(0, copy.length() - 1) + (copy.endsWith("a") ? "b" : "a");
+        for (Map<String, Object> bad : List.of(body("identity", alice, "copy", wrong, "forget", true),
+                body("identity", work, "copy", copy, "forget", true), body("identity", alice, "copy", alice))) {
+            assertEquals(400, call(a, "POST", "/identities/reserve/check", null, bad, true)[0]);
+        }
+        reserve = map(map(ok(a, "POST", "/identities/reserve/check", null,
+                body("identity", alice, "copy", copy.toUpperCase(java.util.Locale.ROOT)))).get("reserve"));
+        assertEquals(true, reserve.get("here"));
+        assertTrue(((Number) reserve.get("copied")).longValue() > 0);
+        reserve = map(map(ok(a, "POST", "/identities/reserve/check", null, body("identity", alice, "copy", copy, "forget", true)))
+                .get("reserve"));
+        assertEquals(false, reserve.get("here"));
+        assertEquals(409, call(a, "POST", "/identities/reserve", null, body("identity", alice, "password", "correct horse"), true)[0]);
+        ok(a, "POST", "/identities/reserve/check", null, body("identity", alice, "copy", copy));
+
+        // a secret typed where an address belongs goes nowhere
+        Object[] r = call(a, "POST", "/blocked", null, body("address", copy.replace(" ", ""), "blocked", true), true);
+        assertEquals(400, r[0]);
+        assertEquals("COPY_IS_SECRET", map(r[1]).get("reason"));
+
+        ok(a, "POST", "/lock", null, null);
+        assertEquals(423, call(a, "POST", "/identities/reserve/check", null, body("identity", alice, "copy", copy), true)[0]);
+    }
+
+    @Test
     void unwantedMailThroughTheApi() throws Exception {
         a = engine("a", "");
         ok(a, "POST", "/setup", null, body("password", "correct horse"));

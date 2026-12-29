@@ -84,6 +84,7 @@ import i2p.tegami.android.Sender
 import i2p.tegami.android.shortAddress
 import i2p.tegami.client.RelayMode
 import i2p.tegami.client.Status
+import i2p.tegami.core.MailClient
 
 @Composable
 fun InboxScreen(model: MainViewModel, s: Status) {
@@ -107,6 +108,9 @@ fun InboxScreen(model: MainViewModel, s: Status) {
         model.search?.let { SearchField(model, it) }
         if (model.addressesChanged) {
             AddressesChanged(model)
+        }
+        if (model.reserveHint && !model.addressesChanged && !model.offerNotices && model.search == null) { // one thing at a time
+            ReserveHint(model)
         }
         if (model.offerNotices) {
             OfferNotices(model)

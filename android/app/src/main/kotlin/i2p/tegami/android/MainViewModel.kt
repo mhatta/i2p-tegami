@@ -39,6 +39,7 @@ import i2p.tegami.client.SentMail
 import i2p.tegami.client.Settings
 import i2p.tegami.client.Status
 import i2p.tegami.client.TegamiClient
+import i2p.tegami.core.HeaderFilter
 import i2p.tegami.core.MailClient
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -67,6 +68,8 @@ data class Mine(
     val oldAddress: String? = null,
     val anonymous: Boolean = true,
     val work: Int = TegamiClient.USUAL_WORK,
+    val reserveHere: Boolean = false,
+    val reserveCopied: Long = 0,
 ) {
     val mailAddress: String get() = "$address@tegami"
 
@@ -82,6 +85,7 @@ data class Mail(val summary: MessageSummary, val sender: Sender)
  *
  * @property to the addresses under To, as the sender wrote them, and [cc] those under Cc
  * @property blind whether they do not name the one it was sent to: then it is a blind copy
+ * @property unproven whom it names as its sender without proof
  */
 class OpenMail(
     val mail: Mail,
@@ -90,8 +94,9 @@ class OpenMail(
     val to: List<String>,
     val cc: List<String>,
     val blind: Boolean,
+    val unproven: HeaderFilter.Unproven? = null,
 ) {
-    fun of(again: Mail) = OpenMail(again, text, attachments, to, cc, blind)
+    fun of(again: Mail) = OpenMail(again, text, attachments, to, cc, blind, unproven)
 }
 
 /** Something to tell the user that went wrong. */
@@ -134,11 +139,22 @@ sealed interface Place {
     data object NewIdentity : Place
     data object RenameAddress : Place
     data object DeleteAddress : Place
+
+    /** The reserve key of an address: writing it down, and checking the copy. */
+    data object Reserve : Place
+    data object ScanCopy : Place
     data object Password : Place
     data object Licences : Place
 
     /** Reading a QR code: the recipient of the draft, or a new contact, whose [name] may be typed already. */
     data class Scan(val forDraft: Boolean, val name: String = "", val kind: SentMail.Kind = SentMail.Kind.TO) : Place
+}
+
+/** @property text the copy of the reserve key as the QR code holds it, null while it is not shown */
+data class Reserve(val text: String? = null, val grouped: String = "", val typed: String = "", val result: Result = Result.NONE) {
+    enum class Result { NONE, RIGHT, FORGOTTEN }
+
+    override fun toString() = "Reserve" // the copy must not get into a log
 }
 
 /** A sent mail and the names of those it went to, as far as they are known, by address. */
@@ -308,6 +324,10 @@ class MainViewModel(
     /** Whether to say that the user's own addresses are new since 0.3.0. */
     var addressesChanged by mutableStateOf(false)
         private set
+
+    /** Whether to say once that the reserve key should be written down. */
+    var reserveHint by mutableStateOf(false)
+        private set
     var working by mutableStateOf(false)
         private set
     var problem by mutableStateOf<Problem?>(null)
@@ -402,6 +422,7 @@ class MainViewModel(
         draft = null
         savedDraft = null
         waitingDraft = null
+        reserve = null
         way = listOf(Place.Inbox)
     }
 
@@ -419,6 +440,7 @@ class MainViewModel(
         val draft: Draft?,
         val offerNotices: Boolean,
         val addressesChanged: Boolean,
+        val reserveHint: Boolean,
     )
 
     private suspend fun reload() {
@@ -427,7 +449,7 @@ class MainViewModel(
             val r = withContext(io) {
                 val ids = client.identities().map {
                     val a = it.address().toString()
-                    Mine(it.name(), a, it.published() > 0, it.oldAddress()?.toString(), client.takesAnonymous(a), it.pow())
+                    Mine(it.name(), a, it.published() > 0, it.oldAddress()?.toString(), client.takesAnonymous(a), it.pow(), it.hasReserveKey(), it.copied())
                 }
                 val address = current.takeIf { c -> ids.any { it.address == c } } ?: ids.firstOrNull()?.address
                 val contacts = client.contacts()
@@ -450,6 +472,7 @@ class MainViewModel(
                     if (identities == null) Draft.of(client.document(DRAFT)) else null, // just opened
                     !host.askedForNotices && !notices.allowed,
                     client.newAddresses().isNotEmpty(),
+                    client.reserveHint(),
                 )
             }
             if (identities == null && r.draft != null && draft == null) {
@@ -465,6 +488,7 @@ class MainViewModel(
             incoming = r.incoming
             offerNotices = r.offerNotices
             addressesChanged = r.addressesChanged
+            reserveHint = r.reserveHint
             r.address?.let { a -> // the address it was to go out from may be deleted
                 draft = draft?.let { d -> if (r.ids.any { it.address == d.from }) d else d.copy(from = a) }
             }
@@ -700,6 +724,56 @@ class MainViewModel(
         }
     }
 
+    /** What the screen of the reserve key shows; nothing of it outlives that screen. */
+    var reserve by mutableStateOf<Reserve?>(null)
+        private set
+
+    fun openReserve() {
+        reserve = Reserve()
+        go(Place.Reserve)
+    }
+
+    fun showReserve(password: String) {
+        val address = current ?: return
+        act {
+            wiping(password) {
+                val c = client.reserveCopy(address, it)
+                try {
+                    reserve = reserve?.copy(text = c.toString(), grouped = c.grouped())
+                } finally {
+                    c.destroy()
+                }
+            }
+        }
+    }
+
+    fun typeCopy(text: String) {
+        problem = null
+        reserve = reserve?.copy(typed = text.take(400), result = Reserve.Result.NONE)
+    }
+
+    /** What the camera read; back on the screen of the reserve key it is checked at once. */
+    fun scannedCopy(text: String) {
+        if (place != Place.ScanCopy) {
+            return // read twice
+        }
+        back()
+        typeCopy(text)
+        checkCopy(false)
+    }
+
+    /** Compares what was typed or scanned; with [forget], the reserve key is erased here if it is right. */
+    fun checkCopy(forget: Boolean) {
+        val address = current ?: return
+        val typed = reserve?.typed ?: return
+        act {
+            client.checkReserveCopy(address, typed, forget)
+            reserve = if (forget) Reserve(result = Reserve.Result.FORGOTTEN) else reserve?.copy(result = Reserve.Result.RIGHT)
+        }
+    }
+
+    fun reserveHintSeen() = act { client.reserveHintSeen() }
+
     fun show(address: String) {
         current = address
         mails = null
@@ -728,6 +802,9 @@ class MainViewModel(
 
     private fun arrived() {
         problem = null
+        if (way.none { it == Place.Reserve }) {
+            reserve = null
+        }
         if (way.none { it is Place.Message }) {
             open = null
         }
@@ -750,12 +827,14 @@ class MainViewModel(
         val mail = (mails.orEmpty() + trash).find { it.summary.id() == id } ?: return
         val address = current ?: return
         act {
-            val p = Mime.parse(client.message(address, id).message())
+            val received = client.message(address, id)
+            val p = Mime.parse(received.message())
+            val unproven = if (received.signer() == null) HeaderFilter.unproven(received.message()) else null
             client.setSeen(address, id, true)
             val to = Mime.addresses(p.to())
             val cc = Mime.addresses(p.cc())
             val mine = currentIdentity
-            open = OpenMail(mail, p.text().orEmpty(), p.attachments(), to, cc, blind = (to + cc).none { mine?.has(it) == true })
+            open = OpenMail(mail, p.text().orEmpty(), p.attachments(), to, cc, blind = (to + cc).none { mine?.has(it) == true }, unproven)
         }
     }
 

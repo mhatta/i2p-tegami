@@ -62,6 +62,7 @@ import i2p.tegami.crypto.Address;
 import i2p.tegami.crypto.Bytes;
 import i2p.tegami.crypto.InvalidAddressException;
 import i2p.tegami.crypto.OldAddressException;
+import i2p.tegami.crypto.ReserveCopy;
 import i2p.tegami.crypto.PrivateFile;
 import i2p.tegami.crypto.store.BackupException;
 import i2p.tegami.crypto.store.MasterKey;
@@ -111,6 +112,9 @@ public final class TegamiClient implements AutoCloseable {
     private static final String BLOCKED = "blocked";
     private static final String NO_ANONYMOUS = "noAnonymous";
     private static final String NEW_ADDRESSES_SEEN = "newAddressesSeen";
+    private static final String RESERVE_HINT_SEEN = "reserveHintSeen";
+    /** An address is this old before the user is told to write down its reserve key: first things first. */
+    static final long RESERVE_HINT_AFTER_MS = 86_400_000L;
     /** The store was given up for its backup: nothing is fetched or sent. */
     private static final String MOVED_AWAY = "movedAway";
     /** The store was restored, and its identities need new encryption keys before anything else. */
@@ -1210,6 +1214,59 @@ public final class TegamiClient implements AutoCloseable {
 
     public void newAddressesSeen() throws IOException {
         folders().setSetting(NEW_ADDRESSES_SEEN, true);
+    }
+
+    /**
+     * The copy of the reserve key of an address, to write down or print
+     * ({@link ReserveCopy#grouped}). Whoever has it can take the address over.
+     *
+     * @param password that of the store; anything if it has none
+     */
+    public ReserveCopy reserveCopy(String address, byte[] password) throws IOException {
+        checkPassword(password);
+        Identity id = identity(address);
+        if (!id.hasReserveKey()) {
+            throw new ClientException(Reason.NO_RESERVE_KEY, "the reserve key is not here any more");
+        }
+        return mail().reserveCopy(id);
+    }
+
+    /**
+     * Checks what the user has typed or scanned from their copy.
+     *
+     * @param forget whether to erase the reserve key from this device then: from now on only the copy can replace the
+     *     signing key, and whoever steals the device cannot
+     * @throws ClientException if it is not a copy, or not of this address; then nothing is erased
+     */
+    public void checkReserveCopy(String address, String copy, boolean forget) {
+        ReserveCopy c;
+        try {
+            c = ReserveCopy.parse(copy);
+        } catch (InvalidAddressException e) {
+            throw new ClientException(Reason.BAD_COPY, e.getMessage());
+        }
+        try {
+            MailClient m = mail();
+            Identity id = identity(address);
+            if (!(forget ? m.forgetReserveKey(id, c) : m.checkReserveCopy(id, c))) {
+                throw new ClientException(Reason.OTHER_COPY, "the copy is of another address");
+            }
+        } finally {
+            c.destroy();
+        }
+    }
+
+    /** Whether to tell the user once that they should write down the reserve key of an address. */
+    public boolean reserveHint() throws IOException {
+        if (Boolean.TRUE.equals(folders().setting(RESERVE_HINT_SEEN, false))) {
+            return false;
+        }
+        long before = scheduler.now() - RESERVE_HINT_AFTER_MS;
+        return identities().stream().anyMatch(i -> i.copied() == 0 && i.hasReserveKey() && i.keys().get(0).from() <= before);
+    }
+
+    public void reserveHintSeen() throws IOException {
+        folders().setSetting(RESERVE_HINT_SEEN, true);
     }
 
     /** Creates an identity; its key bundle is published once the node has peers. */

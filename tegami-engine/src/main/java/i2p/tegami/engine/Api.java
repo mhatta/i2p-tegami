@@ -49,10 +49,12 @@ import i2p.tegami.client.SentMail;
 import i2p.tegami.client.Settings;
 import i2p.tegami.client.Status;
 import i2p.tegami.client.TegamiClient;
+import i2p.tegami.core.HeaderFilter;
 import i2p.tegami.core.MailClient;
 import i2p.tegami.core.Identity;
 import i2p.tegami.core.ReceivedMessage;
 import i2p.tegami.crypto.Address;
+import i2p.tegami.crypto.ReserveCopy;
 
 /**
  * The JSON API under {@code /tegami/api}. Every request except
@@ -68,6 +70,9 @@ import i2p.tegami.crypto.Address;
  * POST /identities/publish {identity}
  * GET  /identities/qr?identity=A       the QR code of its address: a string of 0 and 1 for each row
  * POST /identities/rename {identity, name}   POST /identities/delete {identity, password}
+ * POST /identities/reserve {identity, password}   the copy of its reserve key: {copy, rows}, as text and QR code
+ * POST /identities/reserve/check {identity, copy, forget?}   whether that is a copy; forget: erases the key here
+ * GET  /identities/reserve/hint        {show}   POST /identities/reserve/hint/seen
  * GET  /identities/new                 {name, old, address} of those whose address changed with 0.4.0
  * POST /identities/new/seen            the user knows: that list is empty from now on
  * POST /identities/unwanted {identity, anonymous?, work?}   whether it takes anonymous mail, and the bits
@@ -196,6 +201,20 @@ final class Api {
                 }
                 case "GET /identities/qr" -> result = Map.of("rows", List.of(QrCode.of(
                         client.identity(need(q, "identity")).address() + "@" + Address.MAIL_DOMAIN)));
+                case "POST /identities/reserve" -> {
+                    ReserveCopy c = client.reserveCopy(str(json(body), "identity", true), password(body));
+                    result = Map.of("copy", c.grouped(), "rows", List.of(QrCode.of(c.toString())));
+                }
+                case "POST /identities/reserve/check" -> {
+                    Map<String, Object> j = json(body);
+                    client.checkReserveCopy(str(j, "identity", true), str(j, "copy", true), Boolean.TRUE.equals(j.get("forget")));
+                    result = identity(client.identity(str(j, "identity", true)));
+                }
+                case "GET /identities/reserve/hint" -> result = Map.of("show", client.reserveHint());
+                case "POST /identities/reserve/hint/seen" -> {
+                    client.reserveHintSeen();
+                    result = Map.of("ok", true);
+                }
                 case "GET /identities/new" -> {
                     List<Object> l = new ArrayList<>();
                     for (TegamiClient.NewAddress n : client.newAddresses()) {
@@ -506,10 +525,11 @@ final class Api {
     /** The HTTP status that says what a client's exception does. */
     static int status(ClientException.Reason r) {
         return switch (r) {
-            case PASSWORD_TOO_SHORT, BAD_BACKUP, NEWER_BACKUP, BAD_ID, BAD_ADDRESS, OLD_ADDRESS, TOO_MANY_RECIPIENTS, ANONYMOUS_SIGNED, BAD_SETTING -> 400;
+            case PASSWORD_TOO_SHORT, BAD_BACKUP, NEWER_BACKUP, BAD_ID, BAD_ADDRESS, OLD_ADDRESS, COPY_IS_SECRET,
+                    BAD_COPY, OTHER_COPY, TOO_MANY_RECIPIENTS, ANONYMOUS_SIGNED, BAD_SETTING -> 400;
             case WRONG_PASSWORD -> 403;
             case NO_SUCH_IDENTITY, NO_SUCH_MESSAGE -> 404;
-            case ALREADY_SET_UP, NOT_SET_UP, BUSY, CONTENT_NOT_KEPT, MOVED_AWAY -> 409;
+            case ALREADY_SET_UP, NOT_SET_UP, BUSY, CONTENT_NOT_KEPT, MOVED_AWAY, NO_RESERVE_KEY -> 409;
             case TOO_LARGE, TOO_LARGE_FIRST_MAIL -> 413;
             case LOCKED -> 423;
             case TOO_MANY_ATTEMPTS -> 429;
@@ -689,6 +709,7 @@ final class Api {
         m.put("oldAddress", id.oldAddress() == null ? null : id.oldAddress().toString());
         m.put("anonymous", client.takesAnonymous(id.address().toString()));
         m.put("work", id.pow());
+        m.put("reserve", Map.of("here", id.hasReserveKey(), "copied", id.copied()));
         return m;
     }
 
@@ -698,6 +719,8 @@ final class Api {
         m.put("signer", r.signer() == null ? null : r.signer().toString());
         m.put("oldSigner", r.signer() != null && r.signer().isOld());
         m.put("received", r.received());
+        HeaderFilter.Unproven u = r.signer() != null ? null : HeaderFilter.unproven(r.message());
+        m.put("unproven", u == null ? null : Map.of("why", u.why().name(), "address", u.claimed().toString()));
         return m;
     }
 

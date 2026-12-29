@@ -85,6 +85,11 @@
         <div class="bar"><button id="away-again" class="quiet" data-t="away.again"></button>
           <button id="away-undo" class="quiet" data-t="away.undo"></button></div>
       </div>
+      <div id="reserve-hint" class="notice-box" hidden>
+        <p><strong data-t="reserve.hint-title"></strong> <span data-t="reserve.hint-text"></span></p>
+        <div class="bar"><button id="reserve-hint-go" class="quiet" data-t="reserve.hint-go"></button>
+          <button id="reserve-hint-ok" class="quiet" data-t="reserve.hint-ok"></button></div>
+      </div>
       <div id="new-addresses" class="notice-box" hidden>
         <p><strong data-t="moved.title"></strong> <span data-t="moved.text"></span></p>
         <div id="new-address-list"></div>
@@ -282,6 +287,27 @@
       <p id="qr-address" class="addr"></p>
       <p class="muted" data-t="qr.text"></p>
       <p><button data-t="close"></button></p>
+    </form>
+  </dialog>
+  <dialog id="reserve-dialog">
+    <p><strong id="rk-name"></strong></p>
+    <div id="rk-show" hidden>
+      <div id="rk-qr"></div>
+      <p id="rk-copy" class="copy"></p>
+      <p id="rk-address" class="addr"></p>
+      <p data-t="reserve.secret"></p>
+      <p class="noprint"><button type="button" id="rk-print" class="quiet" data-t="reserve.print"></button></p>
+    </div>
+    <form id="rk-form" class="noprint">
+      <p data-t="reserve.check-text"></p>
+      <textarea id="rk-typed" rows="3" autocomplete="off" autocapitalize="off" spellcheck="false" required
+        data-t-placeholder="reserve.typed"></textarea>
+      <p id="rk-result" role="status"></p>
+      <p>
+        <button type="submit" data-t="reserve.check"></button>
+        <button type="button" id="rk-forget" class="danger" data-t="reserve.forget" hidden></button>
+        <button type="button" id="rk-close" class="quiet" data-t="close"></button>
+      </p>
     </form>
   </dialog>
   <dialog id="pw-dialog">

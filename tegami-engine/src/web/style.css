@@ -114,9 +114,17 @@ dl.kv dd { margin: 0; overflow-wrap: anywhere; font-family: ui-monospace, monosp
 .copy-line code { font-size: 13px; overflow-wrap: anywhere; min-width: 0; user-select: all; }
 code.big { font-size: 18px; letter-spacing: 0.05em; user-select: all; }
 /* dark on white in the dark theme too: not every scanner reads the reverse */
-#qr { background: #fff; padding: 20px; border-radius: 6px; }
-#qr svg { display: block; width: 100%; height: auto; }
-#qr-address { overflow-wrap: anywhere; user-select: all; }
+#qr, #rk-qr { background: #fff; padding: 20px; border-radius: 6px; }
+#qr svg, #rk-qr svg { display: block; width: 100%; height: auto; }
+#qr-address, #rk-address { overflow-wrap: anywhere; user-select: all; }
+#rk-copy { font-family: ui-monospace, monospace; font-size: 1.1em; line-height: 1.7; word-spacing: .4em; }
+#rk-typed { width: 100%; font-family: ui-monospace, monospace; }
+@media print {
+  body.copy-only > :not(#reserve-dialog), body.copy-only .noprint { display: none; }
+  body.copy-only #reserve-dialog { border: 0; color: #000; background: #fff; }
+  body.copy-only #rk-qr { width: 7cm; }
+  body.copy-only #reserve-dialog::backdrop { background: none; }
+}
 .ident-card .bar { flex-wrap: wrap; margin-bottom: 0; }
 .ident-card button { white-space: nowrap; }
 #restore { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 14px; }

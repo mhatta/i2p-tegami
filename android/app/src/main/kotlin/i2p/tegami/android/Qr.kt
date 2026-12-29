@@ -31,6 +31,7 @@ import com.google.zxing.qrcode.QRCodeReader
 import i2p.tegami.crypto.Address
 import i2p.tegami.crypto.InvalidAddressException
 import i2p.tegami.crypto.OldAddressException
+import i2p.tegami.crypto.ReserveCopy
 
 /** Reads QR codes, on the device and from memory: no picture is kept. */
 object Qr {
@@ -51,6 +52,14 @@ object Qr {
         QRCodeReader().decode(BinaryBitmap(HybridBinarizer(s)), mapOf(DecodeHintType.TRY_HARDER to true)).text
     } catch (_: ReaderException) {
         null
+    }
+
+    /** Whether a code holds the copy of a reserve key: a secret, so it must not be taken for an address. */
+    fun isCopy(text: String): Boolean = try {
+        ReserveCopy.parse(text).destroy()
+        true
+    } catch (_: InvalidAddressException) {
+        false
     }
 
     /** The Tegami address that a code holds (spec 4.3), without the domain; null if it holds something else. */
