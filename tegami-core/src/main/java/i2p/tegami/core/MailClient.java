@@ -28,6 +28,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.logging.Level;
@@ -35,6 +36,8 @@ import java.util.logging.Logger;
 
 import i2p.tegami.crypto.Address;
 import i2p.tegami.crypto.DecryptionException;
+import i2p.tegami.crypto.ReserveCopy;
+import i2p.tegami.crypto.ReserveKey;
 import i2p.tegami.dht.DhtNode;
 import i2p.tegami.dht.MailNetwork;
 import i2p.tegami.protocol.Bytes32;
@@ -53,6 +56,8 @@ import i2p.tegami.protocol.data.IndexCursor;
 import i2p.tegami.protocol.data.IndexPacket;
 import i2p.tegami.protocol.data.KeyBundle;
 import i2p.tegami.protocol.data.MailHeader;
+import i2p.tegami.protocol.data.Succession;
+import i2p.tegami.protocol.data.SuccessionPart;
 import i2p.tegami.transport.Futures;
 import i2p.tegami.transport.Scheduler;
 
@@ -241,17 +246,79 @@ public final class MailClient implements AutoCloseable {
         return account(id).contacts.get(address);
     }
 
+    /**
+     * The copy of the reserve key to write down.
+     *
+     * @throws IllegalStateException if the reserve key is not here any more
+     */
+    public synchronized ReserveCopy reserveCopy(Identity id) {
+        return account(id).identity.reserveCopy();
+    }
+
+    /** Whether {@code c} is a copy of the reserve key of {@code id}; if so, notes when that was seen. */
+    public synchronized boolean checkReserveCopy(Identity id, ReserveCopy c) {
+        Identity i = account(id).identity;
+        if (!i.isCopy(c)) {
+            return false;
+        }
+        i.setCopied(scheduler.now());
+        save();
+        return true;
+    }
+
+    /**
+     * Erases the secret half of the reserve key from this store, for a user
+     * who shows that they have a copy. From then on only the copy can replace
+     * the signing key: so whoever steals the store cannot.
+     *
+     * @return whether {@code c} is a copy; if not, nothing is erased
+     */
+    public synchronized boolean forgetReserveKey(Identity id, ReserveCopy c) {
+        if (!checkReserveCopy(id, c)) {
+            return false;
+        }
+        account(id).identity.forgetReserveKey();
+        save();
+        return true;
+    }
+
+    /**
+     * Replaces the signing key of {@code id}, and its encryption key; publish
+     * its bundle then. Not offered to users yet: those they write to need a
+     * version that understands it.
+     */
+    synchronized void replaceSigningKey(Identity id, ReserveKey reserve) {
+        account(id).identity.replaceSigningKey(reserve, config, scheduler.now(), random);
+        save();
+    }
+
+    /** Stores the certificate of a replaced signing key: storage nodes take the bundle only after it. */
+    private CompletableFuture<Void> publishSuccession(Succession s) {
+        if (s == null) {
+            return CompletableFuture.completedFuture(null);
+        }
+        ProofOfWork work = config.powFloor() == 0 ? ProofOfWork.NONE
+                : ProofOfWork.computeBundle(KeyBundle.bkey(s.address().hash()), s.since(), Protocol.BUNDLE_POW);
+        List<CompletableFuture<Void>> fs = new ArrayList<>();
+        for (SuccessionPart p : s.parts()) {
+            fs.add(storeWithRetry(p.withWork(work), 0, () -> { }, () -> { }, new Sending()));
+        }
+        return CompletableFuture.allOf(fs.toArray(new CompletableFuture<?>[0]));
+    }
+
     /** Stores this identity's current key bundle in the DHT (spec 9.7). */
     public CompletableFuture<Void> publishBundle(Identity id) {
         KeyBundle b;
+        Succession s;
         synchronized (this) {
             if (closed) {
                 return Futures.failed(new IllegalStateException("the mail client is closed")); // the keys are erased
             }
             b = id.bundle(random);
+            s = id.succession();
         }
-        return storeWithRetry(b.withWork(config.powFloor() == 0 ? 0 : Protocol.BUNDLE_POW), 0, () -> { }, () -> { },
-                new Sending()).thenRun(() -> {
+        return publishSuccession(s).thenCompose(x -> storeWithRetry(b.withWork(config.powFloor() == 0 ? 0 : Protocol.BUNDLE_POW), 0, () -> { }, () -> { },
+                new Sending())).thenRun(() -> {
             synchronized (this) {
                 id.published(b, scheduler.now());
                 save();
@@ -321,7 +388,7 @@ public final class MailClient implements AutoCloseable {
             }
         }
         byte[] filtered = HeaderFilter.outgoing(message, Bytes32.random(random), now, signed);
-        long needed = MessageCodec.fragments(filtered, signed, params, least);
+        long needed = MessageCodec.fragments(filtered, signed, signed && from.succession() != null, params, least);
         if (needed > least) {
             throw new MessageTooLargeException(needed, least);
         }
@@ -374,7 +441,8 @@ public final class MailClient implements AutoCloseable {
             byte[] filtered = HeaderFilter.outgoing(message, msid, now, signed);
             try {
                 fragments = MessageCodec.encode(filtered, msid, Bytes32.of(to.hash()),
-                        signed ? from.signingKey() : null, signed ? from.reserveKey().hash() : null, pair, pairFrom, params,
+                        signed ? from.signingKey() : null, signed ? from.reserveKey().hash() : null,
+                        signed ? from.succession() : null, pair, pairFrom, params,
                         priv ? params.maxFragments() : params.pubMaxFragments(), random);
             } catch (MailException e) {
                 return Futures.failed(e);
@@ -532,6 +600,46 @@ public final class MailClient implements AutoCloseable {
      * nodes around the bundle's key could otherwise keep all from writing to
      * its owner.
      */
+    /**
+     * Fails if {@code b} is signed with a key that {@code to} has replaced, or
+     * with a new one that no certificate is for (spec 3.4).
+     */
+    private CompletableFuture<KeyBundle> proven(Identity from, Address to, KeyBundle b) {
+        synchronized (this) {
+            Contact c = from == null || closed ? null : account(from).contacts.get(to);
+            if (!b.isReplaced()) {
+                return c != null && c.replacedKey()
+                        ? Futures.failed(new MailException("the key bundle of " + to + " is of a key that was replaced"))
+                        : CompletableFuture.completedFuture(b);
+            }
+            if (c != null && c.knows(b.succession(), b.signingKey())) {
+                return CompletableFuture.completedFuture(b);
+            }
+        }
+        return dht.retrieveSuccession(b.bkey(), b.succession()).thenApply(o -> {
+            try {
+                Succession s = o.orElseThrow(() -> new MailException("no certificate found for the new key of " + to));
+                check(s, to);
+                b.verifyWith(s);
+                if (from != null) {
+                    synchronized (this) {
+                        if (!closed) {
+                            if (!account(from).contact(to).learn(s)) {
+                                throw new MailException("the key bundle of " + to + " is of a key that was replaced");
+                            }
+                            save();
+                        }
+                    }
+                }
+                return b;
+            } catch (InvalidPacketException e) {
+                throw new CompletionException(new MailException("bad certificate for " + to, e));
+            } catch (MailException e) {
+                throw new CompletionException(e);
+            }
+        });
+    }
+
     private CompletableFuture<KeyBundle> bundleFor(Identity from, Address to) {
         KeyBundle known;
         synchronized (this) {
@@ -545,10 +653,15 @@ public final class MailClient implements AutoCloseable {
         Bytes32 bkey = KeyBundle.bkey(to.hash());
         // once more if there is none: the mail would fail for good because of one node that knew too little
         return dht.retrieveBundle(bkey).handle((v, e) -> e == null && v.isPresent()
-                ? CompletableFuture.completedFuture(v) : dht.retrieveBundle(bkey)).thenCompose(f -> f).handle((found, err) -> {
+                ? CompletableFuture.completedFuture(v) : dht.retrieveBundle(bkey)).thenCompose(f -> f).thenCompose(o ->
+                o.isPresent() ? proven(from, to, o.get()).thenApply(Optional::of) : CompletableFuture.completedFuture(o))
+                .handle((found, err) -> {
             KeyBundle b;
             try {
                 if (err != null) {
+                    if (err.getCause() instanceof MailException m) {
+                        throw m; // there is one, but it does not count
+                    }
                     throw new MailException("no key bundle found for " + to, err);
                 }
                 b = found.orElseThrow(() -> new MailException("no key bundle found for " + to));
@@ -567,7 +680,7 @@ public final class MailClient implements AutoCloseable {
                 }
                 throw new CompletionException(e);
             }
-            if (known != null && known.supersedes(b)) {
+            if (known != null && java.util.Objects.equals(known.succession(), b.succession()) && known.supersedes(b)) {
                 return known;
             }
             if (from != null) {
@@ -682,7 +795,7 @@ public final class MailClient implements AutoCloseable {
             MailState.Account acc = account(id);
             readToEnd.values().removeIf(t -> now - t >= OTHER_DAYS_MILLIS);
             acc.handled.values().removeIf(t -> t + config.retention().toMillis() <= now);
-            acc.contacts.values().removeIf(c -> c.onlyWrote() && now - c.theirPairReceived > config.pairValid().toMillis());
+            acc.contacts.values().removeIf(c -> c.outOfUse(config, now));
             dropStalePending(id, now);
             // never read before: mail can have come since the identity was made
             long made = id.keys().stream().mapToLong(k -> Protocol.epoch(k.from())).min().orElse(current);
@@ -1222,7 +1335,22 @@ public final class MailClient implements AutoCloseable {
             }
             MailHeader h = a.header();
             Address signer = h.isSigned() ? h.senderAddress() : null;
-            if (unwanted.test(id, signer)) {
+            HeaderFilter.Unproven unproven = null;
+            boolean drop = unwanted.test(id, signer); // before anything is noted of the signer
+            try {
+                HeaderFilter.Why why = drop || signer == null ? null : whyNot(account(id), signer, h, a.certificate());
+                if (why != null) {
+                    unproven = new HeaderFilter.Unproven(why, signer);
+                    signer = null;
+                }
+            } catch (InvalidPacketException ex) {
+                LOG.log(Level.WARNING, "discarding message " + msid + ": " + ex.getMessage());
+                for (String n : names) {
+                    store.delete(n);
+                }
+                return;
+            }
+            if (drop || unproven != null && unwanted.test(id, null)) {
                 LOG.log(Level.INFO, "dropping a mail that the user does not take");
                 for (String n : names) {
                     store.delete(n);
@@ -1230,7 +1358,7 @@ public final class MailClient implements AutoCloseable {
                 return;
             }
             ReceivedMessage m = new ReceivedMessage(msid, scheduler.now(), signer,
-                    HeaderFilter.incoming(a.message(), signer));
+                    HeaderFilter.incoming(a.message(), signer, unproven));
             String name = "mail/" + owner(id) + "_" + msid.toHex();
             if (store.exists(name)) {
                 // An MSID is no secret: replies carry it in References. Mail that came once is not replaced.
@@ -1244,7 +1372,7 @@ public final class MailClient implements AutoCloseable {
             for (String n : names) {
                 store.delete(n);
             }
-            Bytes32 pair = h.trustedPairSecret();
+            Bytes32 pair = unproven != null ? null : h.trustedPairSecret();
             if (pair != null) {
                 Contact c = account(id).contact(signer);
                 c.theirPair = pair;
@@ -1255,6 +1383,35 @@ public final class MailClient implements AutoCloseable {
             got.add(m);
         } catch (IOException | DecryptionException | MalformedPacketException ex) {
             throw new UncheckedIOException(new IOException("cannot read saved fragments", ex));
+        }
+    }
+
+    /**
+     * Why a mail with a valid signature is still not shown to be of
+     * {@code signer}, or {@code null} if it is: the signer may have replaced
+     * their key (spec 8.3). Notes a certificate that came along. One that did
+     * not come along is not fetched: whoever sent the mail could then see
+     * at the storage nodes when it was read.
+     */
+    private HeaderFilter.Why whyNot(MailState.Account acc, Address signer, MailHeader h, Succession certificate)
+            throws InvalidPacketException {
+        Contact c = acc.contacts.get(signer);
+        if (!h.isReplaced()) {
+            return c != null && c.replacedKey() ? HeaderFilter.Why.OLD_KEY : null;
+        }
+        if (certificate != null) {
+            check(certificate, signer);
+            h.verifyWith(certificate);
+            return acc.contact(signer).learn(certificate) ? null : HeaderFilter.Why.OLD_KEY;
+        }
+        return c != null && c.knows(h.succession(), h.senderKey()) ? null : HeaderFilter.Why.NO_CERTIFICATE;
+    }
+
+    /** Checks that {@code s} is a certificate of {@code of}, and not from the future. */
+    private void check(Succession s, Address of) throws InvalidPacketException {
+        s.verifyFor(Bytes32.of(of.hash()));
+        if (s.since() > scheduler.now() + Protocol.BUNDLE_MAX_FUTURE.toMillis()) {
+            throw new InvalidPacketException("the certificate is from the future");
         }
     }
 

@@ -32,9 +32,11 @@ import i2p.tegami.crypto.Bytes;
 import i2p.tegami.crypto.CompositeSignature;
 import i2p.tegami.protocol.Bytes32;
 import i2p.tegami.protocol.InvalidPacketException;
+import i2p.tegami.protocol.MalformedPacketException;
 import i2p.tegami.protocol.ProtocolParams;
 import i2p.tegami.protocol.data.Fragment;
 import i2p.tegami.protocol.data.MailHeader;
+import i2p.tegami.protocol.data.Succession;
 
 /**
  * From a message to fragments and back (spec 7.2). The message is
@@ -63,12 +65,28 @@ final class MessageCodec {
     static List<Fragment> encode(byte[] message, Bytes32 msid, Bytes32 recipient,
             CompositeSignature.PrivateKey signer, byte[] signerReserve, Bytes32 pairSecret, long pairFrom, ProtocolParams params,
             int maxFragments, SecureRandom random) throws MailException {
+        return encode(message, msid, recipient, signer, signerReserve, null, pairSecret, pairFrom, params, maxFragments,
+                random);
+    }
+
+    /**
+     * As above, for a signer who may have replaced their signing key.
+     *
+     * @param certificate that of {@code signer}, which goes along with the mail; {@code null} if it is the first key
+     */
+    static List<Fragment> encode(byte[] message, Bytes32 msid, Bytes32 recipient,
+            CompositeSignature.PrivateKey signer, byte[] signerReserve, Succession certificate, Bytes32 pairSecret,
+            long pairFrom, ProtocolParams params, int maxFragments, SecureRandom random) throws MailException {
         byte[] deflated = deflated(message);
         int calg = deflated != null ? Fragment.CALG_DEFLATE : Fragment.CALG_NONE;
         byte[] all = deflated != null ? deflated : message;
+        if (certificate != null) {
+            all = Bytes.concat(certificate.encode(), all);
+        }
 
         int flags = signer == null ? 0
-                : MailHeader.FLAG_SIGNED | (pairSecret != null ? MailHeader.FLAG_PAIR : 0);
+                : MailHeader.FLAG_SIGNED | (pairSecret != null ? MailHeader.FLAG_PAIR : 0)
+                        | (certificate != null ? MailHeader.FLAG_REPLACED | MailHeader.FLAG_CERTIFICATE : 0);
         int size = params.fragmentSize();
         int first = size - Fragment.FIXED_SIZE - MailHeader.sizeFor(flags);
         int rest = size - Fragment.FIXED_SIZE;
@@ -78,7 +96,7 @@ final class MessageCodec {
         }
         Bytes32 hash = MailHeader.messageHash(calg, all);
         MailHeader header = signer == null ? MailHeader.anonymous(recipient, all.length, hash)
-                : MailHeader.signed(signer, signerReserve, msid, (int) nfr, recipient, all.length, hash,
+                : MailHeader.signed(signer, signerReserve, certificate, certificate != null, msid, (int) nfr, recipient, all.length, hash,
                         pairSecret, pairFrom, random);
         List<Fragment> out = new ArrayList<>();
         int off = 0;
@@ -110,18 +128,24 @@ final class MessageCodec {
      * compressed to find out if it fits {@code enough} as it is; the number is
      * then an upper bound.
      */
-    static long fragments(byte[] message, boolean signed, ProtocolParams params, int enough) {
-        int flags = signed ? MailHeader.FLAG_SIGNED | MailHeader.FLAG_PAIR : 0;
-        long n = count(message.length, flags, params);
+    static long fragments(byte[] message, boolean signed, boolean certificate, ProtocolParams params, int enough) {
+        int flags = (signed ? MailHeader.FLAG_SIGNED | MailHeader.FLAG_PAIR : 0)
+                | (certificate ? MailHeader.FLAG_REPLACED | MailHeader.FLAG_CERTIFICATE : 0);
+        int more = certificate ? Succession.SIZE : 0;
+        long n = count(message.length + more, flags, params);
         if (n <= enough) {
             return n;
         }
         byte[] d = deflated(message);
-        return d == null ? n : count(d.length, flags, params);
+        return d == null ? n : count(d.length + more, flags, params);
     }
 
-    /** A message put back together, with the sender information of fragment 0. */
-    record Assembled(byte[] message, MailHeader header) {
+    /**
+     * A message put back together, with the sender information of fragment 0.
+     *
+     * @param certificate the one that came along for the signing key, not checked yet; or {@code null}
+     */
+    record Assembled(byte[] message, MailHeader header, Succession certificate) {
     }
 
     /**
@@ -171,7 +195,19 @@ final class MessageCodec {
                 throw new MailException("bad signature", e);
             }
         }
-        return new Assembled(calg == Fragment.CALG_DEFLATE ? inflate(msg) : msg, h);
+        Succession certificate = null;
+        if (h.hasCertificate()) {
+            if (msg.length < Succession.SIZE) {
+                throw new MailException("no room for the certificate");
+            }
+            try {
+                certificate = Succession.decode(Arrays.copyOf(msg, Succession.SIZE));
+            } catch (MalformedPacketException e) {
+                throw new MailException("bad certificate", e);
+            }
+            msg = Arrays.copyOfRange(msg, Succession.SIZE, msg.length);
+        }
+        return new Assembled(calg == Fragment.CALG_DEFLATE ? inflate(msg) : msg, h, certificate);
     }
 
     static byte[] deflate(byte[] data) {

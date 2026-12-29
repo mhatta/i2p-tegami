@@ -1,7 +1,7 @@
 # 5. Data packets
 
 Data packets are what the DHT stores, and parts of them. Each begins with TYPE
-(u8) and VER (u8, 0x01; 0x02 for key bundles and fragments). An unknown TYPE or VER makes a packet invalid.
+(u8) and VER (u8, 0x01; 0x02 or 0x03 for key bundles, 0x02 for fragments). An unknown TYPE or VER makes a packet invalid.
 
 | TYPE | Name | DHT key | Section |
 |---|---|---|---|
@@ -9,6 +9,7 @@ Data packets are what the DHT stores, and parts of them. Each begins with TYPE
 | `U` | fragment, inside an `E` | | 5.2 |
 | `I` | Index of a mailbox | MBX | 5.4 |
 | `B` | key bundle | BKEY | [3.2](03-identities.md#32-key-bundles) |
+| `C` | part of a certificate | BKEY | 5.7 |
 | `T` | deletion records, in responses | | 5.6 |
 | `L` | peers, in responses | | [4.4](04-nodes.md#44-peer-lists-l) |
 | `Z` | node record, in responses | | [4.2](04-nodes.md#42-node-ids-and-records) |
@@ -57,17 +58,21 @@ HDR:
 
 | Field | Size | Present |
 |---|---|---|
-| FLAGS | u8 | always. bit 0 SIGNED, bit 1 PAIR; other bits MUST be 0 |
+| FLAGS | u8 | always. bit 0 SIGNED, bit 1 PAIR, bit 2 REPLACED, bit 3 CERTIFICATE; other bits MUST be 0 |
 | RCPT | [32] | always. `AH` of the recipient |
 | MSIZE | u32 | always. length of MSG_ALL |
 | MHASH | [32] | always. `H("tegami/msg/v1", CALG \| MSG_ALL)` |
 | PAIRSEC, PAIRFROM | [32], u32 | with PAIR. A private mailbox for replies ([8.4](08-mail.md#84-private-mailboxes)) |
 | SSIGPK | [1984] | with SIGNED. The sender's public signing keys |
 | SRH | [32] | with SIGNED. The sender's `RH` ([3.1](03-identities.md#31-addresses)) |
-| SIG | [3373] | with SIGNED. Composite signature, `CTX` = `"mail"`, over `MSID \| u16(NFR) \| FLAGS \| RCPT \| MSIZE \| MHASH`, then `PAIRSEC \| PAIRFROM` with PAIR, then `SRH` |
+| SKH, SHC | [32], [32] | with REPLACED. The sender's `KH` and `HC` ([3.4](03-identities.md#34-replaced-signing-keys)) |
+| SIG | [3373] | with SIGNED. Composite signature, `CTX` = `"mail"`, over `MSID \| u16(NFR) \| FLAGS \| RCPT \| MSIZE \| MHASH`, then `PAIRSEC \| PAIRFROM` with PAIR, then `SRH`, then `SKH \| SHC` with REPLACED |
 
 HLEN MUST be the length that FLAGS implies: 69 bytes, 36 more with PAIR, 5389 more
-with SIGNED.
+with SIGNED, and 64 more with REPLACED. REPLACED without SIGNED, or CERTIFICATE without REPLACED, is malformed.
+
+With CERTIFICATE, MSG_ALL begins with the certificate, as it is, and the message follows, compressed or not. `MSIZE` and
+`MHASH` cover both. The recipient cuts it off before decompressing.
 
 The recipient MUST check that
 
@@ -79,7 +84,8 @@ The recipient MUST check that
 - `SIG` is valid, if SIGNED is set.
 
 If one of these fails, the mail is dropped. The sender's address is computed from
-`SSIGPK` and `SRH`. PAIR without SIGNED is not an error,
+`SSIGPK` and `SRH`; with REPLACED, from `SKH` and `SRH`, and then it counts only if the certificate with the hash `SHC`
+proves that `SSIGPK` is the key of that address ([8.3](08-mail.md#83-receiving)). PAIR without SIGNED is not an error,
 but MUST be ignored.
 
 The recipient MUST limit what decompression can give. The reference
@@ -151,3 +157,20 @@ MUST do at least that much.
 | TYPE, VER | u8, u8 | `'T'` (0x54), 0x01 |
 | NP | u16 | number of records |
 | NP times: KEY, DA, TIME | [32], [32], u64 | what was deleted, the proof, and when |
+
+## 5.7. Certificates (C)
+
+A certificate ([3.4](03-identities.md#34-replaced-signing-keys)) does not fit a relay request, and travels as three of these:
+
+| Field | Size | Content |
+|---|---|---|
+| TYPE, VER | u8, u8 | `'C'` (0x43), 0x01 |
+| BKEY | [32] | where the key bundles of the address are |
+| SINCE | u64 | that of the certificate |
+| PART | u8 | number of the piece, 0 to 2 |
+| H_0, H_1, H_2 | 3 times [32] | hashes of all pieces |
+| WORK | [10] | proof of work for storage nodes, like that of a key bundle with `SINCE` for `FROM`; the same in all three |
+| DATA | the rest | the piece |
+
+Whoever gets one MUST check that `DATA` fits its hash, and, if they asked for it, that `HC` computed from the three
+hashes is the one they wanted. Only the whole certificate proves anything.

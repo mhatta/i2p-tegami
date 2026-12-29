@@ -26,7 +26,8 @@ and MUST have removed any such header that came with the mail.
 1. Get the recipient's key bundle: one kept for at most 24 hours, or from the DHT.
    Check it as in [3.2](03-identities.md#32-key-bundles). If the DHT returns none,
    or one with a smaller `FROM`, a sender SHOULD go on with the one it has until
-   `UNTIL`.
+   `UNTIL`. If the bundle has VER 0x03, get the certificate it names, unless it is known already, and check it. Refuse
+   a bundle of a key that is known to be replaced.
 2. Take the private mailbox, if the mail is signed and the recipient gave one
    (8.4); else the public one. Its epoch is the current one.
 3. Filter the headers, compress, split and seal, each fragment on its own.
@@ -34,6 +35,9 @@ and MUST have removed any such header that came with the mail.
    entry, with proof of work. Without relays, the entry MUST wait until the packet
    is stored; through relays, until the first relay took the packet. Repeat a store
    that failed, at growing intervals.
+
+A sender who has replaced the signing key sets REPLACED in every signed mail, and SHOULD attach the certificate until
+the recipient has answered with a mail to the new key; afterwards they know it.
 
 If the user stops the sending, the client just stores no more. It MUST NOT delete the
 fragments that are stored: deleted together, they would show the storage nodes that they
@@ -99,6 +103,15 @@ does not try it again.
 If the Email packet is not found, the recipient SHOULD try again for a day *by
 its own clock*, at growing intervals, before it gives up. It MUST NOT decide
 by the entry's TIME, which any storage node can make up.
+
+A signed mail with REPLACED counts as signed only if the certificate comes with it, or is known from before. One without
+REPLACED does not count if a certificate of its sender is known. In both cases the recipient MUST treat the mail as unsigned,
+and SHOULD say so, and whom it names, for it may be a mail from before the key was replaced, or one from a thief. It MUST NOT
+look for the certificate in the DHT because of a mail: anybody who knows both addresses could then send a mail with a made-up `SHC`, and
+the storage nodes around the sender's `BKEY` would see when it is opened. The reference implementation adds
+
+    X-Tegami-Signature: none; replaced-key; claimed=ADDR@tegami
+    X-Tegami-Signature: none; no-certificate; claimed=ADDR@tegami
 
 A second mail with an `MSID` that is there already MUST NOT replace the first.
 

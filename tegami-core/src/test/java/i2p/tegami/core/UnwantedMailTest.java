@@ -160,9 +160,12 @@ class UnwantedMailTest {
         MailState s = new MailState();
         s.accounts.add(new MailState.Account(b));
         byte[] now = s.encode();
-        int at = 4 + 1 + 2 + 2 + 3 + 2 + b.signingKey().encoded().length + 32 + 48 + 2;
+        int key = 4 + 1 + 2 + 2 + 3 + 2 + b.signingKey().encoded().length; // then an empty certificate, the seed, RPK
+        int copied = key + 4 + 2 + 32 + 48;
+        int at = copied + 8 + 2;
         assertEquals(16, now[at]);
-        byte[] then = Bytes.concat(Arrays.copyOf(now, at + 1), Arrays.copyOfRange(now, at + 6, now.length));
+        byte[] then = Bytes.concat(Arrays.copyOf(now, key), Arrays.copyOfRange(now, key + 6, copied),
+                Arrays.copyOfRange(now, copied + 8, at + 1), Arrays.copyOfRange(now, at + 6, now.length));
         then[4] = 2;
         MailState read = MailState.decode(then, MailNet.R);
         assertFalse(read.converted);

@@ -36,6 +36,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
 from dilithium_py.ml_dsa import ML_DSA_65
+from slhdsa import PublicKey, sha2_192s
 
 import crosscheck as cc
 
@@ -153,6 +154,45 @@ def main():
     check(frm < until <= frm + 90 * 86400000, "bundle validity rule")
     check(verify_composite(ed, ml, "bundle", b[:-3383], sig), "bundle signature verifies")
     check(sign_det(bob[0], bob[2], "bundle", b[:-3383]) == sig, "bundle signature is the deterministic one")
+
+    # ---- copy of a reserve key (3.5)
+    seed, kh = cc.shake_input("bob/reserve-seed", 32), cc.h("tegami/skey/v2", b"\x01", bob[1], bob[3])
+    body = b"\x01\x01" + seed + kh
+    copy = "tgk1" + cc.b32(body + cc.h("tegami/copy/v1", body)[:4])
+    check(V["reserve_copy"]["copy"] == copy and len(copy) == 116, "copy of the reserve key")
+    check(V["reserve_copy"]["grouped"].replace(" ", "") == copy, "copy in groups")
+
+    # ---- replaced signing key (3.4, 5.7)
+    ce = V["certificate"]
+    bob2 = key("bob-2")
+    c = bytes.fromhex(ce["certificate"])
+    r = Reader(c)
+    check(len(c) == 18299 and r.take(1) == b"\x01" and r.take(32) == kh, "certificate VER, KH")
+    check(r.take(1) == b"\x01" and r.take(48) == reserve["bob"] and r.u64() == ce["since"], "certificate RPK, SINCE")
+    check(r.take(1) == b"\x01" and r.take(1984) == bob2[1] + bob2[3], "certificate SIGPK = bob-2")
+    rpk = PublicKey((reserve["bob"][:24], reserve["bob"][24:]), sha2_192s)
+    check(rpk.verify_pure(b"tegami/succession/v1" + c[:r.p], c[r.p:]), "certificate signature verifies")
+    check(not rpk.verify_pure(b"tegami/succession/v1" + c[: r.p - 1] + b"\x00", c[r.p :]), "and not for other data")
+    bkey = cc.h("tegami/bundle/v1", bob_ah)
+    pieces = [c[i : i + 6100] for i in range(0, len(c), 6100)]
+    hashes = [cc.h("tegami/cert-part/v1", bytes([i]), p) for i, p in enumerate(pieces)]
+    hc = cc.h("tegami/cert/v1", *hashes)
+    check(hc.hex() == ce["hc"], "HC")
+    works = set()
+    for i, p in enumerate(ce["parts"]):
+        p = bytes.fromhex(p)
+        head = b"C\x01" + bkey + struct.pack(">Q", ce["since"]) + bytes([i]) + b"".join(hashes)
+        check(p[: len(head)] == head and p[len(head) + 10 :] == pieces[i], f"C packet {i}")
+        works.add(p[len(head) : len(head) + 10])
+    w = works.pop()
+    digest = int.from_bytes(cc.h("tegami/bundle-pow/v1", bkey, struct.pack(">Q", ce["since"]), w[1:]), "big")
+    check(not works and w[:2] == b"\x01\x12" and digest >> (256 - 18) == 0, "WORK of the C packets")
+    b = bytes.fromhex(ce["bundle"])
+    r = Reader(b)
+    check(len(b) == 6706 and r.take(2) == b"B\x03" and r.take(1984) == bob2[1] + bob2[3], "bundle 3 VER, SIGPK")
+    check(r.take(96) == rh["bob"] + kh + hc, "bundle 3 RH, KH, HC")
+    check(r.take(1216) == cc.xwing_keygen(cc.shake_input("bob-2/kem-seed", 32)), "bundle 3 KEMPK")
+    check(sign_det(bob2[0], bob2[2], "bundle", b[:-3383]) == b[-3383:-10], "bundle 3 signature")
 
     # ---- email (7.1, 7.2)
     em = V["email"]

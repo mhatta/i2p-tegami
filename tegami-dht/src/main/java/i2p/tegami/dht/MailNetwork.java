@@ -31,6 +31,7 @@ import i2p.tegami.protocol.data.DeletionInfo;
 import i2p.tegami.protocol.data.EmailPacket;
 import i2p.tegami.protocol.data.IndexCursor;
 import i2p.tegami.protocol.data.KeyBundle;
+import i2p.tegami.protocol.data.Succession;
 
 /**
  * The DHT operations the mail layer uses. {@link DhtNode} does them
@@ -56,6 +57,12 @@ public interface MailNetwork {
     }
 
     CompletableFuture<Optional<KeyBundle>> retrieveBundle(Bytes32 bkey);
+
+    /**
+     * The certificate {@code hc} that is stored at {@code bkey}: the reserve key of the address behind {@code bkey}
+     * has signed it.
+     */
+    CompletableFuture<Optional<Succession>> retrieveSuccession(Bytes32 bkey, Bytes32 hc);
 
     /** An Email packet, with the nodes that had it (empty when they are not known, as through relays). */
     CompletableFuture<DhtNode.Located<EmailPacket>> retrieveEmailAt(Bytes32 key);

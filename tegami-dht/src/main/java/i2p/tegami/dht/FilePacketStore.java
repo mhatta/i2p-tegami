@@ -32,13 +32,17 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.stream.Stream;
 
+import i2p.tegami.protocol.ByteReader;
+import i2p.tegami.protocol.ByteWriter;
 import i2p.tegami.protocol.Bytes32;
 import i2p.tegami.protocol.MalformedPacketException;
+import i2p.tegami.protocol.ProofOfWork;
 import i2p.tegami.protocol.ProtocolParams;
 import i2p.tegami.protocol.data.DeletionInfo;
 import i2p.tegami.protocol.data.EmailPacket;
 import i2p.tegami.protocol.data.IndexPacket;
 import i2p.tegami.protocol.data.KeyBundle;
+import i2p.tegami.protocol.data.Succession;
 
 /**
  * A {@link PacketStore} on disk: one file per packet, as in Bote
@@ -64,11 +68,13 @@ public final class FilePacketStore implements PacketStore {
     private final Path emailDir;
     private final Path indexDir;
     private final Path bundleDir;
+    private final Path successionDir;
     private final Path deletedDir;
     private final ProtocolParams params;
     private final Map<Bytes32, EmailMeta> emails = new HashMap<>();
     private final Map<Bytes32, List<IndexPacket.Entry>> index = new HashMap<>();
     private final Map<Bytes32, BundleMeta> bundles = new HashMap<>();
+    private final Map<Bytes32, SuccessionMeta> successions = new HashMap<>();
     private final Map<Bytes32, DeletionInfo.Entry> deletions = new HashMap<>();
     private int skipped;
 
@@ -76,6 +82,7 @@ public final class FilePacketStore implements PacketStore {
         this.emailDir = root.resolve("email");
         this.indexDir = root.resolve("index");
         this.bundleDir = root.resolve("bundle");
+        this.successionDir = root.resolve("certificate");
         this.deletedDir = root.resolve("deleted");
         this.params = params;
     }
@@ -83,7 +90,7 @@ public final class FilePacketStore implements PacketStore {
     /** Opens (and creates if needed) a store under {@code root}, reading what is there. */
     public static FilePacketStore open(Path root, ProtocolParams params) throws IOException {
         FilePacketStore s = new FilePacketStore(root, params);
-        for (Path d : List.of(s.emailDir, s.indexDir, s.bundleDir, s.deletedDir)) {
+        for (Path d : List.of(s.emailDir, s.indexDir, s.bundleDir, s.successionDir, s.deletedDir)) {
             Files.createDirectories(d);
         }
         s.load();
@@ -114,12 +121,32 @@ public final class FilePacketStore implements PacketStore {
                 bundles.put(b.bkey(), new BundleMeta(b.from(), b.until()));
             }
         }
+        for (Path f : files(successionDir)) {
+            Stored s = read(f, FilePacketStore::stored);
+            if (s != null) {
+                successions.put(keyOf(s), s.meta());
+            }
+        }
         for (Path f : files(deletedDir)) {
             DeletionInfo t = read(f, DeletionInfo::decode);
             if (t != null && t.entries().size() == 1) {
                 deletions.put(t.entries().get(0).key(), t.entries().get(0));
             }
         }
+    }
+
+    /** A certificate as it is on disk: after the time when it was last stored (u64) and its proof of work. */
+    private record Stored(Succession s, ProofOfWork work, long time) {
+        SuccessionMeta meta() {
+            return new SuccessionMeta(s.hash(), s.since(), work, time);
+        }
+    }
+
+    private static Stored stored(byte[] data) throws MalformedPacketException {
+        ByteReader r = new ByteReader(data);
+        long time = r.u64("time");
+        ProofOfWork work = ProofOfWork.read(r);
+        return new Stored(Succession.decode(r.rest()), work, time);
     }
 
     private interface Decoder<T> {
@@ -159,6 +186,9 @@ public final class FilePacketStore implements PacketStore {
         }
         if (o instanceof KeyBundle b) {
             return b.bkey();
+        }
+        if (o instanceof Stored s) {
+            return KeyBundle.bkey(s.s().address().hash());
         }
         return ((DeletionInfo) o).entries().get(0).key();
     }
@@ -294,6 +324,41 @@ public final class FilePacketStore implements PacketStore {
     @Override
     public List<Bytes32> bundleKeys() {
         return new ArrayList<>(bundles.keySet());
+    }
+
+    @Override
+    public Succession succession(Bytes32 bkey) {
+        if (!successions.containsKey(bkey)) {
+            return null;
+        }
+        try {
+            return stored(readFile(successionDir, bkey)).s();
+        } catch (MalformedPacketException e) {
+            throw new UncheckedIOException(new IOException("corrupt DHT file for " + bkey, e));
+        }
+    }
+
+    @Override
+    public SuccessionMeta successionMeta(Bytes32 bkey) {
+        return successions.get(bkey);
+    }
+
+    @Override
+    public void putSuccession(Bytes32 bkey, Succession s, ProofOfWork work, long stored) {
+        write(successionDir, bkey, new ByteWriter(8 + ProofOfWork.SIZE + Succession.SIZE).u64(stored)
+                .bytes(work.encode()).bytes(s.encode()).toByteArray());
+        successions.put(bkey, new SuccessionMeta(s.hash(), s.since(), work, stored));
+    }
+
+    @Override
+    public void removeSuccession(Bytes32 bkey) {
+        delete(successionDir, bkey);
+        successions.remove(bkey);
+    }
+
+    @Override
+    public List<Bytes32> successionKeys() {
+        return new ArrayList<>(successions.keySet());
     }
 
     @Override

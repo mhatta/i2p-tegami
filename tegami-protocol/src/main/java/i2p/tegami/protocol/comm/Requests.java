@@ -19,29 +19,46 @@
 
 package i2p.tegami.protocol.comm;
 
+import i2p.tegami.protocol.Bytes32;
 import i2p.tegami.protocol.MalformedPacketException;
 import i2p.tegami.protocol.data.DataPacket;
+import i2p.tegami.protocol.data.Succession;
 
 /** Shared checks for request fields. */
 final class Requests {
     private Requests() {
     }
 
-    /** {@code DTYP} of {@code Q} and {@code G}: {@code E}, {@code I} or {@code B}. */
+    /** {@code DTYP} of {@code Q} and {@code G}: {@code E}, {@code I}, {@code B} or {@code C}. */
     static boolean isRetrievableType(byte t) {
-        return t == DataPacket.TYPE_EMAIL || t == DataPacket.TYPE_INDEX || t == DataPacket.TYPE_BUNDLE;
+        return t == DataPacket.TYPE_EMAIL || t == DataPacket.TYPE_INDEX || t == DataPacket.TYPE_BUNDLE
+                || t == DataPacket.TYPE_SUCCESSION;
     }
 
     static void checkRetrievableType(byte t) {
         if (!isRetrievableType(t)) {
-            throw new IllegalArgumentException("DTYP must be E, I or B");
+            throw new IllegalArgumentException("DTYP must be E, I, B or C");
         }
     }
 
     static byte readRetrievableType(int t) throws MalformedPacketException {
         if (!isRetrievableType((byte) t) || t > 0x7F) {
-            throw new MalformedPacketException("DTYP must be E, I or B, got 0x" + Integer.toHexString(t));
+            throw new MalformedPacketException("DTYP must be E, I, B or C, got 0x" + Integer.toHexString(t));
         }
         return (byte) t;
+    }
+
+    /** Whether MINPOW, BTIME and BKEY follow: for an Index, and for a C, where they say which part of which one. */
+    static boolean hasCursor(byte t) {
+        return t == DataPacket.TYPE_INDEX || t == DataPacket.TYPE_SUCCESSION;
+    }
+
+    /** For a C, MINPOW is the number of the part, BTIME 0 and BKEY its {@code HC}. */
+    static boolean cursorFits(byte t, int minPow, long time, Bytes32 key) {
+        return switch (t) {
+            case DataPacket.TYPE_INDEX -> true;
+            case DataPacket.TYPE_SUCCESSION -> minPow >= 0 && minPow < Succession.PARTS && time == 0;
+            default -> minPow == 0 && time == 0 && key.equals(Bytes32.ZERO);
+        };
     }
 }

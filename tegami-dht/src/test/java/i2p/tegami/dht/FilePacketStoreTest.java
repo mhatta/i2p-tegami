@@ -84,4 +84,20 @@ class FilePacketStoreTest extends LocalStorageTest {
         assertEquals(2, again.skipped());
         assertEquals(List.of(), again.emailKeys());
     }
+
+    @Test
+    void certificatesSurviveReopening() throws Exception {
+        TestPackets.Replaced id = new TestPackets.Replaced(T0);
+        for (var p : TestPackets.parts(id.certificate)) {
+            s.store(p, T0);
+        }
+        s.store(id.after(T0), T0);
+        FilePacketStore again = FilePacketStore.open(dir, P);
+        assertEquals(0, again.skipped());
+        LocalStorage s2 = new LocalStorage(again, config);
+        assertEquals(3, s2.successionParts(id.after(T0).bkey()).size());
+        assertEquals(i2p.tegami.protocol.comm.Status.INVALID_PACKET, s2.store(id.before(T0 + 1), T0 + 1));
+        assertEquals(i2p.tegami.protocol.comm.Status.SUCCESS, s2.store(id.after(T0 + 1), T0 + 1));
+        assertEquals(i2p.tegami.protocol.comm.Status.DUPLICATE, s2.store(s.successionParts(id.after(T0).bkey()).get(0), T0));
+    }
 }

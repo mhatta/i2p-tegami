@@ -36,6 +36,7 @@ import i2p.tegami.dht.RelayKeys;
 import i2p.tegami.protocol.Protocol;
 import i2p.tegami.protocol.ProtocolParams;
 import i2p.tegami.protocol.data.KeyBundle;
+import i2p.tegami.protocol.data.Succession;
 import i2p.tegami.transport.Messenger;
 
 /** The tables of docs/spec/09-parameters.md say what the code does. */
@@ -66,6 +67,10 @@ class SpecParametersTest {
         code.put("EMAIL_SIZE", (long) p.emailSize());
         code.put("FRAGMENT_SIZE", (long) p.fragmentSize());
         code.put("BUNDLE_SIZE", (long) KeyBundle.SIZE);
+        code.put("BUNDLE_SIZE_REPLACED", (long) KeyBundle.SIZE_REPLACED);
+        code.put("CERT_SIZE", (long) Succession.SIZE);
+        code.put("CERT_PARTS", (long) Succession.PARTS);
+        code.put("CERT_RETENTION", Protocol.CERT_RETENTION.toDays());
         code.put("RELAY_SIZE", (long) p.relaySize());
         code.put("RETURN_DATA_SIZE", hidden("i2p.tegami.protocol.relay.ReturnData", "SIZE"));
         code.put("RET_BLOCK_SIZE", hidden("i2p.tegami.protocol.relay.ReturnPath", "BLOCK_SIZE"));

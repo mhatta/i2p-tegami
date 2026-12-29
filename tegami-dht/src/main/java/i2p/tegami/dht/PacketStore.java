@@ -22,10 +22,12 @@ package i2p.tegami.dht;
 import java.util.List;
 
 import i2p.tegami.protocol.Bytes32;
+import i2p.tegami.protocol.ProofOfWork;
 import i2p.tegami.protocol.data.DeletionInfo;
 import i2p.tegami.protocol.data.EmailPacket;
 import i2p.tegami.protocol.data.IndexPacket;
 import i2p.tegami.protocol.data.KeyBundle;
+import i2p.tegami.protocol.data.Succession;
 
 /**
  * Where a storage node keeps what it holds for the DHT: Email packets, the
@@ -69,6 +71,21 @@ public interface PacketStore {
     void removeBundle(Bytes32 bkey);
 
     List<Bytes32> bundleKeys();
+
+    /** A certificate without the certificate itself: {@code HC}, SINCE, the work that came with it, when it was last stored. */
+    record SuccessionMeta(Bytes32 hash, long since, ProofOfWork work, long stored) {
+    }
+
+    /** The certificate for a replaced signing key at {@code bkey}, or {@code null}. */
+    Succession succession(Bytes32 bkey);
+
+    SuccessionMeta successionMeta(Bytes32 bkey);
+
+    void putSuccession(Bytes32 bkey, Succession s, ProofOfWork work, long stored);
+
+    void removeSuccession(Bytes32 bkey);
+
+    List<Bytes32> successionKeys();
 
     DeletionInfo.Entry deletion(Bytes32 key);
 

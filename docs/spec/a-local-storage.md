@@ -54,6 +54,10 @@ A reserve key ([3.1](03-identities.md#31-addresses)) is kept as a random seed of
 
 These are the inputs of `slh_keygen_internal` in FIPS 205, 24 bytes each.
 
+The user can have the seed erased after copying it ([3.5](03-identities.md#35-the-copy-of-a-reserve-key)). Then only `RPK` is
+kept. The state notes when the user last showed that they have a copy, `KH` and the certificate of an identity that has
+replaced its signing key, and of correspondents who have the `HC`, `SINCE` and a hash of the signing key.
+
 An identity of version 0x01 keeps its signing and encryption keys, and gets a
 reserve key and with it a new address when the store is first opened.
 

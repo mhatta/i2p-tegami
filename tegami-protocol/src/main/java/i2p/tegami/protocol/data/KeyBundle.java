@@ -51,11 +51,17 @@ import i2p.tegami.protocol.Protocol;
 public final class KeyBundle implements DataPacket {
     public static final int SIZE = 6642;
     public static final int VERSION = 0x02;
+    /** Of an identity that has replaced its signing key: with {@code KH} and {@code HC} after {@code RH}. */
+    public static final int VERSION_REPLACED = 0x03;
+    public static final int SIZE_REPLACED = SIZE + 64;
     public static final int KEMID_SIZE = 8;
     private static final int SIGNED_SIZE = SIZE - CompositeSignature.SIGNATURE_SIZE - ProofOfWork.SIZE; // 3,259
 
     private final CompositeSignature.PublicKey signingKey;
     private final byte[] reserveHash;
+    /** {@code KH} and {@code HC} of version 3, else {@code null}. */
+    private final byte[] keyHash;
+    private final Bytes32 succession;
     private final byte[] kemPublicKey;
     private final byte[] kemId;
     private final long from;
@@ -64,10 +70,12 @@ public final class KeyBundle implements DataPacket {
     private final byte[] signature;
     private final ProofOfWork work;
 
-    private KeyBundle(CompositeSignature.PublicKey signingKey, byte[] reserveHash, byte[] kemPublicKey, byte[] kemId,
-            long from, long until, int pow, byte[] signature, ProofOfWork work) {
+    private KeyBundle(CompositeSignature.PublicKey signingKey, byte[] reserveHash, byte[] keyHash, Bytes32 succession,
+            byte[] kemPublicKey, byte[] kemId, long from, long until, int pow, byte[] signature, ProofOfWork work) {
         this.signingKey = signingKey;
         this.reserveHash = reserveHash;
+        this.keyHash = keyHash;
+        this.succession = succession;
         this.kemPublicKey = kemPublicKey;
         this.kemId = kemId;
         this.from = from;
@@ -84,16 +92,31 @@ public final class KeyBundle implements DataPacket {
      */
     public static KeyBundle create(CompositeSignature.PrivateKey identity, byte[] reserveHash, byte[] kemPublicKey,
             long from, long until, int pow, SecureRandom random) {
-        return build(identity, reserveHash, kemPublicKey, from, until, pow, random);
+        return build(identity, reserveHash, null, kemPublicKey, from, until, pow, random);
+    }
+
+    /** As {@link #create}, for an identity whose signing key {@code identity} is the one that {@code s} names. */
+    public static KeyBundle create(CompositeSignature.PrivateKey identity, Succession s, byte[] kemPublicKey,
+            long from, long until, int pow, SecureRandom random) {
+        if (!s.signingKey().equals(identity.publicKey())) {
+            throw new IllegalArgumentException("the certificate is for another key");
+        }
+        return build(identity, s.reserveHash(), s, kemPublicKey, from, until, pow, random);
     }
 
     /** {@link #create} with deterministic ML-DSA, for test vectors only. */
     public static KeyBundle createDeterministic(CompositeSignature.PrivateKey identity, byte[] reserveHash,
             byte[] kemPublicKey, long from, long until, int pow) {
-        return build(identity, reserveHash, kemPublicKey, from, until, pow, null);
+        return build(identity, reserveHash, null, kemPublicKey, from, until, pow, null);
     }
 
-    private static KeyBundle build(CompositeSignature.PrivateKey identity, byte[] reserveHash, byte[] kemPublicKey,
+    /** As above, after the signing key was replaced. */
+    public static KeyBundle createDeterministic(CompositeSignature.PrivateKey identity, Succession s,
+            byte[] kemPublicKey, long from, long until, int pow) {
+        return build(identity, s.reserveHash(), s, kemPublicKey, from, until, pow, null);
+    }
+
+    private static KeyBundle build(CompositeSignature.PrivateKey identity, byte[] reserveHash, Succession s, byte[] kemPublicKey,
             long from, long until, int pow, SecureRandom random) {
         if (kemPublicKey.length != XWing.PUBLIC_KEY_SIZE) {
             throw new IllegalArgumentException("KEMPK must be 1216 bytes");
@@ -104,19 +127,19 @@ public final class KeyBundle implements DataPacket {
         if (reserveHash.length != ReserveKey.HASH_SIZE) {
             throw new IllegalArgumentException("RH must be 32 bytes");
         }
-        KeyBundle unsigned = new KeyBundle(identity.publicKey(), reserveHash.clone(), kemPublicKey.clone(),
-                kemIdOf(kemPublicKey), from, until, pow, null, ProofOfWork.NONE);
+        KeyBundle unsigned = new KeyBundle(identity.publicKey(), reserveHash.clone(),
+                s == null ? null : s.keyHash(), s == null ? null : s.hash(), kemPublicKey.clone(), kemIdOf(kemPublicKey), from, until, pow, null, ProofOfWork.NONE);
         byte[] tbs = unsigned.signedPart();
         byte[] sig = random == null
                 ? CompositeSignature.signDeterministic(identity, Labels.CTX_BUNDLE, tbs)
                 : CompositeSignature.sign(identity, Labels.CTX_BUNDLE, tbs, random);
-        return new KeyBundle(unsigned.signingKey, unsigned.reserveHash, unsigned.kemPublicKey, unsigned.kemId, from,
-                until, pow, sig, ProofOfWork.NONE);
+        return new KeyBundle(unsigned.signingKey, unsigned.reserveHash, unsigned.keyHash, unsigned.succession,
+                unsigned.kemPublicKey, unsigned.kemId, from, until, pow, sig, ProofOfWork.NONE);
     }
 
     /** The same bundle with {@code bits} of work done for it; 0 for none. */
     public KeyBundle withWork(int bits) {
-        return new KeyBundle(signingKey, reserveHash, kemPublicKey, kemId, from, until, pow, signature,
+        return new KeyBundle(signingKey, reserveHash, keyHash, succession, kemPublicKey, kemId, from, until, pow, signature,
                 bits == 0 ? ProofOfWork.NONE : ProofOfWork.computeBundle(bkey(), from, bits));
     }
 
@@ -130,17 +153,21 @@ public final class KeyBundle implements DataPacket {
         return Bytes32.of(Hashes.h(Labels.BUNDLE, ah));
     }
 
-    /** Parses the 6,642-byte form. Checks the layout only; call {@link #verify} before use. */
+    /** Parses the 6,642-byte form, or that of version 3. Checks the layout only; call {@link #verify} before use. */
     public static KeyBundle decode(byte[] data) throws MalformedPacketException {
-        if (data.length != SIZE) {
-            throw new MalformedPacketException("key bundle must be " + SIZE + " bytes, got " + data.length);
+        boolean replaced = data.length == SIZE_REPLACED;
+        if (data.length != SIZE && !replaced) {
+            throw new MalformedPacketException("key bundle must be " + SIZE + " or " + SIZE_REPLACED + " bytes, got "
+                    + data.length);
         }
         ByteReader r = new ByteReader(data);
         r.expect(TYPE_BUNDLE, "bundle TYPE");
-        r.expect(VERSION, "bundle VER");
+        r.expect(replaced ? VERSION_REPLACED : VERSION, "bundle VER");
         byte[] ed = r.bytes(CompositeSignature.ED25519_PUBLIC_KEY_SIZE, "SIGPK_ED");
         byte[] ml = r.bytes(CompositeSignature.MLDSA_PUBLIC_KEY_SIZE, "SIGPK_MLDSA");
         byte[] reserve = r.bytes(ReserveKey.HASH_SIZE, "RH");
+        byte[] kh = replaced ? r.bytes(Address.HASH_SIZE, "KH") : null;
+        Bytes32 hc = replaced ? r.bytes32("HC") : null;
         byte[] kem = r.bytes(XWing.PUBLIC_KEY_SIZE, "KEMPK");
         byte[] kemId = r.bytes(KEMID_SIZE, "KEMID");
         long from = r.u64("FROM");
@@ -149,7 +176,8 @@ public final class KeyBundle implements DataPacket {
         byte[] sig = r.bytes(CompositeSignature.SIGNATURE_SIZE, "SIG");
         ProofOfWork work = ProofOfWork.read(r);
         r.expectEnd("bundle");
-        return new KeyBundle(CompositeSignature.PublicKey.of(ed, ml), reserve, kem, kemId, from, until, pow, sig, work);
+        return new KeyBundle(CompositeSignature.PublicKey.of(ed, ml), reserve, kh, hc, kem, kemId, from, until, pow, sig,
+                work);
     }
 
     @Override
@@ -163,10 +191,14 @@ public final class KeyBundle implements DataPacket {
     }
 
     private byte[] signedPart() {
-        byte[] out = new ByteWriter(SIGNED_SIZE).u8(TYPE_BUNDLE).u8(VERSION)
-                .bytes(signingKey.ed25519()).bytes(signingKey.mldsa()).bytes(reserveHash).bytes(kemPublicKey)
-                .bytes(kemId).u64(from).u64(until).u8(pow).toByteArray();
-        assert out.length == SIGNED_SIZE;
+        ByteWriter w = new ByteWriter(SIGNED_SIZE + SIZE_REPLACED - SIZE).u8(TYPE_BUNDLE)
+                .u8(isReplaced() ? VERSION_REPLACED : VERSION)
+                .bytes(signingKey.ed25519()).bytes(signingKey.mldsa()).bytes(reserveHash);
+        if (isReplaced()) {
+            w.bytes(keyHash).bytes32(succession);
+        }
+        byte[] out = w.bytes(kemPublicKey).bytes(kemId).u64(from).u64(until).u8(pow).toByteArray();
+        assert out.length == SIGNED_SIZE + (isReplaced() ? SIZE_REPLACED - SIZE : 0);
         return out;
     }
 
@@ -190,9 +222,34 @@ public final class KeyBundle implements DataPacket {
         }
     }
 
-    /** All four receiver checks of spec 4.3 for a bundle about to be used with {@code address}. */
+    /**
+     * Whether it is of an identity that says it has replaced its signing key.
+     * Then the other checks do not show that it is the owner's: it also takes
+     * the certificate with {@link #succession}, see {@link #verifyWith}.
+     */
+    public boolean isReplaced() {
+        return succession != null;
+    }
+
+    /** {@code HC} of the certificate for its signing key, or {@code null} if the key is the first one. */
+    public Bytes32 succession() {
+        return succession;
+    }
+
+    /** Whether its signing key is the one that {@code s}, already verified, names for this address. */
+    public void verifyWith(Succession s) throws InvalidPacketException {
+        if (!isReplaced() || !s.hash().equals(succession) || !s.signingKey().equals(signingKey)
+                || !s.address().equals(address())) {
+            throw new InvalidPacketException("the certificate is not that of the bundle");
+        }
+    }
+
+    /**
+     * All four receiver checks of spec 4.3 for a bundle about to be used with
+     * {@code address}; if it {@link #isReplaced}, that is not enough.
+     */
     public void verifyFor(Address address) throws InvalidPacketException {
-        if (!address.matches(signingKey, reserveHash)) {
+        if (!address.equals(address())) {
             throw new InvalidPacketException("bundle does not belong to " + address);
         }
         verify();
@@ -206,6 +263,7 @@ public final class KeyBundle implements DataPacket {
     /**
      * Storage node checks (spec 4.3, MUST): checks 2–4, {@code BKEY} equal to
      * {@code H("tegami/bundle/v1", AH)}, and {@code FROM} no more than one day ahead.
+     * If it {@link #isReplaced}, that is not enough.
      */
     public void verifyForStorage(Bytes32 storeKey, long nowMillis) throws InvalidPacketException {
         if (!storeKey.equals(bkey())) {
@@ -224,12 +282,12 @@ public final class KeyBundle implements DataPacket {
 
     /** The address of the identity that signed this bundle. */
     public Address address() {
-        return Address.of(signingKey, reserveHash);
+        return isReplaced() ? Address.of(keyHash, reserveHash) : Address.of(signingKey, reserveHash);
     }
 
     /** The DHT key this bundle is stored at. */
     public Bytes32 bkey() {
-        return bkey(Address.addressHash(signingKey, reserveHash));
+        return bkey(address().hash());
     }
 
     public CompositeSignature.PublicKey signingKey() {

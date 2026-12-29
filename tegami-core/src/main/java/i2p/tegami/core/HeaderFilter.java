@@ -229,6 +229,16 @@ public final class HeaderFilter {
      * @param signer the address proved by the signature, or {@code null} for anonymous mail
      */
     public static byte[] incoming(byte[] raw, Address signer) {
+        return incoming(raw, signer, null);
+    }
+
+    /**
+     * As above, for a mail that is signed, but not so that it can be shown as
+     * the mail of an address: it is anonymous, with a note in the header.
+     *
+     * @param unproven whose it claims to be, and why that does not count; {@code null} if there is a signer or no claim
+     */
+    static byte[] incoming(byte[] raw, Address signer, Unproven unproven) {
         Message m = parse(raw);
         List<String[]> fields = new ArrayList<>();
         String from = null;
@@ -246,9 +256,44 @@ public final class HeaderFilter {
             fields.add(new String[] {SIGNATURE_HEADER,
                 "valid; signer=" + signer.toMailAddress() + "; display name not verified"});
         } else {
-            fields.add(new String[] {SIGNATURE_HEADER, "none; anonymous"});
+            fields.add(new String[] {SIGNATURE_HEADER, unproven == null ? "none; anonymous"
+                    : "none; " + unproven.why().text + "; claimed=" + unproven.claimed().toMailAddress()});
         }
         return new Message(fields, m.body()).encode();
+    }
+
+    /** Why a signature does not count. */
+    public enum Why {
+        /** The key was replaced since. The mail may be from before, or by somebody who has stolen the key. */
+        OLD_KEY("replaced-key"),
+        /** The key is said to be a new one of the address, but nothing shows it. */
+        NO_CERTIFICATE("no-certificate");
+
+        private final String text;
+
+        Why(String text) {
+            this.text = text;
+        }
+    }
+
+    /** A mail that claims to be of an address without showing it. */
+    public record Unproven(Why why, Address claimed) {
+    }
+
+    /** What the header of a received message says of a claim that does not count, or {@code null}. */
+    public static Unproven unproven(byte[] raw) {
+        String h = header(raw, SIGNATURE_HEADER);
+        for (Why w : Why.values()) {
+            String start = "none; " + w.text + "; claimed=";
+            if (h != null && h.startsWith(start)) {
+                try {
+                    return new Unproven(w, Address.parseMailAddress(h.substring(start.length())));
+                } catch (i2p.tegami.crypto.InvalidAddressException e) {
+                    return null;
+                }
+            }
+        }
+        return null;
     }
 
     /**

@@ -33,6 +33,8 @@ import i2p.tegami.protocol.data.EmailPacket;
 import i2p.tegami.protocol.data.Fragment;
 import i2p.tegami.protocol.data.IndexPacket;
 import i2p.tegami.protocol.data.KeyBundle;
+import i2p.tegami.protocol.data.Succession;
+import i2p.tegami.protocol.data.SuccessionPart;
 
 /** Packets and destinations for the DHT tests. */
 final class TestPackets {
@@ -65,6 +67,38 @@ final class TestPackets {
 
     static KeyBundle bundle(CompositeSignature.PrivateKey id, long from) {
         return KeyBundle.create(id, new byte[32], KEM, from, from + 30 * DAY, 0, R).withWork(Protocol.BUNDLE_POW);
+    }
+
+    /** An identity that has replaced its signing key at {@code since}. */
+    static final class Replaced {
+        final CompositeSignature.PrivateKey first = CompositeSignature.generate(R);
+        final CompositeSignature.PrivateKey second = CompositeSignature.generate(R);
+        final i2p.tegami.crypto.ReserveKey reserve = i2p.tegami.crypto.ReserveKey.generate(R);
+        final Succession certificate;
+
+        Replaced(long since) {
+            certificate = certificate(second.publicKey(), since);
+        }
+
+        Succession certificate(CompositeSignature.PublicKey key, long since) {
+            return Succession.create(i2p.tegami.crypto.Address.keyHash(first.publicKey()), reserve, key, since, R);
+        }
+
+        /** Signed with the first key, as its owner did before, and whoever stole it does. */
+        KeyBundle before(long from) {
+            return KeyBundle.create(first, reserve.hash(), KEM, from, from + 30 * DAY, 0, R)
+                    .withWork(Protocol.BUNDLE_POW);
+        }
+
+        KeyBundle after(long from) {
+            return KeyBundle.create(second, certificate, KEM, from, from + 30 * DAY, 0, R)
+                    .withWork(Protocol.BUNDLE_POW);
+        }
+    }
+
+    static java.util.List<SuccessionPart> parts(Succession s) {
+        ProofOfWork w = ProofOfWork.computeBundle(KeyBundle.bkey(s.address().hash()), s.since(), Protocol.BUNDLE_POW);
+        return s.parts().stream().map(p -> p.withWork(w)).toList();
     }
 
     static I2PDestination destination(Random random) {

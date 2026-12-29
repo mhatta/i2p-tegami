@@ -16,6 +16,29 @@ bob's bundle, FROM = 2026-12-01T00:00Z (1796083200000), UNTIL = FROM + 30 days, 
 | `WORK` | `0112000000000000d87c` |
 | bundle (6,642 B) | SHA-256 `d00b961c3cb661bdf728ad37ba14c557b5ecd14d59415262a0c29c33caf0d07a` |
 
+## Copy of a reserve key (spec 3.5)
+
+bob's reserve key seed and `KH`.
+
+| field | value |
+| --- | --- |
+| `KH` | `e1d7d5a5360d78d3eedc74d07b1fcdccbd351debfb5f0ff67b77f5f41f0835a7` |
+| copy | `tgk1aeax2cmwhmdcakbteog36wqkhggdwk235bh7hd2pfr5hxqb7i2cyi4pb27k2knqnpdj65xdu2b5r7tomxu2r3273l4h7m63x6x2b6cbvu673hqtp` |
+
+## Replaced signing key (spec 3.4, 5.7)
+
+bob replaces the signing key by one with the seeds `input("bob-2/ed25519-seed", 32)` and `input("bob-2/mldsa-seed", 32)`, SINCE = 1799539200000, deterministic SLH-DSA. The bundle has the X-Wing seed `input("bob-2/kem-seed", 32)`, FROM = SINCE and UNTIL = FROM + 30 days.
+
+| field | value |
+| --- | --- |
+| certificate (18,299 B) | SHA-256 `98b5e635a29d9cf237d08116f8803562c55353b3f74dcaca25b2dbb589c26821` |
+| `HC` | `5810f2240da7710874824fc933af0e4aea3018bb244c796c5dc0de17bf1970a2` |
+| `C` packet 0 | SHA-256 `3d9f1526b0aeea44df4d2168aff0245f5799475e102e85b553784b92c50aca7c` |
+| `C` packet 1 | SHA-256 `f5a91f0f4ee8383d1fe2d6123da7438d887b562e500080f2aa2a0dec7e2dceef` |
+| `C` packet 2 | SHA-256 `470b8f7f46ec6bac307f6095b0d2f8a20ac8141c318855755754228fb8ae9f04` |
+| `WORK` | `0112000000000007a9e8` |
+| bundle, version 3 (6,706 B) | SHA-256 `50c6b4fa2d24cd9f4ce639d43043bbff92e502553c16dc44d1b28b91bb2230fd` |
+
 ## Email packets (7.1, 7.2)
 
 A signed mail from alice to bob with a pair proposal (PAIRFROM = 20803), 2000 bytes uncompressed, in two fragments. Fragment 0 carries 1389 message bytes. `POW` has 12 bits, with the smallest `NONCE` that works.

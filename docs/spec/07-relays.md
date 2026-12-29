@@ -58,7 +58,7 @@ as long as it keeps the key; the reference implementation does not
 
 | Field | Size | Content |
 |---|---|---|
-| DTYP, KEY | u8, [32] | what to fetch: `E`, `I`, `B`, or `T` for a deletion record; for `I` with MINPOW, BTIME and BKEY as in `Q` |
+| DTYP, KEY | u8, [32] | what to fetch: `E`, `I`, `B`, `C`, or `T` for a deletion record; for `I` and `C` with MINPOW, BTIME and BKEY as in `Q` |
 | FLEN, FIRST | u16, [FLEN] | the first relay of the way back |
 | RET | [6336] | the way back, 7.3 |
 

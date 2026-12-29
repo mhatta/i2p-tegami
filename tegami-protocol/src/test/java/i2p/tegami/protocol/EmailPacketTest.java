@@ -55,7 +55,7 @@ class EmailPacketTest {
         EmailPacket e = F.email(f0);
         assertEquals(8192, e.encode().length);
         assertEquals(0, e.time());
-        assertEquals(5494, MailHeader.MAX_SIZE);
+        assertEquals(5558, MailHeader.MAX_SIZE);
         assertEquals(6960 - 77 - 5494, Fragment.capacity(P.fragmentSize(), f0.header()));
     }
 

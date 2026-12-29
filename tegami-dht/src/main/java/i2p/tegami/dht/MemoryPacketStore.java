@@ -25,16 +25,20 @@ import java.util.List;
 import java.util.Map;
 
 import i2p.tegami.protocol.Bytes32;
+import i2p.tegami.protocol.ProofOfWork;
 import i2p.tegami.protocol.data.DeletionInfo;
 import i2p.tegami.protocol.data.EmailPacket;
 import i2p.tegami.protocol.data.IndexPacket;
 import i2p.tegami.protocol.data.KeyBundle;
+import i2p.tegami.protocol.data.Succession;
 
 /** A {@link PacketStore} in memory, for tests and simulations. */
 public final class MemoryPacketStore implements PacketStore {
     private final Map<Bytes32, EmailPacket> emails = new HashMap<>();
     private final Map<Bytes32, List<IndexPacket.Entry>> index = new HashMap<>();
     private final Map<Bytes32, KeyBundle> bundles = new HashMap<>();
+    private final Map<Bytes32, Succession> successions = new HashMap<>();
+    private final Map<Bytes32, SuccessionMeta> successionMetas = new HashMap<>();
     private final Map<Bytes32, DeletionInfo.Entry> deletions = new HashMap<>();
 
     @Override
@@ -107,6 +111,33 @@ public final class MemoryPacketStore implements PacketStore {
     @Override
     public List<Bytes32> bundleKeys() {
         return new ArrayList<>(bundles.keySet());
+    }
+
+    @Override
+    public Succession succession(Bytes32 bkey) {
+        return successions.get(bkey);
+    }
+
+    @Override
+    public SuccessionMeta successionMeta(Bytes32 bkey) {
+        return successionMetas.get(bkey);
+    }
+
+    @Override
+    public void putSuccession(Bytes32 bkey, Succession s, ProofOfWork work, long stored) {
+        successions.put(bkey, s);
+        successionMetas.put(bkey, new SuccessionMeta(s.hash(), s.since(), work, stored));
+    }
+
+    @Override
+    public void removeSuccession(Bytes32 bkey) {
+        successions.remove(bkey);
+        successionMetas.remove(bkey);
+    }
+
+    @Override
+    public List<Bytes32> successionKeys() {
+        return new ArrayList<>(successions.keySet());
     }
 
     @Override

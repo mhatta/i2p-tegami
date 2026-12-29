@@ -70,12 +70,27 @@ public final class Address {
         return new Address(VERSION, addressHash(key, reserveHash));
     }
 
+    /** The address of an identity by the hash of the signing key it began with, which it keeps when that is replaced. */
+    public static Address of(byte[] keyHash, byte[] reserveHash) {
+        return new Address(VERSION, addressHash(keyHash, reserveHash));
+    }
+
     /** {@code AH} of a composite signing key and a reserve key. */
     public static byte[] addressHash(CompositeSignature.PublicKey key, byte[] reserveHash) {
-        if (reserveHash.length != ReserveKey.HASH_SIZE) {
-            throw new IllegalArgumentException("RH must be 32 bytes");
+        return addressHash(keyHash(key), reserveHash);
+    }
+
+    /** {@code AH} of {@code KH} and {@code RH}. */
+    public static byte[] addressHash(byte[] keyHash, byte[] reserveHash) {
+        if (keyHash.length != HASH_SIZE || reserveHash.length != ReserveKey.HASH_SIZE) {
+            throw new IllegalArgumentException("KH and RH must be 32 bytes");
         }
-        return Hashes.h(Labels.ADDR, Hashes.h(Labels.SKEY, Bytes.u8(SUITE), key.encoded()), reserveHash);
+        return Hashes.h(Labels.ADDR, keyHash, reserveHash);
+    }
+
+    /** {@code KH} of a composite signing key. */
+    public static byte[] keyHash(CompositeSignature.PublicKey key) {
+        return Hashes.h(Labels.SKEY, Bytes.u8(SUITE), key.encoded());
     }
 
     /** The version 1 address that a signing key had until 0.3.0. */
@@ -110,6 +125,9 @@ public final class Address {
     /** {@link #parse} for what was written before: takes addresses of version 1 as well. */
     public static Address parseAny(String input) throws InvalidAddressException {
         String s = input.strip().toLowerCase(Locale.ROOT);
+        if (s.startsWith(ReserveCopy.PREFIX)) {
+            throw new ReserveCopyException();
+        }
         if (!s.startsWith(PREFIX)) {
             throw new InvalidAddressException("address must start with " + PREFIX);
         }

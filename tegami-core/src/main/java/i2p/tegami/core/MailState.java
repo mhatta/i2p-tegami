@@ -34,6 +34,7 @@ import i2p.tegami.protocol.ByteWriter;
 import i2p.tegami.protocol.Bytes32;
 import i2p.tegami.protocol.MalformedPacketException;
 import i2p.tegami.protocol.data.KeyBundle;
+import i2p.tegami.protocol.data.Succession;
 
 /**
  * The client's state between runs: identities with their keys, contacts,
@@ -61,7 +62,8 @@ import i2p.tegami.protocol.data.KeyBundle;
  */
 final class MailState {
     private static final byte[] MAGIC = {'T', 'G', 's', 't'};
-    private static final int VERSION = 3;
+    private static final int VERSION = 4;
+    private static final int VERSION_3 = 3;
     private static final int VERSION_2 = 2;
     private static final int VERSION_1 = 1;
 
@@ -120,7 +122,10 @@ final class MailState {
         for (Account acc : accounts) {
             Identity id = acc.identity;
             w.var16(id.name().getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            w.var16(id.signingKey().encoded()).bytes(id.reserveKey().seed()).bytes(id.reserveKey().publicKey());
+            w.var16(id.signingKey().encoded());
+            w.var32(id.succession() == null ? new byte[0] : id.succession().encode());
+            w.var16(id.hasReserveKey() ? id.reserveKey().seed() : new byte[0]).bytes(id.reserveKey().publicKey());
+            w.u64(id.copied());
             w.var16(id.oldAddress() == null ? new byte[0]
                     : id.oldAddress().toString().getBytes(java.nio.charset.StandardCharsets.US_ASCII));
             w.u8(id.pow()).u8(id.powBefore()).u32(id.powEpoch()).u64(id.published());
@@ -133,12 +138,15 @@ final class MailState {
             for (Contact c : acc.contacts.values()) {
                 w.var16(c.address().toString().getBytes(java.nio.charset.StandardCharsets.US_ASCII));
                 w.var32(c.bundle == null ? new byte[0] : c.bundle.encode()).u64(c.bundleFetched);
-                w.u8((c.myPair != null ? 1 : 0) | (c.theirPair != null ? 2 : 0));
+                w.u8((c.myPair != null ? 1 : 0) | (c.theirPair != null ? 2 : 0) | (c.successor != null ? 4 : 0));
                 if (c.myPair != null) {
                     w.bytes32(c.myPair).u32(c.myPairFrom).u64(c.myPairGiven);
                 }
                 if (c.theirPair != null) {
                     w.bytes32(c.theirPair).u32(c.theirPairFrom).u64(c.theirPairReceived);
+                }
+                if (c.successor != null) {
+                    w.bytes32(c.successor.hash()).u64(c.successor.since()).bytes32(c.successor.key());
                 }
             }
             w.u16(acc.lastEpoch.size());
@@ -166,7 +174,7 @@ final class MailState {
             r.expect(b & 0xFF, "state magic");
         }
         int version = r.u8("state version");
-        if (version != VERSION && version != VERSION_2 && version != VERSION_1) {
+        if (version != VERSION && version != VERSION_3 && version != VERSION_2 && version != VERSION_1) {
             throw new MalformedPacketException("unknown state version " + version);
         }
         MailState s = new MailState();
@@ -178,32 +186,43 @@ final class MailState {
             CompositeSignature.PrivateKey key = CompositeSignature.PrivateKey
                     .decode(r.bytes(r.length16("key", 0xFFFF), "key"));
             ReserveKey reserve;
+            Succession succession = null;
+            long copied = 0;
             Address old;
             if (s.converted) {
                 reserve = ReserveKey.generate(random);
                 old = Address.oldOf(key.publicKey());
             } else {
-                reserve = ReserveKey.of(r.bytes(ReserveKey.SEED_SIZE, "reserve seed"),
-                        r.bytes(ReserveKey.PUBLIC_KEY_SIZE, "RPK"));
+                if (version == VERSION) {
+                    byte[] c = r.bytes(r.length32("certificate", Succession.SIZE), "certificate");
+                    succession = c.length == 0 ? null : Succession.decode(c);
+                }
+                int seedSize = version == VERSION ? r.length16("reserve seed", ReserveKey.SEED_SIZE)
+                        : ReserveKey.SEED_SIZE;
+                byte[] seed = r.bytes(seedSize, "reserve seed");
+                byte[] rpk = r.bytes(ReserveKey.PUBLIC_KEY_SIZE, "RPK");
+                reserve = seedSize == 0 ? ReserveKey.publicOnly(rpk) : ReserveKey.of(seed, rpk);
+                copied = version == VERSION ? r.u64("copied") : 0;
                 byte[] o = r.bytes(r.length16("old address", 0xFF), "old address");
                 old = o.length == 0 ? null : address(o);
             }
             int pow = r.u8("POW");
-            int powBefore = version == VERSION ? r.u8("POW before") : pow;
-            long powEpoch = version == VERSION ? r.u32("POW epoch") : 0;
+            int powBefore = version >= VERSION_3 ? r.u8("POW before") : pow;
+            long powEpoch = version >= VERSION_3 ? r.u32("POW epoch") : 0;
             long published = r.u64("published");
             int nk = r.u16("keys");
             List<Identity.KemKey> keys = new ArrayList<>();
             for (int j = 0; j < nk; j++) {
                 keys.add(new Identity.KemKey(r.bytes(32, "seed"), r.u64("FROM"), r.u64("UNTIL")));
             }
-            Account acc = new Account(new Identity(name, key, reserve, old, pow, keys, s.converted ? 0 : published));
+            Account acc = new Account(new Identity(name, key, succession, reserve, copied, old, pow, keys,
+                    s.converted ? 0 : published));
             acc.identity.setPowHistory(powBefore, powEpoch);
             int nc = r.u16("contacts");
             for (int j = 0; j < nc; j++) {
                 Address a = address(r.bytes(r.length16("address", 0xFF), "address"));
                 Contact c = new Contact(a);
-                byte[] b = r.bytes(r.length32("bundle", KeyBundle.SIZE), "bundle");
+                byte[] b = r.bytes(r.length32("bundle", KeyBundle.SIZE_REPLACED), "bundle");
                 try {
                     c.bundle = b.length == 0 || s.converted ? null : KeyBundle.decode(b);
                 } catch (MalformedPacketException e) {
@@ -220,6 +239,9 @@ final class MailState {
                     c.theirPair = r.bytes32("theirPair");
                     c.theirPairFrom = r.u32("theirPairFrom");
                     c.theirPairReceived = r.u64("theirPairReceived");
+                }
+                if ((flags & 4) != 0) {
+                    c.successor = new Contact.Successor(r.bytes32("HC"), r.u64("SINCE"), r.bytes32("key"));
                 }
                 acc.contacts.put(a, c);
             }

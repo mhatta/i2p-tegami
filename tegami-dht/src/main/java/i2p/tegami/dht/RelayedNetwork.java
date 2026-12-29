@@ -38,6 +38,8 @@ import i2p.tegami.protocol.data.DeletionInfo;
 import i2p.tegami.protocol.data.EmailPacket;
 import i2p.tegami.protocol.data.IndexCursor;
 import i2p.tegami.protocol.data.KeyBundle;
+import i2p.tegami.protocol.data.Succession;
+import i2p.tegami.protocol.data.SuccessionPart;
 import i2p.tegami.protocol.relay.ReturnData;
 
 /**
@@ -246,7 +248,11 @@ public final class RelayedNetwork implements MailNetwork {
     /** Whether {@code packet} can be read from the DHT, or was already read and deleted. */
     private CompletableFuture<Boolean> stored(DataPacket packet) {
         if (packet instanceof KeyBundle b) {
-            return retrieveBundle(b.bkey()).thenApply(o -> o.isPresent() && o.get().from() >= b.from());
+            return retrieveBundle(b.bkey()).thenApply(o -> o.isPresent()
+                    && java.util.Objects.equals(o.get().succession(), b.succession()) && o.get().from() >= b.from());
+        }
+        if (packet instanceof SuccessionPart c) {
+            return retrievePart(c.bkey(), c.hash(), c.part()).thenApply(Optional::isPresent);
         }
         if (packet instanceof EmailPacket e) {
             return retrieveEmailAt(e.key()).thenCompose(l -> l.value().isPresent()
@@ -288,6 +294,17 @@ public final class RelayedNetwork implements MailNetwork {
             return fetch(DataPacket.TYPE_BUNDLE, bkey, 0, IndexCursor.START).thenApply(r -> packet(r)
                     .filter(p -> p instanceof KeyBundle b && valid(b, bkey, now)).map(p -> (KeyBundle) p));
         });
+    }
+
+    @Override
+    public CompletableFuture<Optional<Succession>> retrieveSuccession(Bytes32 bkey, Bytes32 hc) {
+        return go(() -> dht.retrieveSuccession(bkey, hc),
+                () -> DhtNode.joined(bkey, hc, part -> retrievePart(bkey, hc, part)));
+    }
+
+    private CompletableFuture<Optional<SuccessionPart>> retrievePart(Bytes32 bkey, Bytes32 hc, int part) {
+        return fetch(DataPacket.TYPE_SUCCESSION, bkey, part, new IndexCursor(0, hc))
+                .thenApply(r -> packet(r).map(p -> DhtNode.fits(p, bkey, hc, part)));
     }
 
     private static boolean valid(KeyBundle b, Bytes32 bkey, long now) {

@@ -79,6 +79,11 @@ class HostileNodesTest {
         }
 
         @Override
+        public CompletableFuture<Optional<i2p.tegami.protocol.data.Succession>> retrieveSuccession(Bytes32 bkey, Bytes32 hc) {
+            return n.retrieveSuccession(bkey, hc);
+        }
+
+        @Override
         public CompletableFuture<DhtNode.Located<EmailPacket>> retrieveEmailAt(Bytes32 key) {
             return n.retrieveEmailAt(key);
         }

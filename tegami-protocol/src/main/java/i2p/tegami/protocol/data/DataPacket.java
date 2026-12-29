@@ -23,12 +23,14 @@ package i2p.tegami.protocol.data;
  * A data packet (spec section 7): stored in the DHT or carried in a response.
  * Every data packet starts with {@code TYPE} (one ASCII letter) and {@code VER}.
  */
-public sealed interface DataPacket permits EmailPacket, IndexPacket, KeyBundle, DeletionInfo, PeerList, NodeRecord {
+public sealed interface DataPacket permits EmailPacket, IndexPacket, KeyBundle, SuccessionPart, DeletionInfo,
+        PeerList, NodeRecord {
 
     byte TYPE_EMAIL = 'E';
     byte TYPE_FRAGMENT = 'U';
     byte TYPE_INDEX = 'I';
     byte TYPE_BUNDLE = 'B';
+    byte TYPE_SUCCESSION = 'C';
     byte TYPE_DELETION = 'T';
     byte TYPE_PEERS = 'L';
     byte TYPE_NODE = 'Z';

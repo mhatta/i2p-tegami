@@ -49,14 +49,19 @@ import i2p.tegami.protocol.MalformedPacketException;
 public final class MailHeader {
     public static final int FLAG_SIGNED = 0x01;
     public static final int FLAG_PAIR = 0x02;
-    private static final int KNOWN_FLAGS = FLAG_SIGNED | FLAG_PAIR;
+    /** The signing key is not the one the address was made with: {@code SKH} and {@code SHC} follow {@code SRH}. */
+    public static final int FLAG_REPLACED = 0x04;
+    /** The certificate for the signing key stands at the beginning of MSG_ALL. */
+    public static final int FLAG_CERTIFICATE = 0x08;
+    private static final int KNOWN_FLAGS = FLAG_SIGNED | FLAG_PAIR | FLAG_REPLACED | FLAG_CERTIFICATE;
 
     /** Length without the optional parts: FLAGS, RCPT, MSIZE, MHASH. */
     public static final int BASE_SIZE = 1 + 32 + 4 + 32; // 69
     public static final int PAIR_SIZE = 32 + 4;
     public static final int SIGNED_SIZE = CompositeSignature.PUBLIC_KEY_SIZE + ReserveKey.HASH_SIZE
             + CompositeSignature.SIGNATURE_SIZE;
-    public static final int MAX_SIZE = BASE_SIZE + PAIR_SIZE + SIGNED_SIZE; // 5,494
+    public static final int REPLACED_SIZE = 32 + 32;
+    public static final int MAX_SIZE = BASE_SIZE + PAIR_SIZE + SIGNED_SIZE + REPLACED_SIZE; // 5,558
 
     private final int flags;
     private final Bytes32 recipient;
@@ -66,10 +71,14 @@ public final class MailHeader {
     private final long pairFrom;
     private final CompositeSignature.PublicKey senderKey;
     private final byte[] senderReserve;
+    /** {@code SKH} and {@code SHC} with REPLACED, else {@code null}. */
+    private final byte[] senderKeyHash;
+    private final Bytes32 succession;
     private final byte[] signature;
 
     private MailHeader(int flags, Bytes32 recipient, long messageSize, Bytes32 messageHash, Bytes32 pairSecret,
-            long pairFrom, CompositeSignature.PublicKey senderKey, byte[] senderReserve, byte[] signature) {
+            long pairFrom, CompositeSignature.PublicKey senderKey, byte[] senderReserve, byte[] senderKeyHash,
+            Bytes32 succession, byte[] signature) {
         this.flags = flags;
         this.recipient = recipient;
         this.messageSize = messageSize;
@@ -78,6 +87,8 @@ public final class MailHeader {
         this.pairFrom = pairFrom;
         this.senderKey = senderKey;
         this.senderReserve = senderReserve;
+        this.senderKeyHash = senderKeyHash;
+        this.succession = succession;
         this.signature = signature;
     }
 
@@ -89,7 +100,7 @@ public final class MailHeader {
     /** An anonymous (unsigned) header, without a pair proposal. */
     public static MailHeader anonymous(Bytes32 recipient, long messageSize, Bytes32 messageHash) {
         checkU32(messageSize);
-        return new MailHeader(0, recipient, messageSize, messageHash, null, 0, null, null, null);
+        return new MailHeader(0, recipient, messageSize, messageHash, null, 0, null, null, null, null, null);
     }
 
     /**
@@ -103,8 +114,25 @@ public final class MailHeader {
      */
     public static MailHeader signed(CompositeSignature.PrivateKey sender, byte[] senderReserve, Bytes32 msid, int nfr,
             Bytes32 recipient, long messageSize, Bytes32 messageHash, Bytes32 pairSecret, long pairFrom, SecureRandom random) {
+        return signed(sender, senderReserve, null, false, msid, nfr, recipient, messageSize, messageHash, pairSecret,
+                pairFrom, random);
+    }
+
+    /**
+     * As above, of an identity that may have replaced its signing key.
+     *
+     * @param s        the certificate for {@code sender}, or {@code null} if it is the first key
+     * @param attached whether the certificate stands at the beginning of MSG_ALL
+     */
+    public static MailHeader signed(CompositeSignature.PrivateKey sender, byte[] senderReserve, Succession s,
+            boolean attached, Bytes32 msid, int nfr, Bytes32 recipient, long messageSize, Bytes32 messageHash,
+            Bytes32 pairSecret, long pairFrom, SecureRandom random) {
         checkU32(messageSize);
-        int flags = FLAG_SIGNED | (pairSecret != null ? FLAG_PAIR : 0);
+        int flags = FLAG_SIGNED | (pairSecret != null ? FLAG_PAIR : 0) | (s != null ? FLAG_REPLACED : 0)
+                | (attached ? FLAG_CERTIFICATE : 0);
+        if (attached && s == null) {
+            throw new IllegalArgumentException("no certificate to attach");
+        }
         if (pairSecret != null) {
             checkU32(pairFrom);
         } else {
@@ -114,14 +142,16 @@ public final class MailHeader {
             throw new IllegalArgumentException("RH must be 32 bytes");
         }
         byte[] reserve = senderReserve.clone();
+        byte[] kh = s == null ? null : s.keyHash();
+        Bytes32 hc = s == null ? null : s.hash();
         MailHeader unsigned = new MailHeader(flags, recipient, messageSize, messageHash, pairSecret, pairFrom,
-                sender.publicKey(), reserve, null);
+                sender.publicKey(), reserve, kh, hc, null);
         byte[] tbs = unsigned.signedData(msid, nfr);
         byte[] sig = random == null
                 ? CompositeSignature.signDeterministic(sender, Labels.CTX_MAIL, tbs)
                 : CompositeSignature.sign(sender, Labels.CTX_MAIL, tbs, random);
         return new MailHeader(flags, recipient, messageSize, messageHash, pairSecret, pairFrom, sender.publicKey(),
-                reserve, sig);
+                reserve, kh, hc, sig);
     }
 
     private static void checkU32(long v) {
@@ -137,6 +167,10 @@ public final class MailHeader {
         if ((flags & ~KNOWN_FLAGS) != 0) {
             throw new MalformedPacketException("unknown FLAGS bits 0x" + Integer.toHexString(flags));
         }
+        if ((flags & FLAG_REPLACED) != 0 && (flags & FLAG_SIGNED) == 0
+                || (flags & FLAG_CERTIFICATE) != 0 && (flags & FLAG_REPLACED) == 0) {
+            throw new MalformedPacketException("REPLACED is for signed mail, and CERTIFICATE for REPLACED");
+        }
         if (length != sizeFor(flags)) {
             throw new MalformedPacketException("HLEN " + length + " does not match FLAGS");
         }
@@ -151,21 +185,29 @@ public final class MailHeader {
         }
         CompositeSignature.PublicKey senderKey = null;
         byte[] reserve = null;
+        byte[] kh = null;
+        Bytes32 hc = null;
         byte[] sig = null;
         if ((flags & FLAG_SIGNED) != 0) {
             senderKey = CompositeSignature.PublicKey.decode(r.bytes(CompositeSignature.PUBLIC_KEY_SIZE, "SSIGPK"));
             reserve = r.bytes(ReserveKey.HASH_SIZE, "SRH");
+            if ((flags & FLAG_REPLACED) != 0) {
+                kh = r.bytes(Address.HASH_SIZE, "SKH");
+                hc = r.bytes32("SHC");
+            }
             sig = r.bytes(CompositeSignature.SIGNATURE_SIZE, "SIG");
         }
         if (r.position() - start != length) {
             throw new MalformedPacketException("HDR length mismatch");
         }
-        return new MailHeader(flags, rcpt, msize, mhash, pairSecret, pairFrom, senderKey, reserve, sig);
+        return new MailHeader(flags, rcpt, msize, mhash, pairSecret, pairFrom, senderKey, reserve, kh, hc,
+                sig);
     }
 
     /** Encoded length for the given flags. */
     public static int sizeFor(int flags) {
-        return BASE_SIZE + ((flags & FLAG_PAIR) != 0 ? PAIR_SIZE : 0) + ((flags & FLAG_SIGNED) != 0 ? SIGNED_SIZE : 0);
+        return BASE_SIZE + ((flags & FLAG_PAIR) != 0 ? PAIR_SIZE : 0) + ((flags & FLAG_SIGNED) != 0 ? SIGNED_SIZE : 0)
+                + ((flags & FLAG_REPLACED) != 0 ? REPLACED_SIZE : 0);
     }
 
     public int size() {
@@ -178,11 +220,15 @@ public final class MailHeader {
             w.bytes32(pairSecret).u32(pairFrom);
         }
         if (isSigned()) {
-            w.bytes(senderKey.encoded()).bytes(senderReserve).bytes(signature);
+            w.bytes(senderKey.encoded()).bytes(senderReserve);
+            if (isReplaced()) {
+                w.bytes(senderKeyHash).bytes32(succession);
+            }
+            w.bytes(signature);
         }
     }
 
-    /** The signed data: {@code MSID ‖ u16(NFR) ‖ FLAGS ‖ RCPT ‖ MSIZE ‖ MHASH ‖ (PAIRSEC ‖ PAIRFROM) ‖ SRH}. */
+    /** The signed data: {@code MSID ‖ u16(NFR) ‖ FLAGS ‖ RCPT ‖ MSIZE ‖ MHASH ‖ (PAIRSEC ‖ PAIRFROM) ‖ SRH ‖ (SKH ‖ SHC)}. */
     public byte[] signedData(Bytes32 msid, int nfr) {
         ByteWriter w = new ByteWriter(200).bytes32(msid).u16(nfr).u8(flags).bytes32(recipient).u32(messageSize)
                 .bytes32(messageHash);
@@ -191,6 +237,9 @@ public final class MailHeader {
         }
         if (isSigned()) {
             w.bytes(senderReserve); // or whoever gets the mail could make it one of another address
+        }
+        if (isReplaced()) {
+            w.bytes(senderKeyHash).bytes32(succession);
         }
         return w.toByteArray();
     }
@@ -208,6 +257,33 @@ public final class MailHeader {
 
     public boolean isSigned() {
         return (flags & FLAG_SIGNED) != 0;
+    }
+
+    /**
+     * Whether the signer says they have replaced their signing key. Then the
+     * signature alone does not show that it is {@link #senderAddress}: it also
+     * takes the certificate {@link #succession}, see {@link #verifyWith}.
+     */
+    public boolean isReplaced() {
+        return (flags & FLAG_REPLACED) != 0;
+    }
+
+    /** Whether the certificate stands at the beginning of MSG_ALL. */
+    public boolean hasCertificate() {
+        return (flags & FLAG_CERTIFICATE) != 0;
+    }
+
+    /** {@code SHC}: {@code HC} of the certificate for the signing key, or {@code null}. */
+    public Bytes32 succession() {
+        return succession;
+    }
+
+    /** Whether the mail is signed with the key that {@code s}, already verified, names for the sender's address. */
+    public void verifyWith(Succession s) throws InvalidPacketException {
+        if (!isReplaced() || !s.hash().equals(succession) || !s.signingKey().equals(senderKey)
+                || !s.address().equals(senderAddress())) {
+            throw new InvalidPacketException("the certificate is not that of the signer");
+        }
     }
 
     /** Whether the PAIR flag is set. Use {@link #trustedPairSecret()} to act on it. */
@@ -259,9 +335,13 @@ public final class MailHeader {
         return senderKey;
     }
 
-    /** The sender's address computed from {@code SSIGPK} and {@code SRH}, or {@code null} for anonymous mail. */
+    /**
+     * The sender's address computed from {@code SSIGPK} (or {@code SKH}) and {@code SRH}, or {@code null} for
+     * anonymous mail. With {@link #isReplaced} it is only claimed, as long as {@link #verifyWith} was not called.
+     */
     public Address senderAddress() {
-        return senderKey == null ? null : Address.of(senderKey, senderReserve);
+        return senderKey == null ? null : isReplaced() ? Address.of(senderKeyHash, senderReserve)
+                : Address.of(senderKey, senderReserve);
     }
 
     /** {@code SIG}, or {@code null}. */

@@ -56,6 +56,8 @@ shows as a failure of the tag.
 | Label | Use |
 |---|---|
 | `tegami/skey/v2`, `tegami/rkey/v2`, `tegami/addr/v2`, `tegami/chk/v1` | address and its checksum ([3.1](03-identities.md#31-addresses)) |
+| `tegami/copy/v1` | checksum of the copy of a reserve key ([3.5](03-identities.md#35-the-copy-of-a-reserve-key)) |
+| `tegami/succession/v1`, `tegami/cert/v1`, `tegami/cert-part/v1` | certificates ([3.4](03-identities.md#34-replaced-signing-keys)) |
 | `tegami/bundle/v1`, `tegami/kemid/v1` | key bundle ([3.2](03-identities.md#32-key-bundles)) |
 | `tegami/sig/v1` | composite signatures (2.2) |
 | `tegami/node/v1` | node IDs ([4.2](04-nodes.md#42-node-ids-and-records)) |

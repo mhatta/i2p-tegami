@@ -28,6 +28,7 @@ import java.util.List;
 import i2p.tegami.crypto.Address;
 import i2p.tegami.crypto.CompositeSignature;
 import i2p.tegami.crypto.DecryptionException;
+import i2p.tegami.crypto.ReserveCopy;
 import i2p.tegami.crypto.ReserveKey;
 import i2p.tegami.crypto.XWing;
 import i2p.tegami.protocol.Bytes32;
@@ -38,6 +39,7 @@ import i2p.tegami.protocol.ProtocolParams;
 import i2p.tegami.protocol.data.EmailPacket;
 import i2p.tegami.protocol.data.Fragment;
 import i2p.tegami.protocol.data.KeyBundle;
+import i2p.tegami.protocol.data.Succession;
 
 /**
  * A mail identity (spec 4.1): the long-term signing key and the reserve key,
@@ -78,8 +80,14 @@ public final class Identity {
     }
 
     private String name;
-    private final CompositeSignature.PrivateKey signingKey;
-    private final ReserveKey reserveKey;
+    private CompositeSignature.PrivateKey signingKey;
+    private ReserveKey reserveKey;
+    /** {@code KH}: the hash of the signing key that the address was made with. */
+    private final byte[] keyHash;
+    /** For {@link #signingKey}, or {@code null} if it is the first one. */
+    private Succession succession;
+    /** When the user last showed that they have a copy of the reserve key, or 0. */
+    private long copied;
     private final Address address;
     private final Address oldAddress;
     private final List<KemKey> keys = new ArrayList<>();
@@ -93,10 +101,23 @@ public final class Identity {
     /** @param oldAddress the version 1 address it had until 0.3.0, or {@code null} */
     Identity(String name, CompositeSignature.PrivateKey signingKey, ReserveKey reserveKey, Address oldAddress, int pow,
             List<KemKey> keys, long published) {
+        this(name, signingKey, null, reserveKey, 0, oldAddress, pow, keys, published);
+    }
+
+    /**
+     * @param succession the certificate for {@code signingKey}, or {@code null} if the address was made with it
+     * @param reserveKey perhaps only its public half
+     * @param copied     see {@link #copied}
+     */
+    Identity(String name, CompositeSignature.PrivateKey signingKey, Succession succession, ReserveKey reserveKey,
+            long copied, Address oldAddress, int pow, List<KemKey> keys, long published) {
         this.name = name;
         this.signingKey = signingKey;
+        this.succession = succession;
         this.reserveKey = reserveKey;
-        this.address = Address.of(signingKey.publicKey(), reserveKey.hash());
+        this.copied = copied;
+        this.keyHash = succession == null ? Address.keyHash(signingKey.publicKey()) : succession.keyHash();
+        this.address = Address.of(keyHash, reserveKey.hash());
         this.oldAddress = oldAddress;
         this.pow = pow;
         this.powBefore = pow;
@@ -155,6 +176,62 @@ public final class Identity {
 
     ReserveKey reserveKey() {
         return reserveKey;
+    }
+
+    /** The certificate for the signing key, or {@code null} if it is the first one. */
+    Succession succession() {
+        return succession;
+    }
+
+    /** Whether the secret half of the reserve key is in this store. */
+    public boolean hasReserveKey() {
+        return reserveKey.hasSeed();
+    }
+
+    /** When the user last showed that they have a copy of the reserve key (Unix ms), 0 if never. */
+    public long copied() {
+        return copied;
+    }
+
+    void setCopied(long when) {
+        copied = when;
+    }
+
+    /** What to write down; fails if the reserve key is not here any more. */
+    ReserveCopy reserveCopy() {
+        byte[] seed = reserveKey.seed();
+        try {
+            return new ReserveCopy(seed, keyHash);
+        } finally {
+            Arrays.fill(seed, (byte) 0);
+        }
+    }
+
+    /** Whether {@code c} is a copy of this identity's reserve key; slow if that is not here. */
+    boolean isCopy(ReserveCopy c) {
+        return hasReserveKey() ? reserveCopy().toString().equals(c.toString()) : c.address().equals(address);
+    }
+
+    /** Leaves only the public half of the reserve key here. */
+    void forgetReserveKey() {
+        ReserveKey whole = reserveKey;
+        reserveKey = ReserveKey.publicOnly(whole.publicKey());
+        whole.destroy();
+    }
+
+    /**
+     * Replaces the signing key, and the encryption key with it: whoever has
+     * the one has the other. Takes a second or more.
+     *
+     * @param reserve the reserve key, from here or from a copy
+     */
+    void replaceSigningKey(ReserveKey reserve, MailConfig config, long now, SecureRandom random) {
+        CompositeSignature.PrivateKey next = CompositeSignature.generate(random);
+        long since = succession == null ? now : Math.max(now, succession.since() + 1);
+        succession = Succession.create(keyHash, reserve, next.publicKey(), since, random);
+        signingKey.destroy();
+        signingKey = next;
+        renew(config, now, random);
     }
 
     /** Proof of work asked of first-time senders (the bundle's {@code POW}, spec 8.4). */
@@ -287,7 +364,9 @@ public final class Identity {
     /** The signed key bundle for the newest key (spec 4.3). */
     public KeyBundle bundle(SecureRandom random) {
         KemKey k = newestKey();
-        return KeyBundle.create(signingKey, reserveKey.hash(), k.publicKey(), k.from(), k.until(), pow, random);
+        return succession == null
+                ? KeyBundle.create(signingKey, reserveKey.hash(), k.publicKey(), k.from(), k.until(), pow, random)
+                : KeyBundle.create(signingKey, succession, k.publicKey(), k.from(), k.until(), pow, random);
     }
 
     @Override

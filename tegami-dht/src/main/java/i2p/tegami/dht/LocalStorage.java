@@ -34,6 +34,8 @@ import i2p.tegami.protocol.data.EmailPacket;
 import i2p.tegami.protocol.data.IndexCursor;
 import i2p.tegami.protocol.data.IndexPacket;
 import i2p.tegami.protocol.data.KeyBundle;
+import i2p.tegami.protocol.data.Succession;
+import i2p.tegami.protocol.data.SuccessionPart;
 import i2p.tegami.transport.Reply;
 
 /**
@@ -89,7 +91,7 @@ public final class LocalStorage {
         return indexTotal;
     }
 
-    /** {@code S}: stores an E, an I with one entry, or a B. */
+    /** {@code S}: stores an E, an I with one entry, a B or a C. */
     public synchronized Status store(DataPacket data, long now) {
         if (data instanceof EmailPacket e) {
             return storeEmail(e, now);
@@ -99,6 +101,9 @@ public final class LocalStorage {
         }
         if (data instanceof KeyBundle b) {
             return storeBundle(b, now);
+        }
+        if (data instanceof SuccessionPart p) {
+            return storeSuccessionPart(p, now);
         }
         return Status.INVALID_PACKET;
     }
@@ -212,6 +217,20 @@ public final class LocalStorage {
         if (b.until() <= now) {
             return Status.INVALID_PACKET;
         }
+        PacketStore.SuccessionMeta s = store.successionMeta(b.bkey());
+        if (b.isReplaced()) {
+            if (s == null || !s.hash().equals(b.succession())) {
+                // not known to be the owner's: whoever stores it has to store the certificate first
+                return Status.NO_DATA;
+            }
+            try {
+                b.verifyWith(store.succession(b.bkey()));
+            } catch (InvalidPacketException ex) {
+                return Status.INVALID_PACKET;
+            }
+        } else if (s != null) {
+            return Status.INVALID_PACKET; // signed with a key that was replaced, perhaps because it was stolen
+        }
         PacketStore.BundleMeta old = store.bundleMeta(b.bkey());
         if (old != null && b.from() <= old.from()) {
             return Status.DUPLICATE;
@@ -221,6 +240,104 @@ public final class LocalStorage {
         }
         store.putBundle(b);
         return Status.SUCCESS;
+    }
+
+    /** The parts of a certificate that is not complete yet; each fits its hash, but nobody vouches for the whole. */
+    private static final class Incomplete {
+        final SuccessionPart[] parts = new SuccessionPart[Succession.PARTS];
+        final long since;
+
+        Incomplete(long since) {
+            this.since = since;
+        }
+
+        boolean complete() {
+            for (SuccessionPart p : parts) {
+                if (p == null) {
+                    return false;
+                }
+            }
+            return true;
+        }
+    }
+
+    /** By {@code HC}, the oldest first. In memory only: whoever stores a certificate sends all parts at once. */
+    private final java.util.Map<Bytes32, Incomplete> incomplete = new java.util.LinkedHashMap<>();
+    static final int MAX_INCOMPLETE = 256;
+    static final long INCOMPLETE_MILLIS = 600_000L;
+
+    private Status storeSuccessionPart(SuccessionPart p, long now) {
+        if (!p.work().verifyBundle(p.bkey(), p.since())) {
+            return Status.INVALID_POW;
+        }
+        if (p.work().difficulty() < config.bundlePow()) {
+            return Status.INSUFFICIENT_POW;
+        }
+        if (p.since() > now + Protocol.BUNDLE_MAX_FUTURE.toMillis()) {
+            return Status.INVALID_PACKET;
+        }
+        PacketStore.SuccessionMeta held = store.successionMeta(p.bkey());
+        if (held != null && held.hash().equals(p.hash())) {
+            if (now - held.stored() > BETTER_TIME_MILLIS / 2) { // its owner stores it every day
+                store.putSuccession(p.bkey(), store.succession(p.bkey()), held.work(), now);
+            }
+            return Status.DUPLICATE;
+        }
+        if (held != null && p.since() <= held.since()) {
+            return Status.DUPLICATE;
+        }
+        if (held == null && store.successionKeys().size() >= config.maxSuccessions()) {
+            return Status.NO_SPACE;
+        }
+        incomplete.values().removeIf(i -> now - i.since >= INCOMPLETE_MILLIS);
+        Incomplete i = incomplete.get(p.hash());
+        if (i == null) {
+            if (incomplete.size() >= MAX_INCOMPLETE) {
+                incomplete.remove(incomplete.keySet().iterator().next());
+            }
+            i = new Incomplete(now);
+            incomplete.put(p.hash(), i);
+        }
+        i.parts[p.part()] = p;
+        if (!i.complete()) {
+            return Status.SUCCESS;
+        }
+        incomplete.remove(p.hash());
+        Succession s;
+        try {
+            s = Succession.join(List.of(i.parts));
+            Bytes32 ah = Bytes32.of(s.address().hash());
+            if (!KeyBundle.bkey(ah.bytes()).equals(p.bkey())) {
+                return Status.INVALID_PACKET;
+            }
+            s.verifyFor(ah);
+        } catch (i2p.tegami.protocol.MalformedPacketException | InvalidPacketException e) {
+            return Status.INVALID_PACKET;
+        }
+        store.putSuccession(p.bkey(), s, p.work(), now);
+        store.removeBundle(p.bkey()); // whatever bundle there is, it is of a key before this one
+        return Status.SUCCESS;
+    }
+
+    /** The part {@code part} of the certificate {@code hc}, or {@code null}; also while others are missing, since it fits {@code hc}. */
+    synchronized SuccessionPart successionPart(Bytes32 bkey, Bytes32 hc, int part) {
+        PacketStore.SuccessionMeta m = store.successionMeta(bkey);
+        if (m != null && m.hash().equals(hc)) {
+            return store.succession(bkey).parts().get(part).withWork(m.work());
+        }
+        Incomplete i = incomplete.get(hc);
+        SuccessionPart p = i == null ? null : i.parts[part];
+        return p == null || !p.bkey().equals(bkey) ? null : p;
+    }
+
+    /** All parts of the certificate for {@code bkey}, with their work; none if there is no certificate. */
+    synchronized List<SuccessionPart> successionParts(Bytes32 bkey) {
+        PacketStore.SuccessionMeta m = store.successionMeta(bkey);
+        return m == null ? List.of() : store.succession(bkey).parts().stream().map(p -> p.withWork(m.work())).toList();
+    }
+
+    synchronized List<Bytes32> successionKeys() {
+        return store.successionKeys();
     }
 
     /** {@code Q} for an E or a B, or the first page of an Index with no minimum. */
@@ -248,6 +365,10 @@ public final class LocalStorage {
             case DataPacket.TYPE_BUNDLE: {
                 KeyBundle b = store.bundle(key);
                 return b == null ? Reply.of(Status.NO_DATA) : Reply.of(b);
+            }
+            case DataPacket.TYPE_SUCCESSION: {
+                SuccessionPart p = minPow >= Succession.PARTS ? null : successionPart(key, after.key(), minPow);
+                return p == null ? Reply.of(Status.NO_DATA) : Reply.of(p);
             }
             default:
                 return Reply.of(Status.INVALID_PACKET);
@@ -361,8 +482,9 @@ public final class LocalStorage {
     /**
      * Removes what has been kept for {@code RETENTION} (spec 7.7): Email packets
      * and Index entries from their {@code TIME}, deletion records from the
-     * deletion time, and key bundles at {@code UNTIL}, since
-     * nobody may use them after that (spec 4.3).
+     * deletion time, key bundles at {@code UNTIL}, since
+     * nobody may use them after that (spec 4.3), and certificates
+     * {@code CERT_RETENTION} after they were last stored.
      *
      * @return the number of items removed
      */
@@ -387,6 +509,12 @@ public final class LocalStorage {
         for (Bytes32 k : store.bundleKeys()) {
             if (store.bundleMeta(k).until() <= now) {
                 store.removeBundle(k);
+                n++;
+            }
+        }
+        for (Bytes32 k : store.successionKeys()) {
+            if (store.successionMeta(k).stored() + Protocol.CERT_RETENTION.toMillis() <= now) {
+                store.removeSuccession(k);
                 n++;
             }
         }

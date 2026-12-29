@@ -65,6 +65,9 @@ public final class Protocol {
     /** A bundle whose {@code FROM} is further in the future than this is refused by storage nodes. */
     public static final Duration BUNDLE_MAX_FUTURE = Duration.ofDays(1);
 
+    /** {@code CERT_RETENTION}: how long storage nodes keep a certificate after it was last stored. */
+    public static final Duration CERT_RETENTION = Duration.ofDays(400);
+
     /** Most entries in one Index response (spec 7.3). */
     public static final int INDEX_RESPONSE_MAX = 100;
 

@@ -30,6 +30,7 @@ import i2p.tegami.protocol.data.DataPackets;
 import i2p.tegami.protocol.data.EmailPacket;
 import i2p.tegami.protocol.data.IndexPacket;
 import i2p.tegami.protocol.data.KeyBundle;
+import i2p.tegami.protocol.data.SuccessionPart;
 
 /**
  * {@code S}: store request. {@code DLEN u32 ‖ DATA}, where DATA is an Email
@@ -38,12 +39,12 @@ import i2p.tegami.protocol.data.KeyBundle;
 public record StoreRequest(Bytes32 cid, DataPacket data) implements CommPacket {
     public StoreRequest {
         if (!isStorable(data)) {
-            throw new IllegalArgumentException("only E, I with NP = 1, or B can be stored");
+            throw new IllegalArgumentException("only E, I with NP = 1, B or C can be stored");
         }
     }
 
     static boolean isStorable(DataPacket d) {
-        return d instanceof EmailPacket || d instanceof KeyBundle
+        return d instanceof EmailPacket || d instanceof KeyBundle || d instanceof SuccessionPart
                 || (d instanceof IndexPacket i && i.entries().size() == 1);
     }
 
@@ -61,7 +62,7 @@ public record StoreRequest(Bytes32 cid, DataPacket data) implements CommPacket {
         int dlen = r.length32("DLEN", Protocol.MAX_DGRAM);
         DataPacket d = DataPackets.decode(r.bytes(dlen, "DATA"), params);
         if (!isStorable(d)) {
-            throw new MalformedPacketException("store request must carry E, I with NP = 1, or B");
+            throw new MalformedPacketException("store request must carry E, I with NP = 1, B or C");
         }
         return new StoreRequest(cid, d);
     }

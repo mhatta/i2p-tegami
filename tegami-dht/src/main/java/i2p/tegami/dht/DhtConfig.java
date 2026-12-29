@@ -89,6 +89,11 @@ public record DhtConfig(int k, int alpha, int siblings, Duration lookupTimeout, 
         return 2L * Math.max(1, maxEmails);
     }
 
+    /** The most certificates for replaced signing keys, of 18 KB each: few identities ever have one. */
+    public int maxSuccessions() {
+        return maxBundles == 0 ? 0 : Math.max(1, maxBundles / 20);
+    }
+
     public DhtConfig withReplicateInterval(Duration interval, Duration jitter) {
         return new DhtConfig(k, alpha, siblings, lookupTimeout, bucketRefresh, interval, jitter, replicatePause,
                 maxFailures, storeMinAck, powFloor, maxIndexEntries, maxEmails, maxBundles, maxDeletions, retention,

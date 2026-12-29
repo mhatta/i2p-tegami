@@ -30,6 +30,7 @@ import java.util.List;
 import i2p.tegami.crypto.Address;
 import i2p.tegami.crypto.CompositeSignature;
 import i2p.tegami.crypto.DecryptionException;
+import i2p.tegami.crypto.ReserveCopy;
 import i2p.tegami.crypto.ReserveKey;
 import i2p.tegami.crypto.XWing;
 import i2p.tegami.protocol.Bytes32;
@@ -46,6 +47,8 @@ import i2p.tegami.protocol.data.IndexPacket;
 import i2p.tegami.protocol.data.KeyBundle;
 import i2p.tegami.protocol.data.MailHeader;
 import i2p.tegami.protocol.data.NodeRecord;
+import i2p.tegami.protocol.data.Succession;
+import i2p.tegami.protocol.data.SuccessionPart;
 import i2p.tegami.protocol.relay.ReturnHop;
 import i2p.tegami.protocol.relay.ReturnPath;
 
@@ -95,6 +98,7 @@ final class ProtocolVectors {
                 .append(P.maxRetHops()).append(".\n");
 
         KeyBundle bundle = bundle();
+        replaced();
         List<EmailPacket> mail = email();
         mailboxes();
         pow(mail.get(0));
@@ -130,6 +134,45 @@ final class ProtocolVectors {
         md.row("`WORK`", code(b.work().encode()));
         md.row("bundle (6,642 B)", digest(enc));
         return b;
+    }
+
+    // ------------------------------------------------------------ replaced signing key
+
+    private void replaced() {
+        byte[] seed = input("bob/reserve-seed", 32);
+        byte[] kh = Address.keyHash(bob.publicKey());
+        ReserveCopy copy = new ReserveCopy(seed, kh);
+        root.put("reserve_copy", Json.obj().put("identity", "bob").put("seed", toHex(seed)).put("kh", toHex(kh))
+                .put("copy", copy.toString()).put("grouped", copy.grouped()));
+        md.section("Copy of a reserve key (spec 3.5)", "bob's reserve key seed and `KH`.");
+        md.table("field", "value");
+        md.row("`KH`", code(kh));
+        md.row("copy", "`" + copy + "`");
+
+        CompositeSignature.PrivateKey second = key("bob-2");
+        long since = T0 + 40 * DAY;
+        Succession s = Succession.create(kh, ReserveKey.fromSeed(seed), second.publicKey(), since, null);
+        byte[] kem = XWing.publicKey(input("bob-2/kem-seed", 32));
+        KeyBundle b = KeyBundle.createDeterministic(second, s, kem, since, since + 30 * DAY, 12).withWork(Protocol.BUNDLE_POW);
+        List<Object> parts = Json.list();
+        ProofOfWork work = ProofOfWork.computeBundle(b.bkey(), since, Protocol.BUNDLE_POW);
+        for (SuccessionPart p : s.parts()) {
+            parts.add(toHex(p.withWork(work).encode()));
+        }
+        root.put("certificate", Json.obj().put("identity", "bob").put("new_key", "bob-2").put("since", since)
+                .put("hc", s.hash().toHex()).put("certificate", toHex(s.encode())).put("parts", parts)
+                .put("bundle", toHex(b.encode())));
+        md.section("Replaced signing key (spec 3.4, 5.7)", "bob replaces the signing key by one with the seeds "
+                + "`input(\"bob-2/ed25519-seed\", 32)` and `input(\"bob-2/mldsa-seed\", 32)`, SINCE = " + since
+                + ", deterministic SLH-DSA. The bundle has the X-Wing seed `input(\"bob-2/kem-seed\", 32)`, FROM = SINCE and UNTIL = FROM + 30 days.");
+        md.table("field", "value");
+        md.row("certificate (18,299 B)", digest(s.encode()));
+        md.row("`HC`", "`" + s.hash().toHex() + "`");
+        for (SuccessionPart p : s.parts()) {
+            md.row("`C` packet " + p.part(), digest(p.withWork(work).encode()));
+        }
+        md.row("`WORK`", code(work.encode()));
+        md.row("bundle, version 3 (6,706 B)", digest(b.encode()));
     }
 
     // ------------------------------------------------------------ email

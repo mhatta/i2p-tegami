@@ -41,6 +41,7 @@ import i2p.tegami.protocol.data.DeletionInfo;
 import i2p.tegami.protocol.data.EmailPacket;
 import i2p.tegami.protocol.data.IndexPacket;
 import i2p.tegami.protocol.data.KeyBundle;
+import i2p.tegami.protocol.data.SuccessionPart;
 import i2p.tegami.transport.Scheduler;
 
 /**
@@ -96,6 +97,13 @@ final class Replicator {
             }
             for (Bytes32 bkey : storage.bundleKeys()) {
                 chain = chain.thenCompose(v -> bundle(bkey)).thenCompose(v -> pause());
+            }
+            // large, and seldom needed: once a day each, and whenever a node lacks one for a bundle
+            long hour = scheduler.now() / 3_600_000L % 24;
+            for (Bytes32 bkey : storage.successionKeys()) {
+                if ((bkey.bytes()[0] & 0xFF) % 24 == hour) {
+                    chain = chain.thenCompose(v -> succession(bkey, peers(bkey))).thenCompose(v -> pause());
+                }
             }
             return chain.thenApply(v -> new Result(stored, deleted));
         });
@@ -153,7 +161,27 @@ final class Replicator {
         }
         List<I2PDestination> peers = peers(bkey);
         stored += peers.size();
-        return sendAll(peers, cid -> new StoreRequest(cid, b));
+        List<I2PDestination> lacking = java.util.Collections.synchronizedList(new ArrayList<>());
+        List<CompletableFuture<Void>> fs = new ArrayList<>();
+        for (I2PDestination p : peers) {
+            fs.add(node.askQuietly(p, cid -> new StoreRequest(cid, b)).thenAccept(r -> {
+                if (r != null && r.status() == Status.NO_DATA && b.isReplaced()) {
+                    lacking.add(p); // it does not know the certificate
+                }
+            }));
+        }
+        return CompletableFuture.allOf(fs.toArray(new CompletableFuture<?>[0])).thenCompose(v -> lacking.isEmpty()
+                ? CompletableFuture.completedFuture(null)
+                : succession(bkey, lacking).thenCompose(x -> sendAll(lacking, cid -> new StoreRequest(cid, b))));
+    }
+
+    private CompletableFuture<Void> succession(Bytes32 bkey, List<I2PDestination> peers) {
+        CompletableFuture<Void> chain = CompletableFuture.completedFuture(null);
+        for (SuccessionPart p : storage.successionParts(bkey)) {
+            stored += peers.size();
+            chain = chain.thenCompose(v -> sendAll(peers, cid -> new StoreRequest(cid, p)));
+        }
+        return chain;
     }
 
     /** Outcome of asking with {@code Y}: a valid deletion record, and who answered "no record". */

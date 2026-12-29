@@ -43,8 +43,8 @@ public record FetchRequest(Bytes32 cid, byte dataType, Bytes32 key, int minPow, 
         if (dataType != DataPacket.TYPE_DELETION) {
             Requests.checkRetrievableType(dataType);
         }
-        if (dataType != DataPacket.TYPE_INDEX && (minPow != 0 || !after.isStart())) {
-            throw new IllegalArgumentException("MINPOW and the cursor are for an Index only");
+        if (!Requests.cursorFits(dataType, minPow, after.time(), after.key())) {
+            throw new IllegalArgumentException("MINPOW and the cursor do not fit DTYP");
         }
         if (minPow < 0 || minPow > 0xFF) {
             throw new IllegalArgumentException("MINPOW is u8");
@@ -73,7 +73,7 @@ public record FetchRequest(Bytes32 cid, byte dataType, Bytes32 key, int minPow, 
     @Override
     public void writeBody(ByteWriter w) {
         w.u8(dataType).bytes32(key);
-        if (dataType == DataPacket.TYPE_INDEX) {
+        if (Requests.hasCursor(dataType)) {
             w.u8(minPow).u64(after.time()).bytes32(after.key());
         }
         w.var16(first.encoded()).bytes(returnPath);
@@ -85,9 +85,12 @@ public record FetchRequest(Bytes32 cid, byte dataType, Bytes32 key, int minPow, 
         Bytes32 key = r.bytes32("KEY");
         int minPow = 0;
         IndexCursor after = IndexCursor.START;
-        if (dtyp == DataPacket.TYPE_INDEX) {
+        if (Requests.hasCursor(dtyp)) {
             minPow = r.u8("MINPOW");
             after = new IndexCursor(r.u64("BTIME"), r.bytes32("BKEY"));
+            if (!Requests.cursorFits(dtyp, minPow, after.time(), after.key())) {
+                throw new MalformedPacketException("no such part of a certificate");
+            }
         }
         int flen = r.length16("FLEN", I2PDestination.LENGTH);
         I2PDestination first = I2PDestination.parse(r.bytes(flen, "FIRST"));

@@ -18,10 +18,9 @@ version of the address format.
 Everywhere else only `RH` is seen, never `RPK`. An implementation MUST NOT refuse a
 bundle or a mail because of an `RH` it knows nothing about: that is so for all of them.
 
-The reserve key signs nothing in this version. It is there so that a later version
-can let an identity replace its signing keys and keep its address, should they be
-stolen or their algorithms be broken; it rests on a hash function alone. Added
-later, it would have changed every address. Each identity MUST have a reserve key
+The reserve key signs one thing only: that an identity has replaced its signing keys
+(3.4), because they were stolen, or lost, or their algorithms broken. `KH` then stays that of
+the first ones, and so does the address. The reserve key rests on a hash function alone. Each identity MUST have a reserve key
 of its own, and MUST NOT share its seed with another.
 
 Version 0x01, which I2P-Tegami used up to 0.3.0, had
@@ -61,13 +60,24 @@ regularly. The key bundle binds it to the address. It is stored in the DHT at
 
 A bundle is 6642 bytes.
 
+The bundle of an identity that has replaced its signing key (3.4) has VER 0x03 and is
+6706 bytes. `SIGPK` is the new key, and two more fields follow `RH`, which `SIG` covers, too:
+
+| Field | Size | Content |
+|---|---|---|
+| KH | [32] | that of the first signing key (3.1) |
+| HC | [32] | hash of the certificate (3.4) |
+
 Whoever uses or stores a bundle MUST check that
 
 1. `AH` computed from it is the one expected: that of the address, or the one
    behind the DHT key;
 2. `KEMID` matches `KEMPK`;
 3. `SIG` is valid;
-4. `FROM` < `UNTIL`, and `UNTIL` - `FROM` is at most 90 days.
+4. `FROM` < `UNTIL`, and `UNTIL` - `FROM` is at most 90 days;
+5. with VER 0x03, the certificate with the hash `HC` is valid, and names `SIGPK` as well as the `KH` and `RH`
+   of the bundle. With `KH` in it, anybody can make a bundle of VER 0x03 for any address: without the
+   certificate it proves nothing.
 
 A storage node MUST also check `WORK`, and SHOULD do so first; others need not. A
 sender MUST also check that the current time is in [`FROM`, `UNTIL`), and
@@ -88,5 +98,56 @@ storage nodes and senders keep the bundle with the larger `FROM`, so one that di
 only in `POW` would not replace the one before. What to take from senders who do not know
 of the change yet is in [8.3](08-mail.md#83-receiving).
 
-There is no way yet to revoke or replace a signing key. The reserve key (3.1) is meant
-for that.
+## 3.4. Replaced signing keys
+
+A certificate says that an identity has a new signing key:
+
+| Field | Size | Content |
+|---|---|---|
+| VER | u8 | 0x01 |
+| KH | [32] | that of the first signing key (3.1) |
+| RALG | u8 | 0x01, SLH-DSA-SHA2-192s |
+| RPK | [48] | the public reserve key |
+| SINCE | u64 | when the key was replaced |
+| SUITE | u8 | that of the new key, 0x01 |
+| SIGPK | [1984] | the new public signing keys |
+| RSIG | [16224] | signature of the reserve key over `"tegami/succession/v1"` and all fields above |
+
+It is 18299 bytes. `RSIG` is SLH-DSA as in FIPS 205, the pure variant with an empty context. Whoever
+checks a certificate computes the address from `KH`, `RALG` and `RPK`, MUST compare it with the one expected,
+and MUST check `RSIG`.
+
+A certificate stands for itself: it does not name the one before, however often the key was replaced. Of
+several for one address, the one with the largest `SINCE` counts, and all other keys count no more, the first one
+included. One whose `SINCE` is more than a day in the future MUST be refused.
+
+It is cut into three pieces, and has a hash made of theirs, so that each can be checked by itself:
+
+    DATA_i = bytes 6100 i to 6100 (i + 1) of the certificate, i = 0, 1, 2; the last one is shorter
+    H_i    = H("tegami/cert-part/v1", u8(i) | DATA_i)
+    HC     = H("tegami/cert/v1", H_0 | H_1 | H_2)
+
+It is stored where the key bundles of the address are ([5.7](05-data-packets.md#57-certificates-c)). The owner stores it
+again whenever it stores its bundle, and first the certificate. With a new signing key it MUST also make a new
+encryption key.
+
+A program that has seen a valid certificate of an address SHOULD remember its `HC`, `SINCE` and signing key, and MUST then
+refuse what is signed with an older key.
+
+> The version of this text that first has certificates is there so that everybody can read them. The reference
+> implementation does not let its users replace a key before 0.6.0: programs up to 0.5.2 could not write to them any more.
+
+## 3.5. The copy of a reserve key
+
+The reserve key helps only if it is somewhere else than the signing key. So that a user can keep it on paper, it
+has a form like that of an address:
+
+    CHK  = H("tegami/copy/v1", 0x01 | RALG | SEED | KH)[0:4]
+    COPY = "tgk1" | Base32(0x01 | RALG | SEED | KH | CHK)        116 characters
+
+`SEED` is that of [A.3](a-local-storage.md#a3-the-reserve-key). With `KH`, the copy is all that is needed to make a
+certificate for a new signing key. It does not open any mail.
+
+A reader ignores white space and the difference between upper and lower case, and MUST check the prefix, the
+length, the Base32, the versions and `CHK`. A program SHOULD tell its user what they have there when they give it a
+copy in the place of an address, and MUST NOT send it anywhere. A QR code holds `COPY` and nothing else.

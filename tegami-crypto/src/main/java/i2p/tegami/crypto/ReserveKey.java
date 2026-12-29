@@ -24,8 +24,11 @@ import java.security.SecureRandom;
 import javax.security.auth.Destroyable;
 
 import org.bouncycastle.crypto.generators.SLHDSAKeyPairGenerator;
+import org.bouncycastle.crypto.params.ParametersWithRandom;
 import org.bouncycastle.crypto.params.SLHDSAParameters;
 import org.bouncycastle.crypto.params.SLHDSAPrivateKeyParameters;
+import org.bouncycastle.crypto.params.SLHDSAPublicKeyParameters;
+import org.bouncycastle.crypto.signers.SLHDSASigner;
 
 /**
  * An identity's reserve key (spec section 3.1): an SLH-DSA-SHA2-192s key
@@ -44,6 +47,8 @@ public final class ReserveKey implements Destroyable {
     public static final int SEED_SIZE = 32;
     public static final int PUBLIC_KEY_SIZE = 48;
     public static final int HASH_SIZE = 32;
+
+    public static final int SIGNATURE_SIZE = 16_224;
 
     private static final int N = 24;
 
@@ -73,6 +78,46 @@ public final class ReserveKey implements Destroyable {
         checkLength(seed, SEED_SIZE);
         checkLength(publicKey, PUBLIC_KEY_SIZE);
         return new ReserveKey(seed.clone(), publicKey.clone());
+    }
+
+    /** The public half alone, when the seed is kept elsewhere: {@link #hasSeed} is false. */
+    public static ReserveKey publicOnly(byte[] publicKey) {
+        checkLength(publicKey, PUBLIC_KEY_SIZE);
+        return new ReserveKey(null, publicKey.clone());
+    }
+
+    /** Whether it can sign. */
+    public boolean hasSeed() {
+        return seed != null && !destroyed;
+    }
+
+    /**
+     * Signs with SLH-DSA; takes about a second on a PC.
+     *
+     * @param random for the hedged variant, or {@code null} for the deterministic one (test vectors only)
+     */
+    public byte[] sign(byte[] message, SecureRandom random) {
+        byte[] s = seed();
+        SLHDSAPrivateKeyParameters sk = privateKey(s);
+        try {
+            SLHDSASigner signer = new SLHDSASigner();
+            signer.init(true, random == null ? sk : new ParametersWithRandom(sk, random));
+            return signer.generateSignature(message);
+        } finally {
+            Bytes.zeroize(s);
+            sk.destroy();
+        }
+    }
+
+    /** Checks a signature of {@link #sign}. */
+    public static boolean verify(byte[] publicKey, byte[] message, byte[] signature) {
+        checkLength(publicKey, PUBLIC_KEY_SIZE);
+        if (signature.length != SIGNATURE_SIZE) {
+            return false;
+        }
+        SLHDSASigner signer = new SLHDSASigner();
+        signer.init(false, new SLHDSAPublicKeyParameters(SLHDSAParameters.sha2_192s, publicKey));
+        return signer.verifySignature(message, signature);
     }
 
     private static void checkLength(byte[] b, int length) {
@@ -124,13 +169,18 @@ public final class ReserveKey implements Destroyable {
         if (destroyed) {
             throw new IllegalStateException("key destroyed");
         }
+        if (seed == null) {
+            throw new IllegalStateException("only the public half is here");
+        }
         return seed.clone();
     }
 
     @Override
     public void destroy() {
         destroyed = true;
-        Bytes.zeroize(seed);
+        if (seed != null) {
+            Bytes.zeroize(seed);
+        }
     }
 
     @Override

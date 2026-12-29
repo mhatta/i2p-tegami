@@ -52,8 +52,8 @@ A message is one datagram:
 
 | TYPE | Name | Fields | DATA of the response |
 |---|---|---|---|
-| `S` | store | DLEN u32, DATA: an `E`, a `B`, or an `I` with one entry | |
-| `Q` | retrieve | DTYP u8 (`E`, `I`, `B`), KEY [32]; for `I` also MINPOW u8, BTIME u64, BKEY [32] | the data packet |
+| `S` | store | DLEN u32, DATA: an `E`, a `B`, a `C`, or an `I` with one entry | |
+| `Q` | retrieve | DTYP u8 (`E`, `I`, `B`, `C`), KEY [32]; for `I` and `C` also MINPOW u8, BTIME u64, BKEY [32] | the data packet |
 | `Y` | deletion query | KEY [32] | `T` |
 | `D` | delete Email packet | KEY [32], DA [32] | |
 | `X` | delete Index entries | MBX [32], N u8, N times (KEY [32], DA [32]) | |

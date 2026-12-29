@@ -69,7 +69,16 @@ Entries with the same `KEY` and different `DV` are kept side by side.
 **Key bundle.** Check it as in [3.2](03-identities.md#32-key-bundles), and refuse
 it if its work is too little or wrong, `FROM` is more than one day in the future, or
 `UNTIL` has passed. Of two bundles for one
-`BKEY`, keep the one with the larger `FROM`; status 7 for the other.
+`BKEY`, keep the one with the larger `FROM`; status 7 for the other. If the node holds a certificate for `BKEY`, refuse a
+bundle of VER 0x02, with status 3: its key was replaced, perhaps because it was stolen. Take one of VER 0x03 only if
+the node holds the certificate with its `HC`; without it, answer status 2, and whoever stores the bundle stores the certificate
+first.
+
+**Part of a certificate.** Check its hash, its proof of work as for a key bundle, and that `SINCE` is not more than one day in
+the future. If the node holds a certificate for `BKEY` whose `SINCE` is the same or larger: status 7. Else keep the part, with
+status 0, until all three are there, but only for a while and only so many (10 minutes and 256 certificates in the reference
+implementation). Then check the certificate, and that its address belongs to `BKEY`: status 3 if not. A valid one takes the place
+of an older one, and the bundle held for `BKEY` is deleted.
 
 A node MUST limit what it stores, and answers status 6 when it is full. If a
 mailbox is full (10000 entries in the reference implementation), a new entry
@@ -78,13 +87,16 @@ the oldest goes first.
 
 Email packets and Index entries are kept for `RETENTION` from TIME, deletion
 records for `RETENTION` from the deletion, and bundles SHOULD be dropped
-at `UNTIL`: nobody may use them after that.
+at `UNTIL`: nobody may use them after that. A certificate is kept for `CERT_RETENTION` after it was last stored.
 
 ## 6.5. Retrieving
 
 `Q` for `E` or `B` returns the packet or status 2. The one who asks MUST check
 the packet by itself. Of several bundles it takes the one with the largest
 `FROM`.
+
+`Q` for `C` returns one part of a certificate, or status 2: `KEY` is the `BKEY` of the address, `MINPOW` the number of the part,
+`BTIME` 0, and the `BKEY` of the request the `HC` of the certificate.
 
 `Q` for `I` returns at most 100 entries: those with a difficulty of at least
 `MINPOW` which come after the cursor (`BTIME`, `BKEY`), newest first; among
@@ -125,7 +137,8 @@ each Email packet and Index entry it holds:
    no record;
 3. else sends them the item with `S`, with its TIME.
 
-Key bundles are sent without step 1. A node that is no longer among the closest
+Key bundles are sent without step 1, and certificates, too, but once a day only. If a node answers a bundle of VER 0x03 with
+status 2, it gets the certificate and then the bundle again. A node that is no longer among the closest
 MAY keep an item until it expires.
 
 ## 6.8. Anchors

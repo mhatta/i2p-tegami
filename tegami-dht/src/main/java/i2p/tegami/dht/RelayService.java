@@ -223,6 +223,8 @@ final class RelayService {
         switch (g.dataType()) {
             case DataPacket.TYPE_EMAIL -> got = dht.retrieveEmail(g.key()).thenApply(o -> o.map(DataPacket::encode));
             case DataPacket.TYPE_BUNDLE -> got = dht.retrieveBundle(g.key()).thenApply(o -> o.map(DataPacket::encode));
+            case DataPacket.TYPE_SUCCESSION -> got = dht.retrieveSuccessionPart(g.key(), g.after().key(), g.minPow())
+                    .thenApply(o -> o.map(DataPacket::encode));
             case DataPacket.TYPE_DELETION -> got = dht.retrieveDeletion(g.key()).thenApply(o -> o.map(DataPacket::encode));
             case DataPacket.TYPE_INDEX -> got = dht.retrieveIndex(g.key(), g.minPow(), g.after())
                     .thenApply(page -> page.entries().isEmpty() ? Optional.empty()

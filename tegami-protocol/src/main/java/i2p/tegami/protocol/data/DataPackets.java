@@ -35,13 +35,16 @@ public final class DataPackets {
         if (data.length < 2) {
             throw new MalformedPacketException("data packet too short");
         }
-        if ((data[1] & 0xFF) != (data[0] == DataPacket.TYPE_BUNDLE ? KeyBundle.VERSION : Protocol.VERSION)) {
+        int version = data[1] & 0xFF;
+        if (data[0] == DataPacket.TYPE_BUNDLE ? version != KeyBundle.VERSION && version != KeyBundle.VERSION_REPLACED
+                : version != Protocol.VERSION) {
             throw new MalformedPacketException("unknown data packet version " + (data[1] & 0xFF));
         }
         return switch (data[0]) {
             case DataPacket.TYPE_EMAIL -> EmailPacket.decode(data, params);
             case DataPacket.TYPE_INDEX -> IndexPacket.decode(data);
             case DataPacket.TYPE_BUNDLE -> KeyBundle.decode(data);
+            case DataPacket.TYPE_SUCCESSION -> SuccessionPart.decode(data);
             case DataPacket.TYPE_DELETION -> DeletionInfo.decode(data);
             case DataPacket.TYPE_PEERS -> PeerList.decode(data);
             case DataPacket.TYPE_NODE -> NodeRecord.decode(data);

@@ -9,6 +9,9 @@ Fixed for version 1; a node that uses other values does not interoperate:
 | `EMAIL_SIZE` | 8192 | Email packet, bytes |
 | `FRAGMENT_SIZE` | 6960 | fragment inside it, bytes |
 | `BUNDLE_SIZE` | 6642 | key bundle, bytes |
+| `BUNDLE_SIZE_REPLACED` | 6706 | key bundle after the signing key was replaced, bytes |
+| `CERT_SIZE` | 18299 | certificate, bytes |
+| `CERT_PARTS` | 3 | pieces it travels in |
 | `RELAY_SIZE` | 16384 | relay request, bytes |
 | `RETURN_DATA_SIZE` | 9216 | fetched data in a relay return, bytes |
 | `RET_BLOCK_SIZE` | 1584 | block of the way back, bytes |
@@ -21,7 +24,8 @@ Fixed for version 1; a node that uses other values does not interoperate:
 | `BUNDLE_POW` | 18 | least proof of work for a key bundle, bits |
 | `RETENTION` | 100 | days that items are kept |
 | `BUNDLE_MAX_VALIDITY` | 90 | days between `FROM` and `UNTIL` |
-| `BUNDLE_MAX_FUTURE` | 1 | days that `FROM` may be ahead |
+| `BUNDLE_MAX_FUTURE` | 1 | days that `FROM` and `SINCE` may be ahead |
+| `CERT_RETENTION` | 400 | days that a certificate is kept after it was last stored |
 
 Choices of the reference implementation:
 

@@ -35,6 +35,7 @@ import i2p.tegami.protocol.data.DeletionInfo;
 import i2p.tegami.protocol.data.EmailPacket;
 import i2p.tegami.protocol.data.IndexCursor;
 import i2p.tegami.protocol.data.KeyBundle;
+import i2p.tegami.protocol.data.Succession;
 import i2p.tegami.transport.Futures;
 
 /**
@@ -69,6 +70,11 @@ final class LateNetwork implements MailNetwork {
     @Override
     public CompletableFuture<Optional<KeyBundle>> retrieveBundle(Bytes32 bkey) {
         return with(n -> n.retrieveBundle(bkey));
+    }
+
+    @Override
+    public CompletableFuture<Optional<Succession>> retrieveSuccession(Bytes32 bkey, Bytes32 hc) {
+        return with(n -> n.retrieveSuccession(bkey, hc));
     }
 
     @Override

@@ -57,10 +57,15 @@ they know, not even when an identity moved from an address of version 0x01 to on
 trusted for other reasons. Whoever has the key bundles of both versions sees that they
 have the same signing key.
 
-**A stolen signing key** can be used until its owner gives up the address: it cannot
-be revoked. The reserve key ([3.1](03-identities.md#31-addresses)) is meant to change that, but signs nothing
-yet, and will help against theft only if it is kept somewhere else than the signing
-key. The reference implementation keeps both in the same store.
+**A stolen signing key** can be used until its owner replaces it ([3.4](03-identities.md#34-replaced-signing-keys)). Even then
+the thief can write to those who have not heard of it: a recipient learns of the certificate from the owner's next mail or bundle, and
+does not look for it. Storage nodes that never got the certificate, or say so, still hand out a bundle of the old key.
+Who has the reserve key, too, has the address for good, and nobody can tell the two apart. So it
+SHOULD be kept elsewhere ([3.5](03-identities.md#35-the-copy-of-a-reserve-key)). The reference implementation keeps it in the same store
+until the user has made a copy and asks for it to be erased.
+
+**A replaced key can be seen.** The bundle of such an identity has another version and size, and its certificate is public and says
+when the key was replaced. `KH` and `RPK` in it show nothing that the address did not commit to.
 
 **Signatures cannot be denied.** The recipient of a signed mail can prove to
 others who wrote it. Whoever does not want that has to write anonymously.

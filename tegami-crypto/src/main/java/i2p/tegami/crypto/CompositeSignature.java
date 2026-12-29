@@ -97,6 +97,16 @@ public final class CompositeSignature {
             return mldsa.clone();
         }
 
+        @Override
+        public boolean equals(Object o) {
+            return o instanceof PublicKey k && java.util.Arrays.equals(encoded(), k.encoded());
+        }
+
+        @Override
+        public int hashCode() {
+            return java.util.Arrays.hashCode(encoded());
+        }
+
         public byte[] encoded() {
             return Bytes.concat(ed25519, mldsa);
         }

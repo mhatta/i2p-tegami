@@ -374,4 +374,73 @@ abstract class LocalStorageTest {
             return new MemoryPacketStore();
         }
     }
+
+    /** A certificate takes the place of whatever bundle there is, and after it only the new key counts. */
+    @Test
+    void afterACertificateTheOldKeyIsRefused() {
+        TestPackets.Replaced id = new TestPackets.Replaced(T0 + DAY);
+        long now = T0 + DAY;
+        Bytes32 bkey = id.before(T0).bkey();
+        assertEquals(Status.SUCCESS, s.store(id.before(T0), T0));
+        assertEquals(Status.NO_DATA, s.store(id.after(now), now), "nobody has shown that this is the owner's key");
+        var parts = TestPackets.parts(id.certificate);
+        assertEquals(Status.INVALID_POW, s.store(parts.get(0).withWork(new ProofOfWork(1, 18, 1)), now));
+        assertEquals(Status.SUCCESS, s.store(parts.get(2), now));
+        assertEquals(Status.SUCCESS, s.store(parts.get(0), now));
+        assertEquals(parts.get(2).encode().length, s.successionPart(bkey, id.certificate.hash(), 2).encode().length);
+        assertEquals(Status.SUCCESS, s.retrieve(DataPacket.TYPE_BUNDLE, bkey).status(), "not complete yet");
+        assertEquals(Status.SUCCESS, s.store(parts.get(1), now));
+        assertEquals(Status.NO_DATA, s.retrieve(DataPacket.TYPE_BUNDLE, bkey).status());
+        assertEquals(Status.INVALID_PACKET, s.store(id.before(now + 5), now), "the thief has the old key only");
+        assertEquals(Status.SUCCESS, s.store(id.after(now), now));
+        assertEquals(Status.DUPLICATE, s.store(parts.get(1), now));
+
+        // a later one takes its place; an earlier one, or one from the future, does not
+        CompositeSignature.PrivateKey third = CompositeSignature.generate(R);
+        for (var p : TestPackets.parts(id.certificate(third.publicKey(), now - 1))) {
+            assertEquals(Status.DUPLICATE, s.store(p, now));
+        }
+        for (var p : TestPackets.parts(id.certificate(third.publicKey(), now + 2 * DAY))) {
+            assertEquals(Status.INVALID_PACKET, s.store(p, now));
+        }
+        for (var p : TestPackets.parts(id.certificate(third.publicKey(), now + 1))) {
+            assertEquals(Status.SUCCESS, s.store(p, now));
+        }
+        assertEquals(Status.NO_DATA, s.store(id.after(now + 9), now));
+        // it outlives the bundles, but not for ever
+        s.expire(now + 399 * DAY);
+        assertEquals(1, s.successionKeys().size());
+        assertEquals(Status.INVALID_PACKET, s.store(id.before(now + 399 * DAY), now + 399 * DAY));
+        s.expire(now + 400 * DAY);
+        assertEquals(0, s.successionKeys().size());
+    }
+
+    @Test
+    void aCertificateMadeByAnotherIsRefused() {
+        TestPackets.Replaced id = new TestPackets.Replaced(T0);
+        Bytes32 bkey = id.before(T0).bkey();
+        byte[] enc = id.certificate.encode();
+        enc[enc.length - 1] ^= 1;
+        var forged = assertDoesNotThrow(() -> i2p.tegami.protocol.data.Succession.decode(enc));
+        Status last = null;
+        for (var p : TestPackets.parts(forged)) {
+            last = s.store(p, T0);
+        }
+        assertEquals(Status.INVALID_PACKET, last);
+        assertEquals(0, s.successionKeys().size());
+        assertEquals(Status.SUCCESS, s.store(id.before(T0), T0), "nothing has changed at " + bkey);
+    }
+
+    /** Parts that never become whole do not fill the memory, and do not stay. */
+    @Test
+    void incompleteCertificatesAreForgotten() {
+        TestPackets.Replaced id = new TestPackets.Replaced(T0);
+        var parts = TestPackets.parts(id.certificate);
+        s.store(parts.get(0), T0);
+        s.store(parts.get(1), T0);
+        s.store(TestPackets.parts(id.certificate(id.first.publicKey(), T0 + 1)).get(0), T0 + LocalStorage.INCOMPLETE_MILLIS);
+        assertEquals(null, s.successionPart(parts.get(0).bkey(), id.certificate.hash(), 0));
+        assertEquals(Status.SUCCESS, s.store(parts.get(2), T0 + LocalStorage.INCOMPLETE_MILLIS));
+        assertEquals(0, s.successionKeys().size());
+    }
 }

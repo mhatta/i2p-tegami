@@ -65,6 +65,8 @@ import i2p.tegami.protocol.data.IndexPacket;
 import i2p.tegami.protocol.data.KeyBundle;
 import i2p.tegami.protocol.data.NodeRecord;
 import i2p.tegami.protocol.data.PeerList;
+import i2p.tegami.protocol.data.Succession;
+import i2p.tegami.protocol.data.SuccessionPart;
 import i2p.tegami.transport.Messenger;
 import i2p.tegami.transport.Reply;
 import i2p.tegami.transport.RequestTimeoutException;
@@ -439,6 +441,9 @@ public final class DhtNode implements AutoCloseable, MailNetwork {
         if (p instanceof KeyBundle b) {
             return b.bkey();
         }
+        if (p instanceof SuccessionPart c) {
+            return c.bkey();
+        }
         throw new IllegalArgumentException("not a storable packet");
     }
 
@@ -571,7 +576,7 @@ public final class DhtNode implements AutoCloseable, MailNetwork {
      * lookup.
      */
     public CompletableFuture<Located<EmailPacket>> retrieveEmailAt(Bytes32 key) {
-        return nodesFor(key).thenCompose(nodes -> firstValid(nodes, DataPacket.TYPE_EMAIL, key, r -> {
+        return nodesFor(key).thenCompose(nodes -> firstValid(nodes, cid -> new RetrieveRequest(cid, DataPacket.TYPE_EMAIL, key), r -> {
             EmailPacket e = as(r, EmailPacket.class);
             if (e == null || !e.key().equals(key)) {
                 return null;
@@ -585,10 +590,27 @@ public final class DhtNode implements AutoCloseable, MailNetwork {
         }, () -> storage.email(key)).thenApply(v -> new Located<>(v, nodes)));
     }
 
-    /** Fetches the newest valid key bundle at {@code bkey} from all {@code k} closest nodes (spec 4.3). */
+    /** Certificates that were checked, by {@code HC}. */
+    private final Map<Bytes32, Succession> successions = new java.util.LinkedHashMap<>(16, 0.75f, true) {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<Bytes32, Succession> eldest) {
+            return size() > 32;
+        }
+    };
+    /** For so many different certificates it is looked whether they are right, when nodes answer with different ones. */
+    private static final int MAX_CERTIFICATES_TRIED = 4;
+
+    /**
+     * Fetches the newest valid key bundle at {@code bkey} from all {@code k}
+     * closest nodes (spec 6.5). One of a replaced signing key counts only with
+     * its certificate, which is fetched as well; then it is preferred to any
+     * without one, and that of the latest certificate to the others.
+     */
     public CompletableFuture<Optional<KeyBundle>> retrieveBundle(Bytes32 bkey) {
         return nodesFor(bkey).thenCompose(nodes -> askAll(nodes, cid -> new RetrieveRequest(cid,
-                DataPacket.TYPE_BUNDLE, bkey)).thenApply(rs -> {
+                DataPacket.TYPE_BUNDLE, bkey)).thenCompose(rs -> {
                     List<KeyBundle> found = new ArrayList<>();
                     for (Response r : rs) {
                         KeyBundle b = r == null ? null : as(r, KeyBundle.class);
@@ -599,19 +621,123 @@ public final class DhtNode implements AutoCloseable, MailNetwork {
                     if (nodes.contains(self) && storage.bundle(bkey) != null) {
                         found.add(storage.bundle(bkey));
                     }
-                    KeyBundle best = null;
+                    KeyBundle first = null;
+                    Map<Bytes32, KeyBundle> replaced = new HashMap<>();
+                    Map<Bytes32, Integer> votes = new HashMap<>();
                     for (KeyBundle b : found) {
                         try {
                             b.verifyForStorage(bkey, scheduler.now());
                         } catch (InvalidPacketException e) {
                             continue;
                         }
-                        if (best == null || b.supersedes(best)) {
-                            best = b;
+                        if (b.isReplaced()) {
+                            replaced.merge(b.succession(), b, (x, y) -> y.supersedes(x) ? y : x);
+                            votes.merge(b.succession(), 1, Integer::sum);
+                        } else if (first == null || b.supersedes(first)) {
+                            first = b;
                         }
                     }
-                    return Optional.ofNullable(best);
+                    if (replaced.isEmpty()) {
+                        return CompletableFuture.completedFuture(Optional.ofNullable(first));
+                    }
+                    return withCertificate(nodes, bkey, first, replaced, votes);
                 }));
+    }
+
+    private CompletableFuture<Optional<KeyBundle>> withCertificate(List<I2PDestination> nodes, Bytes32 bkey,
+            KeyBundle without, Map<Bytes32, KeyBundle> replaced, Map<Bytes32, Integer> votes) {
+        List<Bytes32> hcs = new ArrayList<>(replaced.keySet());
+        hcs.sort(java.util.Comparator.comparing((Bytes32 h) -> -votes.get(h)));
+        List<CompletableFuture<Optional<Succession>>> fs = new ArrayList<>();
+        for (Bytes32 hc : hcs.subList(0, Math.min(MAX_CERTIFICATES_TRIED, hcs.size()))) {
+            fs.add(retrieveSuccession(nodes, bkey, hc));
+        }
+        return CompletableFuture.allOf(fs.toArray(new CompletableFuture<?>[0])).thenApply(v -> {
+            Succession latest = null;
+            KeyBundle best = without;
+            for (CompletableFuture<Optional<Succession>> f : fs) {
+                Succession s = f.join().orElse(null);
+                if (s == null || latest != null && s.since() <= latest.since()
+                        || s.since() > scheduler.now() + Protocol.BUNDLE_MAX_FUTURE.toMillis()) {
+                    continue;
+                }
+                KeyBundle b = replaced.get(s.hash());
+                try {
+                    b.verifyWith(s);
+                } catch (InvalidPacketException e) {
+                    continue;
+                }
+                latest = s;
+                best = b;
+            }
+            return Optional.ofNullable(best);
+        });
+    }
+
+    @Override
+    public CompletableFuture<Optional<Succession>> retrieveSuccession(Bytes32 bkey, Bytes32 hc) {
+        return nodesFor(bkey).thenCompose(nodes -> retrieveSuccession(nodes, bkey, hc));
+    }
+
+    private CompletableFuture<Optional<Succession>> retrieveSuccession(List<I2PDestination> nodes, Bytes32 bkey,
+            Bytes32 hc) {
+        synchronized (successions) {
+            Succession s = successions.get(hc);
+            if (s != null && KeyBundle.bkey(s.address().hash()).equals(bkey)) {
+                return CompletableFuture.completedFuture(Optional.of(s));
+            }
+        }
+        return joined(bkey, hc, part -> retrieveSuccessionPart(nodes, bkey, hc, part)).thenApply(o -> {
+            o.ifPresent(s -> {
+                synchronized (successions) {
+                    successions.put(hc, s);
+                }
+            });
+            return o;
+        });
+    }
+
+    /** One part of the certificate {@code hc}, which it fits; whether the certificate is right is not known by it. */
+    CompletableFuture<Optional<SuccessionPart>> retrieveSuccessionPart(Bytes32 bkey, Bytes32 hc, int part) {
+        return nodesFor(bkey).thenCompose(nodes -> retrieveSuccessionPart(nodes, bkey, hc, part));
+    }
+
+    private CompletableFuture<Optional<SuccessionPart>> retrieveSuccessionPart(List<I2PDestination> nodes,
+            Bytes32 bkey, Bytes32 hc, int part) {
+        return firstValid(nodes, cid -> RetrieveRequest.succession(cid, bkey, hc, part),
+                r -> fits(as(r, SuccessionPart.class), bkey, hc, part), () -> storage.successionPart(bkey, hc, part));
+    }
+
+    /** {@code p} if it is that part of that certificate, else {@code null}. */
+    static SuccessionPart fits(DataPacket p, Bytes32 bkey, Bytes32 hc, int part) {
+        return p instanceof SuccessionPart c && c.part() == part && c.hash().equals(hc) && c.bkey().equals(bkey)
+                ? c : null;
+    }
+
+    /** Fetches all parts of a certificate, puts them together and checks it; empty if that fails. */
+    static CompletableFuture<Optional<Succession>> joined(Bytes32 bkey, Bytes32 hc,
+            java.util.function.IntFunction<CompletableFuture<Optional<SuccessionPart>>> fetch) {
+        List<CompletableFuture<Optional<SuccessionPart>>> fs = new ArrayList<>();
+        for (int i = 0; i < Succession.PARTS; i++) {
+            fs.add(fetch.apply(i));
+        }
+        return CompletableFuture.allOf(fs.toArray(new CompletableFuture<?>[0])).thenApply(v -> {
+            List<SuccessionPart> parts = new ArrayList<>();
+            for (CompletableFuture<Optional<SuccessionPart>> f : fs) {
+                f.join().ifPresent(parts::add);
+            }
+            try {
+                Succession s = Succession.join(parts);
+                Bytes32 ah = Bytes32.of(s.address().hash());
+                if (!KeyBundle.bkey(ah.bytes()).equals(bkey) || !s.hash().equals(hc)) {
+                    return Optional.<Succession>empty();
+                }
+                s.verifyFor(ah);
+                return Optional.of(s);
+            } catch (MalformedPacketException | InvalidPacketException e) {
+                return Optional.<Succession>empty();
+            }
+        });
     }
 
     /** The first page of a mailbox's Index, with no minimum proof of work. */
@@ -877,8 +1003,8 @@ public final class DhtNode implements AutoCloseable, MailNetwork {
      * {@code findTimeout} has passed. The local store is consulted first if
      * this node is among them.
      */
-    private <T> CompletableFuture<Optional<T>> firstValid(List<I2PDestination> nodes, byte type, Bytes32 key,
-            Function<Response, T> check, Supplier<T> local) {
+    private <T> CompletableFuture<Optional<T>> firstValid(List<I2PDestination> nodes,
+            Function<Bytes32, RetrieveRequest> build, Function<Response, T> check, Supplier<T> local) {
         if (nodes.contains(self)) {
             T t = local.get();
             if (t != null) {
@@ -887,11 +1013,11 @@ public final class DhtNode implements AutoCloseable, MailNetwork {
         }
         List<I2PDestination> others = new ArrayList<>(nodes);
         others.remove(self);
-        return firstValid(others, 0, type, key, check);
+        return firstValid(others, 0, build, check);
     }
 
-    private <T> CompletableFuture<Optional<T>> firstValid(List<I2PDestination> nodes, int from, byte type,
-            Bytes32 key, Function<Response, T> check) {
+    private <T> CompletableFuture<Optional<T>> firstValid(List<I2PDestination> nodes, int from,
+            Function<Bytes32, RetrieveRequest> build, Function<Response, T> check) {
         if (from >= nodes.size()) {
             return CompletableFuture.completedFuture(Optional.empty());
         }
@@ -899,7 +1025,7 @@ public final class DhtNode implements AutoCloseable, MailNetwork {
         CompletableFuture<Optional<T>> found = new CompletableFuture<>();
         List<CompletableFuture<Response>> fs = new ArrayList<>();
         for (I2PDestination n : batch) {
-            CompletableFuture<Response> f = askQuietly(n, cid -> new RetrieveRequest(cid, type, key));
+            CompletableFuture<Response> f = askQuietly(n, build);
             f.thenAccept(r -> {
                 T t = r == null ? null : check.apply(r);
                 if (t != null) {
@@ -919,7 +1045,7 @@ public final class DhtNode implements AutoCloseable, MailNetwork {
         }
         next.thenRun(() -> {
             if (!found.isDone()) {
-                firstValid(nodes, from + batch.size(), type, key, check).whenComplete((v, e) -> {
+                firstValid(nodes, from + batch.size(), build, check).whenComplete((v, e) -> {
                     if (e != null) {
                         found.completeExceptionally(e);
                     } else if (v.isPresent()) {

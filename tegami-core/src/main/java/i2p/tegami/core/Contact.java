@@ -20,9 +20,11 @@
 package i2p.tegami.core;
 
 import i2p.tegami.crypto.Address;
+import i2p.tegami.crypto.CompositeSignature;
 import i2p.tegami.protocol.Bytes32;
 import i2p.tegami.protocol.Protocol;
 import i2p.tegami.protocol.data.KeyBundle;
+import i2p.tegami.protocol.data.Succession;
 
 /**
  * What an identity knows about one correspondent: their cached key bundle
@@ -46,6 +48,8 @@ public final class Contact {
     Bytes32 theirPair;
     long theirPairFrom;
     long theirPairReceived;
+    /** The certificate of the last signing key known of them, or {@code null} if they never replaced it. */
+    Successor successor;
 
     Contact(Address address) {
         this.address = address;
@@ -55,10 +59,62 @@ public final class Contact {
         return address;
     }
 
+    /**
+     * What is kept of a certificate that was checked: {@code HC}, SINCE and the
+     * hash of the signing key. Any number of people can send certificates, and
+     * whole ones would fill the state.
+     */
+    record Successor(Bytes32 hash, long since, Bytes32 key) {
+        static Successor of(Succession s) {
+            return new Successor(s.hash(), s.since(), keyOf(s.signingKey()));
+        }
+
+        static Bytes32 keyOf(CompositeSignature.PublicKey k) {
+            return Bytes32.of(Address.keyHash(k));
+        }
+    }
+
+    /** Whether they are known to have replaced their signing key. */
+    public boolean replacedKey() {
+        return successor != null;
+    }
+
+    /** Takes note of a certificate that was checked; false if a later one is known. */
+    boolean learn(Succession s) {
+        if (successor != null && s.since() < successor.since()) {
+            return false;
+        }
+        if (successor == null || !successor.hash().equals(s.hash())) {
+            successor = Successor.of(s);
+            if (bundle != null && !s.hash().equals(bundle.succession())) {
+                bundle = null; // of the key before
+                bundleFetched = 0;
+            }
+        }
+        return true;
+    }
+
+    /** Whether {@code hc} is the certificate known of them, and {@code key} the signing key it names. */
+    boolean knows(Bytes32 hc, CompositeSignature.PublicKey key) {
+        return successor != null && successor.hash().equals(hc) && successor.key().equals(Successor.keyOf(key));
+    }
+
     /** Whether mail to this contact goes to their private mailbox now (spec 9.1). */
     public boolean usesPrivateMailbox(MailConfig config, long now) {
         return theirPair != null && now - theirPairReceived <= config.pairValid().toMillis()
                 && Protocol.epoch(now) >= theirPairFrom;
+    }
+
+    /**
+     * Whether all that is kept of this contact is out of use: neither side
+     * uses a private mailbox of the other any more, and the key bundle was
+     * fetched long ago. Then nothing is lost with it. One who has replaced the
+     * signing key is kept, or the old one would count again.
+     */
+    boolean outOfUse(MailConfig config, long now) {
+        long valid = config.pairValid().toMillis();
+        return successor == null && !watchesMyPair(config, now) && (theirPair == null || now - theirPairReceived > valid)
+                && (bundle == null || now - bundleFetched > valid);
     }
 
     /** Whether this is someone who wrote to us and got no signed mail from us: anyone can become that. */

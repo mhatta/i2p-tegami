@@ -64,6 +64,11 @@ public final class Fixtures {
     public final CompositeSignature.PrivateKey bob = CompositeSignature.generate(random);
     public final byte[] aliceRh = Bytes32.random(random).bytes();
     public final byte[] bobRh = Bytes32.random(random).bytes();
+    /** Bob, after he replaced his signing key. */
+    public final CompositeSignature.PrivateKey bob2 = CompositeSignature.generate(random);
+    public final i2p.tegami.crypto.ReserveKey bobReserve = i2p.tegami.crypto.ReserveKey.generate(random);
+    public final i2p.tegami.protocol.data.Succession succession = i2p.tegami.protocol.data.Succession.create(
+            Address.keyHash(bob.publicKey()), bobReserve, bob2.publicKey(), NOW, random);
     public final XWing.KeyPair bobKem = XWing.generateKeyPair(random);
     public final Node node1 = new Node(random);
     public final Node node2 = new Node(random);
@@ -91,6 +96,10 @@ public final class Fixtures {
 
     public KeyBundle bobBundle() {
         return KeyBundle.create(bob, bobRh, bobKem.publicKey(), NOW - DAY, NOW + 29 * DAY, 12, random);
+    }
+
+    public KeyBundle bobBundle2() {
+        return KeyBundle.create(bob2, succession, bobKem.publicKey(), NOW, NOW + 30 * DAY, 12, random);
     }
 
     /** Fragment 0 of a signed mail from alice to bob, with a pair proposal. */
@@ -128,6 +137,8 @@ public final class Fixtures {
         out.add(new PeerList(List.of(new PeerList.Peer(node1.destination, 1), new PeerList.Peer(node2.destination, 1))));
         out.add(new PeerList(List.of()));
         out.add(node1.record(NOW - DAY, NOW + 29 * DAY));
+        out.add(bobBundle2());
+        out.addAll(succession.parts());
         return out;
     }
 

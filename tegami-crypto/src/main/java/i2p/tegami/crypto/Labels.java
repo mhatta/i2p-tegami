@@ -38,6 +38,14 @@ public final class Labels {
     /** Address version 1, read only in old mail and to convert old identities. */
     public static final String ADDR_V1 = "tegami/addr/v1";
     public static final String CHK = "tegami/chk/v1";
+    /** Checksum of the written copy of a reserve key. */
+    public static final String COPY = "tegami/copy/v1";
+
+    // 3.4 Replaced signing keys
+    /** Prefix of what a reserve key signs. */
+    public static final String SUCCESSION = "tegami/succession/v1";
+    public static final String CERT = "tegami/cert/v1";
+    public static final String CERT_PART = "tegami/cert-part/v1";
 
     // 4.3 Key bundle
     public static final String BUNDLE = "tegami/bundle/v1";
