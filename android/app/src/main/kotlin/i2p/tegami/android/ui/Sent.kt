@@ -116,18 +116,22 @@ private fun State(m: SentMail) {
         m.state() == SentMail.State.FAILED -> " (${m.count(SentMail.State.FAILED)}/$all)"
         else -> ""
     }
-    State(m.state(), null, m.error(), m.delivered(), m.watched(), part)
+    State(m.state(), null, m.error(), m.delivered(), m.watched(), part, m.recipients.singleOrNull()?.progress)
 }
 
 @Composable
-private fun State(r: SentMail.Recipient) = State(r.state, r.due, r.error, r.delivered, r.watched, "")
+private fun State(r: SentMail.Recipient) = State(r.state, r.due, r.error, r.delivered, r.watched, "", r.progress)
 
 @Composable
-private fun State(state: SentMail.State, due: Long?, error: String?, delivered: Long?, watched: Boolean, part: String) {
+private fun State(
+    state: SentMail.State, due: Long?, error: String?, delivered: Long?, watched: Boolean, part: String, progress: SentMail.Progress?,
+) {
     val c = MaterialTheme.colorScheme
     val (said, color) = when {
         due != null && due > System.currentTimeMillis() -> stringResource(R.string.state_due, listTime(due)) to c.onSurfaceVariant
+        progress != null -> stringResource(R.string.state_sending_part, progress.stored, progress.of) to c.onSurfaceVariant
         state == SentMail.State.SENDING || state == SentMail.State.WAITING -> stringResource(R.string.state_sending) to c.onSurfaceVariant
+        state == SentMail.State.FAILED && error == "cancelled" -> stringResource(R.string.state_cancelled) to c.onSurfaceVariant
         state == SentMail.State.FAILED -> stringResource(R.string.state_failed, error.orEmpty()) to c.error
         delivered != null -> stringResource(R.string.state_delivered) to c.tertiary
         watched -> stringResource(R.string.state_waiting) to c.onSurfaceVariant
@@ -141,6 +145,7 @@ private fun State(state: SentMail.State, due: Long?, error: String?, delivered: 
 fun SentMessageScreen(model: MainViewModel, id: String) {
     val context = LocalContext.current
     var deleting by rememberSaveable { mutableStateOf(false) }
+    var stopping by rememberSaveable { mutableStateOf(false) }
     val o = model.sent?.find { it.mail.id() == id }
     val content = model.openSent
     Scaffold(
@@ -203,6 +208,9 @@ fun SentMessageScreen(model: MainViewModel, id: String) {
             if (m.state() == SentMail.State.FAILED && m.kept) {
                 OutlinedButton({ model.sendAgain(id) }, enabled = !model.working) { Text(stringResource(R.string.send_again)) }
             }
+            if (m.state() == SentMail.State.SENDING) {
+                OutlinedButton({ stopping = true }, enabled = !model.working) { Text(stringResource(R.string.stop_sending)) }
+            }
             if (content != null) {
                 if (content.text == null) {
                     Quiet(stringResource(R.string.sent_not_kept))
@@ -214,6 +222,13 @@ fun SentMessageScreen(model: MainViewModel, id: String) {
                 }
             }
         }
+    }
+    if (stopping) {
+        Ask(
+            stringResource(R.string.stop_sending_title), stringResource(R.string.stop_sending_text),
+            stringResource(R.string.stop_sending), stringResource(R.string.cancel),
+            { stopping = false; model.cancelSending(id) }, { stopping = false }, bad = true,
+        )
     }
     if (deleting) {
         Ask(

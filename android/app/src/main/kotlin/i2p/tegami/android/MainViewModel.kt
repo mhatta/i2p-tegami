@@ -39,6 +39,7 @@ import i2p.tegami.client.SentMail
 import i2p.tegami.client.Settings
 import i2p.tegami.client.Status
 import i2p.tegami.client.TegamiClient
+import i2p.tegami.core.MailClient
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -266,6 +267,9 @@ class MainViewModel(
     /** What was deleted from the inbox, here or by a mail program before the mail moved to this device. */
     var trash by mutableStateOf<List<Mail>>(emptyList())
         private set
+    /** The long mails that are arriving, as far as is known here without asking anybody. */
+    var incoming by mutableStateOf<List<MailClient.Incoming>>(emptyList())
+        private set
     /** The words that must be in the [mails] shown; null while the user does not search. */
     var search by mutableStateOf<String?>(null)
         private set
@@ -384,6 +388,7 @@ class MainViewModel(
         identities = null
         mails = null
         trash = emptyList()
+        incoming = emptyList()
         search = null
         found = null
         open = null
@@ -408,6 +413,7 @@ class MainViewModel(
         val blocked: List<String>,
         val mails: List<Mail>,
         val trash: List<Mail>,
+        val incoming: List<MailClient.Incoming>,
         val sent: List<Outgoing>?,
         val choices: Choices?,
         val draft: Draft?,
@@ -430,6 +436,7 @@ class MainViewModel(
                     ids, address, contacts, client.blocked(),
                     address?.let { a -> messages(a).map { Mail(it, Sender.of(it.from(), it.signer(), known)) } }.orEmpty(),
                     address?.let { a -> client.trash(a).map { Mail(it, Sender.of(it.from(), it.signer(), known)) } }.orEmpty(),
+                    address?.let { a -> client.incoming(a) }.orEmpty(),
                     if (at == Place.Sent || at is Place.SentMessage) {
                         client.sent().map { m -> Outgoing(m, names(m.recipients.map { it.address }, known)) }
                     } else {
@@ -455,6 +462,7 @@ class MainViewModel(
             blocked = r.blocked
             mails = r.mails
             trash = r.trash
+            incoming = r.incoming
             offerNotices = r.offerNotices
             addressesChanged = r.addressesChanged
             r.address?.let { a -> // the address it was to go out from may be deleted
@@ -956,6 +964,8 @@ class MainViewModel(
     }
 
     fun sendAgain(id: String) = act { client.retry(id) }
+
+    fun cancelSending(id: String) = act { client.cancel(id) }
 
     fun deleteSent(id: String) = act(after = { go(Place.Sent) }) { client.deleteSent(id) }
 

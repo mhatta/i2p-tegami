@@ -111,6 +111,11 @@ fun InboxScreen(model: MainViewModel, s: Status) {
         if (model.offerNotices) {
             OfferNotices(model)
         }
+        if (model.search == null) {
+            model.incoming.forEach {
+                Quiet(stringResource(R.string.incoming, it.have, it.of), Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
+            }
+        }
         val mails = model.mails
         when {
             mails == null -> Waiting()

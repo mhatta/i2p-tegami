@@ -150,6 +150,12 @@
     <string name="from_at">%1$sから・%2$s</string>
     <string name="sent_not_kept">このメールの本文は残していません。</string>
     <string name="state_sending">送信中…</string>
+    <string name="state_sending_part">送信中… %2$d個のうち%1$d個</string>
+    <string name="state_cancelled">送信をやめました</string>
+    <string name="stop_sending">送信をやめる</string>
+    <string name="stop_sending_title">このメールの送信をやめますか？</string>
+    <string name="stop_sending_text">残りの断片は送られません。すでに送った断片は、暗号化されたまま100日間ネットワークに残ります。ほとんど送り終えているときは、相手に届くことがあります。</string>
+    <string name="incoming">長いメールを受信しています（%2$d個の断片のうち%1$d個）</string>
     <string name="state_due">%1$sに送ります</string>
     <string name="state_sent">送りました（受け取られたかは確かめていません）</string>
     <string name="state_waiting">送りました・受け取りは未確認（受け取ってから確認まで7時間ほどかかることがあります）</string>

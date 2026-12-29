@@ -157,6 +157,12 @@
     <string name="from_at">From %1$s · %2$s</string>
     <string name="sent_not_kept">The text of this mail was not kept.</string>
     <string name="state_sending">Sending…</string>
+    <string name="state_sending_part">Sending… %1$d of %2$d</string>
+    <string name="state_cancelled">You stopped it</string>
+    <string name="stop_sending">Stop sending</string>
+    <string name="stop_sending_title">Stop sending this mail?</string>
+    <string name="stop_sending_text">No more parts go out. Those that are out already stay on the network, encrypted, for 100 days. If nearly all of them are, it may still arrive.</string>
+    <string name="incoming">A long mail is arriving… %1$d of %2$d</string>
     <string name="state_due">Goes out at %1$s</string>
     <string name="state_sent">Sent. Whether it was fetched is not known.</string>
     <string name="state_waiting">Sent. Not confirmed yet; that takes up to some seven hours after they receive it</string>
