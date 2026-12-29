@@ -98,7 +98,7 @@ public final class I2cpTransport implements Transport {
     private static final long SILENCE_MS = 60_000;
     /** How often it is asked before it is given up. */
     private static final int ASK_TIMES = 3;
-    /** The library waits 5 seconds for the answer and does not tell whether it came: an answer takes less. */
+    /** At least this long from one question without an answer to the next; the library waits 5 seconds by itself. */
     private static final long NO_ANSWER_MS = 4_500;
     /** How long {@link #close()} waits for the thread that connects again. */
     private static final long JOIN_MS = 5_000;
@@ -284,7 +284,8 @@ public final class I2cpTransport implements Transport {
     }
 
     private void watchOver(I2PSession s) {
-        if (!answers(s)) {
+        int[] limits = ask(s, null);
+        if (limits == null) {
             // a router that does not know the question cannot be judged by it
             LOG.log(Level.FINE, "the router did not say its limits; it is not watched");
             return;
@@ -308,7 +309,9 @@ public final class I2cpTransport implements Transport {
                     return;
                 }
             }
-            if (answers(s)) {
+            int[] answer = ask(s, limits);
+            if (answer != null) {
+                limits = answer;
                 heard = System.nanoTime();
                 continue;
             }
@@ -322,22 +325,31 @@ public final class I2cpTransport implements Transport {
         }
     }
 
-    /** Whether the router answers a question that costs it nothing. */
-    private static boolean answers(I2PSession s) {
+    /**
+     * Asks the router its limits, which costs it nothing. The library waits 5
+     * seconds for the answer, also if it came before the wait began, and does
+     * not tell whether it did; but each answer is an array of its own.
+     *
+     * @param before what this returned last, or {@code null}
+     * @return the answer, or {@code null} if there is none
+     */
+    static int[] ask(I2PSession s, int[] before) {
         long start = System.nanoTime();
         try {
-            s.bandwidthLimits();
+            int[] limits = s.bandwidthLimits();
+            if (limits != null && limits != before) {
+                return limits;
+            }
         } catch (I2PSessionException | RuntimeException e) {
             LOG.log(Level.FINE, "cannot ask the router", e);
-            // not at once again: what is wrong may pass
-            try {
-                Thread.sleep(Math.max(0, NO_ANSWER_MS - (System.nanoTime() - start) / 1_000_000));
-            } catch (InterruptedException x) {
-                Thread.currentThread().interrupt();
-            }
-            return false;
         }
-        return (System.nanoTime() - start) / 1_000_000 < NO_ANSWER_MS;
+        // not at once again: what is wrong may pass
+        try {
+            Thread.sleep(Math.max(0, NO_ANSWER_MS - (System.nanoTime() - start) / 1_000_000));
+        } catch (InterruptedException x) {
+            Thread.currentThread().interrupt();
+        }
+        return null;
     }
 
     private void reconnect() {
