@@ -182,7 +182,8 @@ If you keep them under **Contacts**, you can choose them by name.
 ![The page Write: from Alice, to the address of Bob, with a subject and a message](images/write.png)
 
 **4. Wait a little.** Under **Sent** the mail goes from `sending` to `sent`. It usually
-takes some minutes to arrive.
+takes some minutes to arrive; one with large attachments can take an hour. **Sent** shows
+how many of its parts are stored, and **Stop sending** stops it.
 
 ![The page Sent: three mails to Bob, all of them "sent"](images/sent.png)
 
