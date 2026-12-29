@@ -275,5 +275,8 @@
   "trash.put-back": "受信箱に戻す",
   "trash.for-good": "完全に削除",
   "trash.is-there": "メールをごみ箱に移しました。",
-  "trash.is-back": "メールを受信箱に戻しました。"
+  "trash.is-back": "メールを受信箱に戻しました。",
+  "mail.open": "新しいタブで開く",
+  "mail.save": "保存",
+  "mail.save-this": "{name} を保存"
 }

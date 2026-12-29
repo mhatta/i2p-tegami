@@ -64,7 +64,7 @@ final class WebServer implements AutoCloseable {
     static final int MAX_BODY = 40 * 1024 * 1024;
     private static final int MAX_SMALL_BODY = 1024;
     static final String CONTROL_HEADER = "X-Tegami-Control";
-    static final String CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:;"
+    static final String CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src blob:;"
             + " connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'";
     private static final String JSON = "application/json; charset=UTF-8";
     private static final String BYTES = "application/octet-stream";

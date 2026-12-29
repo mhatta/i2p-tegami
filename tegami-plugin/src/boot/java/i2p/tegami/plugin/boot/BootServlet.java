@@ -45,7 +45,7 @@ public final class BootServlet extends HttpServlet {
     static final int MAX_BODY = 40 * 1024 * 1024;
     /** The one request whose body is a file of any length: Engine.BACKUP_UPLOAD, which this class cannot see. */
     static final String BACKUP_UPLOAD = "/restore/file";
-    static final String CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:;"
+    static final String CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src blob:;"
             + " connect-src 'self'; form-action 'none'; frame-ancestors 'self'; base-uri 'none'";
     private static final Map<String, String> FILES = Map.of(
             "/", "index.html",

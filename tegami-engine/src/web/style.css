@@ -72,6 +72,9 @@ td.addr, .addr { font-family: ui-monospace, monospace; font-size: 12px; }
 .names:empty { display: none; }
 .atts { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
 .atts button { font-size: 13px; padding: 3px 10px; }
+.atts li { display: flex; }
+.atts .open { border-radius: 6px 0 0 6px; }
+.atts .save { border-radius: 0 6px 6px 0; border-left: 0; }
 .muted { color: var(--muted); }
 .error { color: var(--danger); min-height: 1em; margin: 8px 0 0; }
 .notice { background: var(--card); border: 1px solid var(--warn); border-radius: 6px; padding: 8px 12px; }

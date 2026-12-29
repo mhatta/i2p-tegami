@@ -282,5 +282,8 @@
   "trash.put-back": "Put back",
   "trash.for-good": "Delete for good",
   "trash.is-there": "The mail is in the trash.",
-  "trash.is-back": "The mail is in the inbox again."
+  "trash.is-back": "The mail is in the inbox again.",
+  "mail.open": "Open in a new tab",
+  "mail.save": "Save",
+  "mail.save-this": "Save {name}"
 }

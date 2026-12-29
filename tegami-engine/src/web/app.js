@@ -1,7 +1,7 @@
 // I2P-Tegami web interface. Copyright (C) 2026 Masayuki Hatta. GPL-3.0-or-later.
 //
 // Plain DOM, no libraries. Text from mail is only ever set with textContent;
-// attachments are downloaded, never displayed. The words are in lang/ (see lang.js).
+// attachments are saved, or opened if they are of a kind that cannot run anything (OPENED). The words are in lang/ (see lang.js).
 'use strict';
 
 const $ = (id) => document.getElementById(id);
@@ -151,6 +151,7 @@ function screen(id) {
  * being written stays if it could not be saved: the lock can come while someone is writing.
  */
 function wipe() {
+  opened.splice(0).forEach((url) => URL.revokeObjectURL(url));
   if (!unsaved()) {
     state.draft = null;
     $('compose-form').reset();
@@ -569,9 +570,8 @@ async function openMessage(id) {
   $('m-poses').textContent = posed ? t('mail.poses', { name: posed.name }) : '';
   $('m-date').textContent = m.date || when(m.received);
   $('m-text').textContent = m.text;
-  $('m-atts').replaceChildren(...m.attachments.map((a) => el('li', null,
-    el('button', { class: 'quiet', onclick: () => download('/attachment' + q({ identity: state.identity, id, index: a.index }), a.name) },
-      '⬇ ' + a.name + ' (' + size(a.size) + ')'))));
+  const identity = state.identity;
+  showAttachments(m.attachments, (a) => '/attachment' + q({ identity, id, index: a.index }));
   $('put-back').hidden = !m.trashed;
   $('delete').textContent = t(m.trashed ? 'trash.for-good' : 'delete');
   $('reply').hidden = false;
@@ -636,9 +636,7 @@ async function openSent(id) {
   $('m-date').textContent = m.date || when(m.time);
   $('m-notkept').hidden = m.kept;
   $('m-text').textContent = m.kept ? m.text : '';
-  $('m-atts').replaceChildren(...(m.kept ? m.attachments : []).map((a) => el('li', null,
-    el('button', { class: 'quiet', onclick: () => download('/sent/attachment' + q({ id, index: a.index }), a.name) },
-      '⬇ ' + a.name + ' (' + size(a.size) + ')'))));
+  showAttachments(m.kept ? m.attachments : [], (a) => '/sent/attachment' + q({ id, index: a.index }));
   $('put-back').hidden = true;
   $('delete').textContent = t('delete');
   $('reply').hidden = true;
@@ -755,6 +753,73 @@ function askPassword(text) {
 function size(n) {
   const [value, unit] = n < 1024 ? [n, 'B'] : n < 1048576 ? [n / 1024, 'KiB'] : [n / 1048576, 'MiB'];
   return value.toLocaleString(locale(), { maximumFractionDigits: 1 }) + ' ' + unit;
+}
+
+/**
+ * The attachments that open in a tab, by the end of their names, and what the browser then takes them for. Such a
+ * tab counts as a page of ours, so nothing may be here that can hold scripts: HTML, SVG and XML above all. Nor
+ * PDF, which can lead the program that shows it to the clear net. What the sender says it is does not matter.
+ */
+const OPENED = {
+  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp',
+  txt: 'text/plain', text: 'text/plain', log: 'text/plain', md: 'text/plain', csv: 'text/plain', patch: 'text/plain',
+  diff: 'text/plain',
+  mp3: 'audio/mpeg', m4a: 'audio/mp4', ogg: 'audio/ogg', oga: 'audio/ogg', opus: 'audio/ogg', wav: 'audio/wav',
+  flac: 'audio/flac', mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', ogv: 'video/ogg',
+};
+
+function openedAs(name) {
+  const end = /\.([a-z0-9]+)$/i.exec(name || '');
+  return end && Object.hasOwn(OPENED, end[1].toLowerCase()) ? OPENED[end[1].toLowerCase()] : null;
+}
+
+/** The attachments of the message on the screen; {@code path} makes the request for one of them. */
+function showAttachments(list, path) {
+  $('m-atts').replaceChildren(...list.map((a) => {
+    const what = a.name + ' (' + size(a.size) + ')';
+    const get = () => download(path(a), a.name).catch((e) => notice(e.message));
+    return openedAs(a.name)
+      ? el('li', null,
+        el('button', { class: 'quiet open', title: t('mail.open'), onclick: () => openAttachment(path(a), a.name) }, what),
+        el('button', { class: 'quiet save', title: t('mail.save'), 'aria-label': t('mail.save-this', { name: a.name }), onclick: get }, '⬇'))
+      : el('li', null, el('button', { class: 'quiet', title: t('mail.save'), onclick: get }, '⬇ ' + what));
+  }));
+}
+
+/** What is open in other tabs, until the mail is locked. */
+const opened = [];
+
+async function openAttachment(path, name) {
+  try {
+    let blob = await api('GET', path);
+    const type = openedAs(name);
+    blob = type === 'text/plain' ? new Blob([textOf(await blob.arrayBuffer())], { type: 'text/plain;charset=utf-8' })
+      : new Blob([blob], { type });
+    const url = URL.createObjectURL(blob);
+    opened.push(url);
+    const a = el('a', { href: url, target: '_blank', rel: 'noopener' });
+    document.body.append(a);
+    a.click();
+    a.remove();
+  } catch (e) {
+    notice(e.message);
+  }
+}
+
+/** A text file does not say how it is encoded. */
+function textOf(bytes) {
+  const b = new Uint8Array(bytes);
+  const utf16 = b[0] === 0xff && b[1] === 0xfe ? 'utf-16le' : b[0] === 0xfe && b[1] === 0xff ? 'utf-16be' : null;
+  // ISO-2022-JP is ASCII as well, but for its escapes: ESC $ comes before the first kanji
+  const jis = b.some((c, i) => c === 0x1b && b[i + 1] === 0x24);
+  for (const encoding of [utf16 || (jis ? 'iso-2022-jp' : 'utf-8'), 'shift_jis', 'euc-jp']) {
+    try {
+      return new TextDecoder(encoding, { fatal: true }).decode(bytes);
+    } catch (e) {
+      // the next one
+    }
+  }
+  return new TextDecoder('windows-1252').decode(bytes);
 }
 
 async function download(path, name) {
