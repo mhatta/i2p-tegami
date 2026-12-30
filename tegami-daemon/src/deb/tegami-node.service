@@ -11,6 +11,8 @@ Group=tegami
 ExecStart=/usr/bin/tegami-node --config /etc/tegami/tegami.conf
 Restart=on-failure
 RestartSec=30
+# what Java returns when it is told to stop
+SuccessExitStatus=143
 Environment=JAVA_OPTS=-Xmx256m
 StateDirectory=tegami-node
 StateDirectoryMode=0700

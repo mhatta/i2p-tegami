@@ -25,6 +25,8 @@ Group=tegami-echo
 ExecStart=/opt/tegami-echo/bin/tegami-echo --config /etc/tegami-echo/echo.conf
 Restart=on-failure
 RestartSec=30
+# what Java returns when it is told to stop
+SuccessExitStatus=143
 Environment=JAVA_OPTS=-Xmx256m
 
 # Hardening: it needs its data directory and the network, nothing else.
