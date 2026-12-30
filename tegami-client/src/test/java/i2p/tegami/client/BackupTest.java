@@ -205,9 +205,12 @@ class BackupTest {
     @Test
     void waitingCopiesGoOutOnceOnly() throws Exception {
         Recipients to = new Recipients(List.of(bob), List.of(), List.of(alice));
-        String id = a.send(alice, to, "x", "x", List.of(), true, null);
-        assertTrue(s.runUntil(() -> state(a, id, 0) == SentMail.State.SENT, 7_200_000));
-        assertEquals(SentMail.State.WAITING, a.sent(id).recipients().get(1).state());
+        String[] last = {null};
+        do { // the blind copy is due after a minute at the earliest; if the first one had to be sent again, that may be too soon
+            last[0] = a.send(alice, to, "x", "x", List.of(), true, null);
+            assertTrue(s.runUntil(() -> state(a, last[0], 0) == SentMail.State.SENT, 7_200_000));
+        } while (a.sent(last[0]).recipients().get(1).state() != SentMail.State.WAITING);
+        String id = last[0];
         byte[] copy = backup(a, false);
         byte[] moved = backup(a, true);
         assertEquals(SentMail.State.WAITING, a.sent(id).recipients().get(1).state());
