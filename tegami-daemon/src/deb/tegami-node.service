@@ -11,8 +11,9 @@ Group=tegami
 ExecStart=/usr/bin/tegami-node --config /etc/tegami/tegami.conf
 Restart=on-failure
 RestartSec=30
-# what Java returns when it is told to stop
+# what Java returns when it is told to stop: no failure, but start it again unless systemctl said so
 SuccessExitStatus=143
+RestartForceExitStatus=143
 Environment=JAVA_OPTS=-Xmx256m
 StateDirectory=tegami-node
 StateDirectoryMode=0700
