@@ -209,7 +209,7 @@ tg1ak6eupqhan54ayjgefyfar7fapzplv7docsai7zuzckph4hcbhq5bcmgtrfa@tegami
 Leave **Sign** ticked, for it cannot answer an anonymous mail. The answer usually comes after some
 minutes, from **Unknown sender**. It shows that your mail went out and that mail reaches you, and
 says when yours came and how large it was. If you attached files, compare their SHA-256 to see
-that they arrived whole.
+that they arrived whole. It takes about 100 KB, also after it has answered you.
 
 - **Send nothing there that matters.** The author runs it. Your mail is deleted once the answer has
   gone out, and no person reads it, but the author could, and could see your address. If nobody
