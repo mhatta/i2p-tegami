@@ -74,6 +74,30 @@ class NodeTest {
         n1.close();
     }
 
+    /** When nobody answers for a while, those who did before are still the ones to ask. */
+    @Test
+    void theSavedPeersOutlastALongSilence() throws Exception {
+        VirtualScheduler s = new VirtualScheduler(1_797_400_000_000L);
+        SimNetwork net = new SimNetwork(s, NetworkConditions.PERFECT, 4);
+        Node n1 = node("n1", s, net);
+        n1.run();
+        Path nodes = tmp.resolve("builtin-nodes.txt");
+        Files.writeString(nodes, BuiltinNodes.encode(n1.destination()) + "\n");
+        Node n2 = node("n2", s, net);
+        n2.run();
+        s.advance(Node.SAVE_PEERS_MS + 60_000);
+        Files.writeString(nodes, "# none\n");
+        assertEquals(List.of(n1.destination()), n2.seeds());
+
+        net.cut(n1.destination(), n2.destination());
+        s.advance(6 * 3_600_000L);
+        assertEquals(List.of(), n2.dht().routingTable().reachable(10, s.now()), "it does not answer");
+        n2.close();
+        assertEquals(List.of(n1.destination()), BuiltinNodes.read(new StringReader(
+                Files.readString(tmp.resolve("n2").resolve("peers.txt"), StandardCharsets.US_ASCII))));
+        n1.close();
+    }
+
     /** A first join that fails (here: the link is down) is tried again while the node has no peers. */
     @Test
     void joinIsRetriedWhileAlone() throws Exception {

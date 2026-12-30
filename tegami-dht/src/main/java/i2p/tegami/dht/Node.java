@@ -230,10 +230,18 @@ public final class Node implements AutoCloseable {
         });
     }
 
-    /** Writes the peers of the routing table, most recently seen first. */
+    /**
+     * Writes the peers of the routing table, most recently seen first. If none
+     * of them answers, the list stays as it is: the router can be connected and
+     * still have no way out, and then the old peers are better than none.
+     */
     void savePeers() {
+        List<I2PDestination> peers = dht.routingTable().reachable(Integer.MAX_VALUE, scheduler.now());
+        if (peers.isEmpty()) {
+            return;
+        }
         StringBuilder b = new StringBuilder("# peers seen by this node; rewritten every 10 minutes\n");
-        for (I2PDestination d : dht.routingTable().reachable(Integer.MAX_VALUE, scheduler.now())) {
+        for (I2PDestination d : peers) {
             b.append(BuiltinNodes.encode(d)).append('\n');
         }
         Path f = dataDir.resolve("peers.txt");
