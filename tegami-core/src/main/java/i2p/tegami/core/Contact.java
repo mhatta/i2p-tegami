@@ -19,6 +19,9 @@
 
 package i2p.tegami.core;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import i2p.tegami.crypto.Address;
 import i2p.tegami.crypto.CompositeSignature;
 import i2p.tegami.protocol.Bytes32;
@@ -50,6 +53,77 @@ public final class Contact {
     long theirPairReceived;
     /** The certificate of the last signing key known of them, or {@code null} if they never replaced it. */
     Successor successor;
+    /** Private mailboxes offered before, which are still read. */
+    final List<Retired> retired = new ArrayList<>();
+    /** The certificate of our own that they have shown to know, or {@code null}. */
+    Bytes32 shown;
+    /** The {@code FROM} of the bundle of theirs that was at hand then. */
+    long shownFor;
+
+    /** The most that are kept of them: only a correspondent who replaces the key time and again makes more. */
+    static final int MAX_RETIRED = 4;
+    /** So long after the first mail in the new one, a mailbox before it is read: a mail on its way was tried again for hours. */
+    static final long RETIRED_REST_MILLIS = 3 * 86_400_000L;
+
+    /** A private mailbox that is not offered any more: {@code P}, its first epoch, and until when it is read. */
+    record Retired(Bytes32 pair, long from, long until) {
+    }
+
+    /**
+     * Gives up the private mailbox that they were offered: whoever has the
+     * keys of either side knows it. The next mail to them offers another; the
+     * one before is read for as long as they may still write to it.
+     */
+    void retireMyPair(MailConfig config, long now) {
+        retired.removeIf(r -> r.until() <= now);
+        if (watchesMyPair(config, now)) {
+            retired.add(new Retired(myPair, myPairFrom, readUntil(config)));
+            if (retired.size() > MAX_RETIRED) {
+                retired.remove(0);
+            }
+        }
+        myPair = null;
+        myPairFrom = 0;
+        myPairGiven = 0;
+    }
+
+    /** Mail came into the private mailbox offered last: they do not write to those before any more. */
+    boolean usesMyPair(long now) {
+        boolean change = false;
+        for (int i = 0; i < retired.size(); i++) {
+            Retired r = retired.get(i);
+            if (r.until() > now + RETIRED_REST_MILLIS) {
+                retired.set(i, new Retired(r.pair(), r.from(), now + RETIRED_REST_MILLIS));
+                change = true;
+            }
+        }
+        return change;
+    }
+
+    /**
+     * Whether a signed mail to them has to bring the certificate {@code hc}
+     * along. It has, until they have written to a key that is published with
+     * it, and again once they have another bundle: they may have gone back to
+     * a backup from before.
+     */
+    boolean needsCertificate(Bytes32 hc) {
+        return !hc.equals(shown) || bundle == null || bundle.from() != shownFor;
+    }
+
+    /** Notes that they know {@code hc}; false if that was known. */
+    boolean knowsOurs(Bytes32 hc) {
+        long from = bundle == null ? 0 : bundle.from();
+        if (hc.equals(shown) && shownFor == from) {
+            return false;
+        }
+        shown = hc;
+        shownFor = from;
+        return true;
+    }
+
+    private long readUntil(MailConfig config) {
+        return myPairGiven + config.pairValid().toMillis() + config.retention().toMillis();
+    }
 
     Contact(Address address) {
         this.address = address;
@@ -79,8 +153,13 @@ public final class Contact {
         return successor != null;
     }
 
-    /** Takes note of a certificate that was checked; false if a later one is known. */
-    boolean learn(Succession s) {
+    /**
+     * Takes note of a certificate that was checked; false if a later one is
+     * known. With a new one, the private mailboxes of both sides are given up:
+     * whoever had the key before may know them, and one who got the address
+     * back with nothing but the copy of the reserve key does not.
+     */
+    boolean learn(Succession s, MailConfig config, long now) {
         if (successor != null && s.since() < successor.since()) {
             return false;
         }
@@ -90,6 +169,10 @@ public final class Contact {
                 bundle = null; // of the key before
                 bundleFetched = 0;
             }
+            theirPair = null;
+            theirPairFrom = 0;
+            theirPairReceived = 0;
+            retireMyPair(config, now);
         }
         return true;
     }
@@ -113,18 +196,23 @@ public final class Contact {
      */
     boolean outOfUse(MailConfig config, long now) {
         long valid = config.pairValid().toMillis();
-        return successor == null && !watchesMyPair(config, now) && (theirPair == null || now - theirPairReceived > valid)
+        return successor == null && !watchesMyPair(config, now) && retired.stream().allMatch(r -> r.until() <= now)
+                && (theirPair == null || now - theirPairReceived > valid)
                 && (bundle == null || now - bundleFetched > valid);
     }
 
     /** Whether this is someone who wrote to us and got no signed mail from us: anyone can become that. */
     boolean onlyWrote() {
-        return myPair == null && bundle == null;
+        return myPair == null && bundle == null && retired.isEmpty();
+    }
+
+    /** Whether they have had a signed mail that offered them a private mailbox. */
+    boolean hasOurMail() {
+        return myPair != null || !retired.isEmpty();
     }
 
     /** Whether we still watch the private mailbox we gave this contact (spec 9.1). */
     boolean watchesMyPair(MailConfig config, long now) {
-        return myPair != null
-                && now - myPairGiven <= config.pairValid().toMillis() + config.retention().toMillis();
+        return myPair != null && now <= readUntil(config);
     }
 }

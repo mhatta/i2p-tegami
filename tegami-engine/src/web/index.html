@@ -276,6 +276,7 @@
           <button type="submit" data-t="identities.new"></button>
           <p class="error" role="alert"></p>
         </form>
+        <p><button id="recover-open" class="quiet" data-t="recover"></button></p>
       </div>
     </div>
   </section>
@@ -307,6 +308,56 @@
         <button type="submit" data-t="reserve.check"></button>
         <button type="button" id="rk-forget" class="danger" data-t="reserve.forget" hidden></button>
         <button type="button" id="rk-close" class="quiet" data-t="close"></button>
+      </p>
+    </form>
+  </dialog>
+  <dialog id="replace-dialog">
+    <p><strong id="rp-name"></strong></p>
+    <form id="rp-form">
+      <p data-t="replace.text"></p>
+      <p data-t="replace.limits"></p>
+      <div id="rp-copy-row">
+        <p data-t="replace.copy-text"></p>
+        <textarea id="rp-copy" rows="3" autocomplete="off" autocapitalize="off" spellcheck="false"
+          data-t-placeholder="reserve.typed"></textarea>
+      </div>
+      <p id="rp-result" class="error" role="alert"></p>
+      <p>
+        <button type="submit" id="rp-go" class="danger" data-t="replace"></button>
+        <button type="button" id="rp-cancel" class="quiet" data-t="cancel"></button>
+      </p>
+    </form>
+    <form id="rp-tell" hidden>
+      <p data-t="replace.done"></p>
+      <div id="rp-some">
+        <p data-t="replace.tell-text"></p>
+        <div id="rp-people" class="people"></div>
+        <label><span data-t="subject"></span> <input id="rp-subject" maxlength="500" required></label>
+        <label><span data-t="write.text"></span> <textarea id="rp-text" rows="6" required></textarea></label>
+      </div>
+      <p id="rp-told" class="error" role="alert"></p>
+      <p>
+        <button type="submit" id="rp-send" data-t="replace.tell"></button>
+        <button type="button" id="rp-close" class="quiet" data-t="replace.tell-nobody"></button>
+      </p>
+    </form>
+  </dialog>
+  <dialog id="recover-dialog">
+    <form id="rc-form">
+      <p><strong data-t="recover"></strong></p>
+      <p data-t="recover.text"></p>
+      <textarea id="rc-copy" rows="3" autocomplete="off" autocapitalize="off" spellcheck="false" required
+        data-t-placeholder="reserve.typed"></textarea>
+      <div id="rc-found" hidden>
+        <p data-t="recover.found"></p>
+        <p id="rc-address" class="addr"></p>
+        <p data-t="recover.limits"></p>
+        <label><span data-t="name"></span> <input id="rc-name" maxlength="64"></label>
+      </div>
+      <p id="rc-result" class="error" role="alert"></p>
+      <p>
+        <button type="submit" id="rc-go"></button>
+        <button type="button" id="rc-cancel" class="quiet" data-t="cancel"></button>
       </p>
     </form>
   </dialog>

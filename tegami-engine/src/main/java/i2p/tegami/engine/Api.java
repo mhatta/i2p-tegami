@@ -73,6 +73,11 @@ import i2p.tegami.crypto.ReserveCopy;
  * POST /identities/reserve {identity, password}   the copy of its reserve key: {copy, rows}, as text and QR code
  * POST /identities/reserve/check {identity, copy, forget?}   whether that is a copy; forget: erases the key here
  * GET  /identities/reserve/hint        {show}   POST /identities/reserve/hint/seen
+ * POST /identities/replace {identity, password, copy?}   replaces its signing key; copy: unless the reserve key is here
+ * GET  /identities/correspondents?identity=A   {address, name?} of those who have had signed mail from it
+ * POST /identities/tell {identity, to, subject, text}   a signed mail to each of them, at random times within a day
+ * POST /identities/recover/address {copy}   {address}: whose copy it is
+ * POST /identities/recover {name, copy}   gets that address back with new keys
  * GET  /identities/new                 {name, old, address} of those whose address changed with 0.4.0
  * POST /identities/new/seen            the user knows: that list is empty from now on
  * POST /identities/unwanted {identity, anonymous?, work?}   whether it takes anonymous mail, and the bits
@@ -215,6 +220,33 @@ final class Api {
                 case "POST /identities/reserve/hint/seen" -> {
                     client.reserveHintSeen();
                     result = Map.of("ok", true);
+                }
+                case "POST /identities/replace" -> {
+                    Map<String, Object> j = json(body);
+                    String address = str(j, "identity", true);
+                    client.replaceSigningKey(address, password(body), str(j, "copy", false));
+                    result = identity(client.identity(address));
+                }
+                case "GET /identities/correspondents" -> {
+                    List<Object> l = new ArrayList<>();
+                    for (TegamiClient.Correspondent c : client.correspondents(need(q, "identity"))) {
+                        Map<String, Object> m = new LinkedHashMap<>();
+                        m.put("address", c.address());
+                        m.put("name", c.name());
+                        l.add(m);
+                    }
+                    result = l;
+                }
+                case "POST /identities/tell" -> {
+                    Map<String, Object> j = json(body);
+                    result = Map.of("id", client.tell(str(j, "identity", true), addresses(j, "to"), str(j, "subject", true),
+                            str(j, "text", true)));
+                }
+                case "POST /identities/recover/address" -> result = Map.of("address",
+                        client.addressOf(str(json(body), "copy", true)));
+                case "POST /identities/recover" -> {
+                    Map<String, Object> j = json(body);
+                    result = identity(client.recoverIdentity(name(str(j, "name", true)), str(j, "copy", true)));
                 }
                 case "GET /identities/new" -> {
                     List<Object> l = new ArrayList<>();
@@ -535,7 +567,7 @@ final class Api {
                     BAD_COPY, OTHER_COPY, TOO_MANY_RECIPIENTS, ANONYMOUS_SIGNED, BAD_SETTING -> 400;
             case WRONG_PASSWORD -> 403;
             case NO_SUCH_IDENTITY, NO_SUCH_MESSAGE -> 404;
-            case ALREADY_SET_UP, NOT_SET_UP, BUSY, CONTENT_NOT_KEPT, MOVED_AWAY, NO_RESERVE_KEY -> 409;
+            case ALREADY_SET_UP, NOT_SET_UP, BUSY, CONTENT_NOT_KEPT, MOVED_AWAY, NO_RESERVE_KEY, ADDRESS_HERE -> 409;
             case TOO_LARGE, TOO_LARGE_FIRST_MAIL -> 413;
             case LOCKED -> 423;
             case TOO_MANY_ATTEMPTS -> 429;
@@ -716,6 +748,8 @@ final class Api {
         m.put("anonymous", client.takesAnonymous(id.address().toString()));
         m.put("work", id.pow());
         m.put("reserve", Map.of("here", id.hasReserveKey(), "copied", id.copied()));
+        m.put("replaced", id.replaced());
+        m.put("elsewhere", client.replacedElsewhere(id.address().toString()));
         return m;
     }
 

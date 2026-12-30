@@ -65,28 +65,30 @@ final class MessageCodec {
     static List<Fragment> encode(byte[] message, Bytes32 msid, Bytes32 recipient,
             CompositeSignature.PrivateKey signer, byte[] signerReserve, Bytes32 pairSecret, long pairFrom, ProtocolParams params,
             int maxFragments, SecureRandom random) throws MailException {
-        return encode(message, msid, recipient, signer, signerReserve, null, pairSecret, pairFrom, params, maxFragments,
+        return encode(message, msid, recipient, signer, signerReserve, null, false, pairSecret, pairFrom, params, maxFragments,
                 random);
     }
 
     /**
      * As above, for a signer who may have replaced their signing key.
      *
-     * @param certificate that of {@code signer}, which goes along with the mail; {@code null} if it is the first key
+     * @param certificate that of {@code signer}; {@code null} if it is the first key
+     * @param attached whether it goes along with the mail, for a recipient who may not know it
      */
     static List<Fragment> encode(byte[] message, Bytes32 msid, Bytes32 recipient,
-            CompositeSignature.PrivateKey signer, byte[] signerReserve, Succession certificate, Bytes32 pairSecret,
-            long pairFrom, ProtocolParams params, int maxFragments, SecureRandom random) throws MailException {
+            CompositeSignature.PrivateKey signer, byte[] signerReserve, Succession certificate, boolean attached,
+            Bytes32 pairSecret, long pairFrom, ProtocolParams params, int maxFragments, SecureRandom random) throws MailException {
         byte[] deflated = deflated(message);
         int calg = deflated != null ? Fragment.CALG_DEFLATE : Fragment.CALG_NONE;
         byte[] all = deflated != null ? deflated : message;
-        if (certificate != null) {
+        if (attached) {
             all = Bytes.concat(certificate.encode(), all);
         }
 
         int flags = signer == null ? 0
                 : MailHeader.FLAG_SIGNED | (pairSecret != null ? MailHeader.FLAG_PAIR : 0)
-                        | (certificate != null ? MailHeader.FLAG_REPLACED | MailHeader.FLAG_CERTIFICATE : 0);
+                        | (certificate != null ? MailHeader.FLAG_REPLACED : 0)
+                        | (attached ? MailHeader.FLAG_CERTIFICATE : 0);
         int size = params.fragmentSize();
         int first = size - Fragment.FIXED_SIZE - MailHeader.sizeFor(flags);
         int rest = size - Fragment.FIXED_SIZE;
@@ -96,7 +98,7 @@ final class MessageCodec {
         }
         Bytes32 hash = MailHeader.messageHash(calg, all);
         MailHeader header = signer == null ? MailHeader.anonymous(recipient, all.length, hash)
-                : MailHeader.signed(signer, signerReserve, certificate, certificate != null, msid, (int) nfr, recipient, all.length, hash,
+                : MailHeader.signed(signer, signerReserve, certificate, attached, msid, (int) nfr, recipient, all.length, hash,
                         pairSecret, pairFrom, random);
         List<Fragment> out = new ArrayList<>();
         int off = 0;
@@ -128,9 +130,10 @@ final class MessageCodec {
      * compressed to find out if it fits {@code enough} as it is; the number is
      * then an upper bound.
      */
-    static long fragments(byte[] message, boolean signed, boolean certificate, ProtocolParams params, int enough) {
+    static long fragments(byte[] message, boolean signed, boolean replaced, boolean certificate,
+            ProtocolParams params, int enough) {
         int flags = (signed ? MailHeader.FLAG_SIGNED | MailHeader.FLAG_PAIR : 0)
-                | (certificate ? MailHeader.FLAG_REPLACED | MailHeader.FLAG_CERTIFICATE : 0);
+                | (replaced ? MailHeader.FLAG_REPLACED : 0) | (certificate ? MailHeader.FLAG_CERTIFICATE : 0);
         int more = certificate ? Succession.SIZE : 0;
         long n = count(message.length + more, flags, params);
         if (n <= enough) {

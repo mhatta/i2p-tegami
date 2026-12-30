@@ -469,6 +469,38 @@ class EngineTest {
     }
 
     @Test
+    void aKeyIsReplacedAndAnAddressBroughtBackThroughTheApi() throws Exception {
+        a = engine("a", "");
+        ok(a, "POST", "/setup", null, body("password", "correct horse"));
+        Map<String, Object> id = map(ok(a, "POST", "/identities", null, body("name", "Alice")));
+        String alice = (String) id.get("address");
+        assertEquals(0L, ((Number) id.get("replaced")).longValue());
+        assertEquals(false, id.get("elsewhere"));
+        String copy = (String) map(ok(a, "POST", "/identities/reserve", null,
+                body("identity", alice, "password", "correct horse"))).get("copy");
+        assertEquals(403, call(a, "POST", "/identities/replace", null, body("identity", alice, "password", "wrong one"), true)[0]);
+        id = map(ok(a, "POST", "/identities/replace", null, body("identity", alice, "password", "correct horse")));
+        assertEquals(alice, id.get("address"));
+        assertTrue(((Number) id.get("replaced")).longValue() > 0);
+        assertEquals(List.of(), ok(a, "GET", "/identities/correspondents", "identity=" + alice, null));
+        assertEquals(400, call(a, "POST", "/identities/tell", null, body("identity", alice, "to", List.of(), "subject", "s",
+                "text", "t"), true)[0]);
+
+        assertEquals(alice, map(ok(a, "POST", "/identities/recover/address", null, body("copy", copy))).get("address"));
+        Object[] r = call(a, "POST", "/identities/recover", null, body("copy", copy, "name", "x"), true);
+        assertEquals(409, r[0]);
+        assertEquals("ADDRESS_HERE", map(r[1]).get("reason"));
+        assertEquals(400, call(a, "POST", "/identities/recover", null, body("copy", "tgk1", "name", "x"), true)[0]);
+        ok(a, "POST", "/identities/delete", null, body("identity", alice, "password", "correct horse"));
+        id = map(ok(a, "POST", "/identities/recover", null, body("copy", copy, "name", "Alice again")));
+        assertEquals(alice, id.get("address"));
+        assertEquals("Alice again", list(ok(a, "GET", "/identities", null, null)).get(0).get("name"));
+        ok(a, "POST", "/lock", null, null);
+        assertEquals(423, call(a, "POST", "/identities/replace", null,
+                body("identity", alice, "password", "correct horse"), true)[0]);
+    }
+
+    @Test
     void unwantedMailThroughTheApi() throws Exception {
         a = engine("a", "");
         ok(a, "POST", "/setup", null, body("password", "correct horse"));

@@ -43,26 +43,30 @@ import i2p.tegami.protocol.data.Succession;
  * implementation's format (spec 10 leaves it open).
  *
  * <pre>
- * "TGst" ‖ u8 version 3
+ * "TGst" ‖ u8 version 5
  * u16 identities, each:  var16 name, var16 signing key, bytes[32] reserve seed, bytes[48] reserve public key,
  *                        var16 old address (version 1; may be empty), u8 POW, u8 POW before, u32 the day POW was published,
  *                        u64 published,
  *                        u16 keys, each: bytes[32] seed, u64 FROM, u64 UNTIL
  *   u16 contacts, each:  var16 address, var32 bundle (may be empty), u64 fetched,
- *                        u8 flags (1 = myPair, 2 = theirPair), [bytes[32] P, u32 FROM, u64 given],
- *                        [bytes[32] P, u32 FROM, u64 received]
+ *                        u8 flags (1 = myPair, 2 = theirPair, 4 = replaced, 8 = shown), [bytes[32] P, u32 FROM, u64 given],
+ *                        [bytes[32] P, u32 FROM, u64 received], [bytes[32] HC, u64 SINCE, bytes[32] key hash],
+ *                        [bytes[32] HC of ours that they know, u64 FROM of the bundle they had then],
+ *                        u8 mailboxes offered before, each: bytes[32] P, u32 FROM, u64 until
  *   u16 mailboxes read,  each: bytes[32] base, u32 last epoch read
  *   u32 handled entries, each: bytes[32] KEY, u64 time
  * </pre>
  *
- * Version 2, written by 0.4.0, had POW alone. Version 1, written until 0.3.0, had no reserve keys and no old address.
+ * Version 4, written by 0.5.3, had neither the last flag nor the mailboxes offered before; version 3, by
+ * 0.5.0 to 0.5.2, no certificates either. Version 2, written by 0.4.0, had POW alone. Version 1, written until 0.3.0, had no reserve keys and no old address.
  * Reading it gives each identity a reserve key, and with it a new address;
  * what is known of contacts and mailboxes belongs to the old addresses and is
  * dropped.
  */
 final class MailState {
     private static final byte[] MAGIC = {'T', 'G', 's', 't'};
-    private static final int VERSION = 4;
+    private static final int VERSION = 5;
+    private static final int VERSION_4 = 4;
     private static final int VERSION_3 = 3;
     private static final int VERSION_2 = 2;
     private static final int VERSION_1 = 1;
@@ -87,14 +91,16 @@ final class MailState {
          * What is known of {@code a}, or a new entry. Whoever writes a signed
          * mail gets one, and can do so under any number of addresses: from
          * {@link #MAX_CONTACTS} on, the one heard of longest ago makes room,
-         * of those the user has never written to.
+         * of those the user has never written to, and first of those who never
+         * replaced their key: with the note of that, the old one would count again.
          */
         Contact contact(Address a) {
             Contact c = contacts.get(a);
             if (c == null) {
                 if (contacts.size() >= MAX_CONTACTS) {
                     contacts.values().stream().filter(Contact::onlyWrote)
-                            .min(java.util.Comparator.comparingLong(x -> x.theirPairReceived))
+                            .min(java.util.Comparator.comparing(Contact::replacedKey)
+                                    .thenComparingLong(x -> x.theirPairReceived))
                             .ifPresent(x -> contacts.remove(x.address()));
                 }
                 c = new Contact(a);
@@ -138,7 +144,8 @@ final class MailState {
             for (Contact c : acc.contacts.values()) {
                 w.var16(c.address().toString().getBytes(java.nio.charset.StandardCharsets.US_ASCII));
                 w.var32(c.bundle == null ? new byte[0] : c.bundle.encode()).u64(c.bundleFetched);
-                w.u8((c.myPair != null ? 1 : 0) | (c.theirPair != null ? 2 : 0) | (c.successor != null ? 4 : 0));
+                w.u8((c.myPair != null ? 1 : 0) | (c.theirPair != null ? 2 : 0) | (c.successor != null ? 4 : 0)
+                        | (c.shown != null ? 8 : 0));
                 if (c.myPair != null) {
                     w.bytes32(c.myPair).u32(c.myPairFrom).u64(c.myPairGiven);
                 }
@@ -147,6 +154,13 @@ final class MailState {
                 }
                 if (c.successor != null) {
                     w.bytes32(c.successor.hash()).u64(c.successor.since()).bytes32(c.successor.key());
+                }
+                if (c.shown != null) {
+                    w.bytes32(c.shown).u64(c.shownFor);
+                }
+                w.u8(c.retired.size());
+                for (Contact.Retired x : c.retired) {
+                    w.bytes32(x.pair()).u32(x.from()).u64(x.until());
                 }
             }
             w.u16(acc.lastEpoch.size());
@@ -174,7 +188,7 @@ final class MailState {
             r.expect(b & 0xFF, "state magic");
         }
         int version = r.u8("state version");
-        if (version != VERSION && version != VERSION_3 && version != VERSION_2 && version != VERSION_1) {
+        if (version != VERSION && version != VERSION_4 && version != VERSION_3 && version != VERSION_2 && version != VERSION_1) {
             throw new MalformedPacketException("unknown state version " + version);
         }
         MailState s = new MailState();
@@ -193,16 +207,16 @@ final class MailState {
                 reserve = ReserveKey.generate(random);
                 old = Address.oldOf(key.publicKey());
             } else {
-                if (version == VERSION) {
+                if (version >= VERSION_4) {
                     byte[] c = r.bytes(r.length32("certificate", Succession.SIZE), "certificate");
                     succession = c.length == 0 ? null : Succession.decode(c);
                 }
-                int seedSize = version == VERSION ? r.length16("reserve seed", ReserveKey.SEED_SIZE)
+                int seedSize = version >= VERSION_4 ? r.length16("reserve seed", ReserveKey.SEED_SIZE)
                         : ReserveKey.SEED_SIZE;
                 byte[] seed = r.bytes(seedSize, "reserve seed");
                 byte[] rpk = r.bytes(ReserveKey.PUBLIC_KEY_SIZE, "RPK");
                 reserve = seedSize == 0 ? ReserveKey.publicOnly(rpk) : ReserveKey.of(seed, rpk);
-                copied = version == VERSION ? r.u64("copied") : 0;
+                copied = version >= VERSION_4 ? r.u64("copied") : 0;
                 byte[] o = r.bytes(r.length16("old address", 0xFF), "old address");
                 old = o.length == 0 ? null : address(o);
             }
@@ -242,6 +256,14 @@ final class MailState {
                 }
                 if ((flags & 4) != 0) {
                     c.successor = new Contact.Successor(r.bytes32("HC"), r.u64("SINCE"), r.bytes32("key"));
+                }
+                if ((flags & 8) != 0) {
+                    c.shown = r.bytes32("shown HC");
+                    c.shownFor = r.u64("shown for");
+                }
+                int retired = version >= VERSION ? r.u8("mailboxes before") : 0;
+                for (int x = 0; x < retired; x++) {
+                    c.retired.add(new Contact.Retired(r.bytes32("P"), r.u32("PAIRFROM"), r.u64("until")));
                 }
                 acc.contacts.put(a, c);
             }

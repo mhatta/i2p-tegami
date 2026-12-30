@@ -183,6 +183,11 @@ public final class Identity {
         return succession;
     }
 
+    /** When the signing key was replaced last (Unix ms), 0 if never. */
+    public long replaced() {
+        return succession == null ? 0 : succession.since();
+    }
+
     /** Whether the secret half of the reserve key is in this store. */
     public boolean hasReserveKey() {
         return reserveKey.hasSeed();
@@ -219,19 +224,54 @@ public final class Identity {
         whole.destroy();
     }
 
+    /** A new signing key, and the certificate for it. */
+    record NewKey(CompositeSignature.PrivateKey key, Succession certificate) {
+        /**
+         * Takes a second or more: not to be called under a lock.
+         *
+         * @param keyHash {@code KH} of the address
+         * @param reserve its reserve key, from the store or from a copy
+         * @param before the certificate until now, or {@code null}: SINCE is later than that of it
+         */
+        static NewKey create(byte[] keyHash, ReserveKey reserve, Succession before, long now, SecureRandom random) {
+            CompositeSignature.PrivateKey next = CompositeSignature.generate(random);
+            long since = before == null ? now : Math.max(now, before.since() + 1);
+            return new NewKey(next, Succession.create(keyHash, reserve, next.publicKey(), since, random));
+        }
+    }
+
+    /**
+     * An address that is made anew from the copy of its reserve key: with a
+     * signing key and an encryption key of its own, since those it had are not
+     * in the copy.
+     */
+    static Identity recover(String name, ReserveKey reserve, NewKey key, int pow, MailConfig config, long now,
+            SecureRandom random) {
+        Identity id = new Identity(name, key.key(), key.certificate(), reserve, now, null, pow, List.of(), 0);
+        id.keys.add(newKey(config, Math.max(now, key.certificate().since()), random));
+        return id;
+    }
+
+    /** {@code KH}. */
+    byte[] keyHash() {
+        return keyHash.clone();
+    }
+
     /**
      * Replaces the signing key, and the encryption key with it: whoever has
-     * the one has the other. Takes a second or more.
-     *
-     * @param reserve the reserve key, from here or from a copy
+     * the one has the other. The encryption keys before stay, for mail that is
+     * sealed to them already.
      */
-    void replaceSigningKey(ReserveKey reserve, MailConfig config, long now, SecureRandom random) {
-        CompositeSignature.PrivateKey next = CompositeSignature.generate(random);
-        long since = succession == null ? now : Math.max(now, succession.since() + 1);
-        succession = Succession.create(keyHash, reserve, next.publicKey(), since, random);
+    void replaceSigningKey(NewKey k, MailConfig config, long now, SecureRandom random) {
+        succession = k.certificate();
         signingKey.destroy();
-        signingKey = next;
-        renew(config, now, random);
+        signingKey = k.key();
+        renew(config, Math.max(now, succession.since()), random);
+    }
+
+    /** Whether {@code k} was made with the signing key of now, or later: who seals to it has seen the certificate. */
+    boolean isSinceReplaced(KemKey k) {
+        return succession != null && k.from() >= succession.since();
     }
 
     /** Proof of work asked of first-time senders (the bundle's {@code POW}, spec 8.4). */
@@ -315,20 +355,24 @@ public final class Identity {
         return keys().get(keys.size() - 1);
     }
 
+    /** What was in an Email packet, and which key opened it. */
+    record Opened(Fragment fragment, KemKey key) {
+    }
+
     /**
      * Opens an Email packet with whichever of the keys it is sealed to: the
      * packet does not say which, since that would say whose it is.
      *
      * @throws DecryptionException if it is sealed to none of them
      */
-    Fragment open(EmailPacket e, ProtocolParams params)
+    Opened open(EmailPacket e, ProtocolParams params)
             throws DecryptionException, MalformedPacketException, InvalidPacketException {
         List<KemKey> newestFirst = keys();
         java.util.Collections.reverse(newestFirst);
         for (KemKey k : newestFirst) {
             byte[] seed = k.seed();
             try {
-                return e.open(seed, params);
+                return new Opened(e.open(seed, params), k);
             } catch (DecryptionException ex) {
                 // not this one
             } finally {

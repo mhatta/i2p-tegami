@@ -186,6 +186,9 @@ class LocalStoreTest {
         cb.myPair = Bytes32.random(R);
         cb.myPairFrom = 20_800;
         cb.myPairGiven = 6;
+        cb.shown = Bytes32.random(R);
+        cb.shownFor = 8;
+        cb.retired.add(new Contact.Retired(Bytes32.random(R), 20_700, 9));
         a.lastEpoch.put(id.ah(), 20_801L);
         a.handled.put(Bytes32.random(R), 7L);
         s.accounts.add(a);
@@ -196,6 +199,8 @@ class LocalStoreTest {
         assertEquals("alice", b.identity.name());
         assertEquals(2, b.identity.keys().size());
         assertEquals(cb.myPair, b.contacts.get(bob).myPair);
+        assertEquals(cb.shown, b.contacts.get(bob).shown);
+        assertEquals(cb.retired, b.contacts.get(bob).retired);
         assertArrayEquals(cb.bundle.encode(), b.contacts.get(bob).bundle.encode());
     }
 

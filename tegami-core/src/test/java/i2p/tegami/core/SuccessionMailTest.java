@@ -36,6 +36,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import i2p.tegami.crypto.Address;
 import i2p.tegami.crypto.CompositeSignature;
 import i2p.tegami.crypto.ReserveCopy;
 import i2p.tegami.crypto.ReserveKey;
@@ -89,7 +90,7 @@ class SuccessionMailTest {
     void replace() {
         String before = a.address().toString();
         CompositeSignature.PublicKey key = a.signingKey().publicKey();
-        alice.replaceSigningKey(a, a.reserveKey());
+        assertTrue(alice.replaceSigningKey(a, null));
         assertEquals(before, a.address().toString());
         assertNotEquals(key, a.signingKey().publicKey());
         net.await(alice.publishBundle(a));
@@ -258,11 +259,142 @@ class SuccessionMailTest {
         assertTrue(alice.checkReserveCopy(a, copy), "it can still be checked");
         assertFalse(alice.checkReserveCopy(a, other));
         net.await(alice.publishBundle(a));
-        ReserveKey k = copy.key();
-        alice.replaceSigningKey(a, k);
+        assertThrows(IllegalStateException.class, () -> alice.replaceSigningKey(a, null));
+        assertFalse(alice.replaceSigningKey(a, other));
+        assertNull(a.succession());
+        assertTrue(alice.replaceSigningKey(a, copy));
         net.await(alice.publishBundle(a));
         net.await(alice.send(a, b.address(), mail("still me"), true));
         assertEquals(copy.address(), next(bob, b).signer());
+    }
+
+    private boolean brought(Identity from, MailClient of, Address to) {
+        Contact c = of.contact(from, to);
+        return c == null || c.needsCertificate(from.succession().hash());
+    }
+
+    /** The certificate goes along until the recipient has answered, and again when they have other keys. */
+    @Test
+    void theCertificateGoesAlongUntilTheAnswer() throws Exception {
+        net.await(bob.send(b, a.address(), mail("before"), true));
+        next(alice, a);
+        net.await(alice.send(a, b.address(), mail("I am here"), true));
+        next(bob, b);
+        net.await(bob.send(b, a.address(), mail("sealed to the key before"), true)); // Bob has the bundle at hand
+        net.run(1000);
+        replace();
+        next(alice, a);
+        assertTrue(brought(a, alice, b.address()), "that mail does not show that he knows");
+        net.await(alice.send(a, b.address(), mail("replaced"), true));
+        assertEquals(a.address(), next(bob, b).signer());
+        assertTrue(brought(a, alice, b.address()));
+        net.await(bob.send(b, a.address(), mail("I see"), true));
+        next(alice, a);
+        assertFalse(brought(a, alice, b.address()));
+        net.await(alice.send(a, b.address(), mail("short again"), true));
+        assertEquals(a.address(), next(bob, b).signer());
+        alice.close();
+        alice = net.reopen(tmp.resolve("alice"), 0);
+        a = alice.identities().get(0);
+        assertFalse(brought(a, alice, b.address()), "kept in the store");
+
+        // Bob goes back to a backup: he has a new key, and may know nothing of it
+        net.run(1000);
+        bob.renewKeys();
+        net.await(bob.publishBundle(b));
+        net.run(86_400_001L);
+        net.await(alice.send(a, b.address(), mail("with it, the next day"), true));
+        assertTrue(brought(a, alice, b.address()));
+    }
+
+    /** The private mailboxes a thief may know are given up, without losing what is on its way. */
+    @Test
+    void privateMailboxesAreMadeAnew() throws Exception {
+        net.await(bob.send(b, a.address(), mail("1"), true));
+        next(alice, a);
+        net.await(alice.send(a, b.address(), mail("2"), true));
+        next(bob, b);
+        Bytes32 alices = alice.contact(a, b.address()).myPair;
+        Bytes32 bobs = bob.contact(b, a.address()).myPair;
+        assertEquals(alices, bob.contact(b, a.address()).theirPair);
+        net.run(1000);
+        replace();
+        assertNull(alice.contact(a, b.address()).myPair);
+        // Bob does not know yet, and writes to the mailbox before
+        assertTrue(net.await(bob.send(b, a.address(), mail("3"), true)).privateMailbox());
+        assertTrue(next(alice, a).text().endsWith("3"));
+
+        net.await(alice.send(a, b.address(), mail("4"), true));
+        next(bob, b);
+        Contact his = bob.contact(b, a.address());
+        assertNotEquals(alices, his.theirPair);
+        assertEquals(alice.contact(a, b.address()).myPair, his.theirPair);
+        assertNull(his.myPair, "Alice's store had it");
+        assertEquals(1, his.retired.size());
+        assertTrue(net.await(bob.send(b, a.address(), mail("5"), true)).privateMailbox());
+        assertNotEquals(bobs, bob.contact(b, a.address()).myPair);
+        assertTrue(next(alice, a).text().endsWith("5"));
+        Contact hers = alice.contact(a, b.address());
+        assertEquals(bob.contact(b, a.address()).myPair, hers.theirPair);
+        assertTrue(hers.retired.get(0).until() <= net.scheduler.now() + Contact.RETIRED_REST_MILLIS);
+        net.run(Contact.RETIRED_REST_MILLIS + 1);
+        net.await(alice.poll(a));
+        assertTrue(hers.retired.isEmpty());
+    }
+
+    /** Only the paper is left: the address goes on with new keys, and mail reaches it, and not what the old keys read. */
+    @Test
+    void anAddressComesBackFromTheCopyAlone() throws Exception {
+        net.await(bob.send(b, a.address(), mail("1"), true));
+        next(alice, a);
+        net.await(alice.send(a, b.address(), mail("2"), true));
+        next(bob, b);
+        assertTrue(bob.contact(b, a.address()).usesPrivateMailbox(net.config, net.scheduler.now()));
+        ReserveCopy copy = ReserveCopy.parse(alice.reserveCopy(a).toString());
+        assertThrows(IllegalArgumentException.class, () -> alice.recoverIdentity("again", copy));
+        net.run(1000);
+
+        MailClient phone = net.client(tmp.resolve("phone"), 4);
+        Identity again = phone.recoverIdentity("Alice", copy);
+        assertEquals(a.address(), again.address());
+        assertTrue(again.hasReserveKey());
+        net.await(phone.publishBundle(again));
+        // what Bob has at hand lasts a day; then he learns of the new key from the bundle, in the middle of sending
+        net.run(86_400_001L);
+        assertFalse(net.await(bob.send(b, a.address(), mail("are you there"), true)).privateMailbox(),
+                "the new device does not know the private mailbox");
+        ReceivedMessage m = next(phone, again);
+        assertEquals(b.address(), m.signer());
+        assertTrue(m.text().endsWith("are you there"));
+        net.await(phone.send(again, b.address(), mail("yes"), true));
+        assertEquals(a.address(), next(bob, b).signer());
+        assertTrue(net.await(bob.send(b, a.address(), mail("good"), true)).privateMailbox());
+        assertTrue(next(phone, again).text().endsWith("good"));
+
+        // the old device finds out when it publishes, and can take the address back
+        assertFalse(alice.replacedElsewhere(a));
+        assertTrue(net.failure(alice.publishBundle(a)) != null);
+        assertTrue(alice.replacedElsewhere(a));
+        assertFalse(phone.replacedElsewhere(again));
+        assertTrue(alice.replaceSigningKey(a, null));
+        assertTrue(a.succession().since() > again.succession().since());
+        assertFalse(alice.replacedElsewhere(a));
+        net.await(alice.publishBundle(a));
+        net.await(phone.publishBundle(again).handle((v, e) -> null));
+        assertTrue(phone.replacedElsewhere(again));
+    }
+
+    /** One who was given a mailbox by many certificates in a row does not make us read ever more. */
+    @Test
+    void retiredMailboxesAreFew() throws Exception {
+        net.await(bob.send(b, a.address(), mail("1"), true));
+        next(alice, a);
+        for (int i = 0; i < 6; i++) {
+            net.await(alice.send(a, b.address(), mail("x"), true));
+            net.run(1000);
+            assertTrue(alice.replaceSigningKey(a, null));
+        }
+        assertEquals(Contact.MAX_RETIRED, alice.contact(a, b.address()).retired.size());
     }
 
     /** A store of 0.5.x opens, with everything in it. */
@@ -282,7 +414,22 @@ class SuccessionMailTest {
         assertEquals(0, r.length32("certificate", 99_999));
         w.bytes(r.bytes(r.length16("seed", 32), "seed")).bytes(r.bytes(48, "RPK"));
         assertEquals(0, r.u64("copied"));
-        st.write(LocalStore.STATE, w.bytes(r.rest()).toByteArray());
+        // what follows is as in version 3, but for the number of mailboxes offered before, after each contact
+        byte[] rest = r.rest();
+        ByteReader q = new ByteReader(rest);
+        q.bytes(q.length16("old address", 0xFF), "old address");
+        q.bytes(1 + 1 + 4 + 8, "POW");
+        q.bytes(q.u16("keys") * 48, "keys");
+        assertEquals(1, q.u16("contacts"));
+        q.bytes(q.length16("address", 0xFF), "address");
+        q.bytes(q.length32("bundle", 99_999), "bundle");
+        q.u64("fetched");
+        assertEquals(3, q.u8("flags"));
+        q.bytes(2 * 44, "pairs");
+        assertEquals(0, q.u8("retired"));
+        byte[] tail = q.rest();
+        st.write(LocalStore.STATE, w.bytes(i2p.tegami.crypto.Bytes.slice(rest, 0, rest.length - tail.length - 1)).bytes(tail)
+                .toByteArray());
         st.close();
         alice = net.reopen(tmp.resolve("alice"), 0);
         Identity x = alice.identities().get(0);

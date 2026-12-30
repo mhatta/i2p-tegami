@@ -171,6 +171,7 @@ function wipe() {
   $('new-addresses').hidden = true;
   $('reserve-hint').hidden = true;
   clearReserve();
+  clearReplace();
   for (const d of document.querySelectorAll('dialog[open]')) d.close();
 }
 
@@ -311,7 +312,7 @@ function renderIdentities() {
       } }, t('identities.publish')),
       el('button', { class: 'quiet', onclick: () => renameIdentity(i) }, t('identities.rename')),
       el('button', { class: 'danger', onclick: () => deleteIdentity(i) }, t('delete'))),
-    reserveOf(i), unwantedOf(i))));
+    reserveOf(i), replaceOf(i), unwantedOf(i))));
 }
 
 /** The reserve key of an identity: whether the user has a copy, and whether it is still here. */
@@ -384,6 +385,134 @@ function clearReserve() {
   $('rk-qr').replaceChildren();
   for (const x of ['rk-copy', 'rk-address', 'rk-name', 'rk-result']) $(x).textContent = '';
   $('rk-typed').value = '';
+}
+
+/** Replacing the signing key of an identity, and a warning if that was done somewhere else. */
+function replaceOf(i) {
+  return el('div', { class: 'reserve' },
+    i.elsewhere ? el('p', { class: 'notice-box' }, t('replace.elsewhere')) : null,
+    el('p', null,
+      i.replaced ? el('span', { class: 'muted' }, t('replace.when', { when: when(i.replaced) })) : null, ' ',
+      el('button', { class: 'quiet', onclick: () => replaceDialog(i) }, t('replace'))));
+}
+
+function replaceDialog(i) {
+  const d = $('replace-dialog');
+  const busy = (on) => { for (const b of d.querySelectorAll('button')) b.disabled = on; };
+  clearReplace();
+  $('rp-name').textContent = t('replace.title', { name: i.name });
+  $('rp-form').hidden = false;
+  $('rp-tell').hidden = true;
+  $('rp-copy-row').hidden = i.reserve.here;
+  $('rp-copy').required = !i.reserve.here;
+  $('rp-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const password = await askPassword(t('replace.password', { name: i.name }));
+    if (password === null) return;
+    $('rp-result').className = '';
+    $('rp-result').textContent = t('replace.working');
+    busy(true);
+    try {
+      await api('POST', '/identities/replace', { identity: i.address, password,
+        copy: i.reserve.here ? undefined : $('rp-copy').value });
+      $('rp-copy').value = '';
+      await askWhomToTell(i);
+    } catch (x) {
+      $('rp-result').className = 'error';
+      $('rp-result').textContent = x.message;
+    }
+    busy(false);
+  };
+  $('rp-cancel').onclick = () => d.close();
+  $('rp-close').onclick = () => d.close();
+  d.oncancel = (e) => { if ($('rp-go').disabled) e.preventDefault(); }; // while the key is being made
+  d.onclose = async () => {
+    clearReplace();
+    if (!$('v-identities').hidden) {
+      await loadIdentities();
+      renderIdentities();
+    }
+  };
+  busy(false);
+  d.showModal();
+}
+
+/** After a key was replaced: who gets a mail about it. Nobody is told unasked. */
+async function askWhomToTell(i) {
+  const people = await api('GET', '/identities/correspondents?identity=' + i.address);
+  $('rp-form').hidden = true;
+  $('rp-tell').hidden = false;
+  $('rp-some').hidden = $('rp-send').hidden = !people.length;
+  $('rp-close').textContent = t(people.length ? 'replace.tell-nobody' : 'close');
+  $('rp-subject').value = t('replace.mail-subject');
+  $('rp-text').value = t('replace.mail-text');
+  $('rp-people').replaceChildren(...people.map((p) => el('label', { class: 'check' },
+    el('input', { type: 'checkbox', value: p.address, checked: p.name !== null }), ' ',
+    el('span', p.name === null ? { class: 'addr' } : null, p.name === null ? p.address : p.name))));
+  $('rp-tell').onsubmit = async (e) => {
+    e.preventDefault();
+    const to = [...$('rp-people').querySelectorAll('input:checked')].map((x) => x.value);
+    $('rp-told').textContent = to.length ? '' : t('replace.tell-none');
+    if (!to.length) return;
+    try {
+      await api('POST', '/identities/tell', { identity: i.address, to, subject: $('rp-subject').value, text: $('rp-text').value });
+      $('replace-dialog').close();
+      notice(t('replace.telling', { n: to.length }));
+    } catch (x) {
+      $('rp-told').textContent = x.message;
+    }
+  };
+}
+
+function clearReplace() {
+  for (const x of ['rp-name', 'rp-result', 'rp-told', 'rc-address', 'rc-result']) $(x).textContent = '';
+  for (const x of ['rp-copy', 'rp-subject', 'rp-text', 'rc-copy', 'rc-name']) $(x).value = '';
+  $('rp-people').replaceChildren();
+}
+
+/** Getting an address back: first whose copy it is, then its name here. */
+function recoverDialog() {
+  const d = $('recover-dialog');
+  let found = null;
+  const step = (address) => {
+    found = address;
+    $('rc-found').hidden = !address;
+    $('rc-address').textContent = address ? address + '@tegami' : '';
+    $('rc-name').required = !!address;
+    $('rc-go').textContent = t(address ? 'recover.do' : 'recover.check');
+  };
+  const busy = (on) => { $('rc-go').disabled = $('rc-cancel').disabled = $('rc-copy').readOnly = on; };
+  clearReplace();
+  step(null);
+  busy(false);
+  $('rc-copy').oninput = () => { $('rc-result').textContent = ''; step(null); };
+  $('rc-form').onsubmit = async (e) => {
+    e.preventDefault();
+    busy(true);
+    $('rc-result').className = '';
+    $('rc-result').textContent = found ? t('replace.working') : '';
+    try {
+      if (!found) {
+        step((await api('POST', '/identities/recover/address', { copy: $('rc-copy').value })).address);
+        $('rc-name').focus();
+      } else {
+        const i = await api('POST', '/identities/recover', { name: $('rc-name').value, copy: $('rc-copy').value });
+        d.close();
+        state.identity = i.address;
+        await loadIdentities();
+        renderIdentities();
+        notice(t('recover.done', { name: i.name }));
+      }
+    } catch (x) {
+      $('rc-result').className = 'error';
+      $('rc-result').textContent = x.message;
+    }
+    busy(false);
+  };
+  $('rc-cancel').onclick = () => d.close();
+  d.oncancel = (e) => { if ($('rc-go').disabled) e.preventDefault(); };
+  d.onclose = clearReplace;
+  d.showModal();
 }
 
 async function showReserveHint() {
@@ -1336,6 +1465,7 @@ function wire() {
     await api('POST', '/identities/new/seen');
     $('new-addresses').hidden = true;
   });
+  $('recover-open').addEventListener('click', recoverDialog);
   $('reserve-hint-ok').addEventListener('click', async () => {
     await api('POST', '/identities/reserve/hint/seen');
     $('reserve-hint').hidden = true;

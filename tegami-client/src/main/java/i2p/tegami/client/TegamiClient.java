@@ -101,6 +101,8 @@ public final class TegamiClient implements AutoCloseable {
      * tell whom the sender did not name.
      */
     static final long BCC_SPREAD_MS = 15 * 60_000;
+    /** The same for {@link #tell}. */
+    static final long TELL_SPREAD_MS = 24 * 3_600_000L;
     /** A timer that comes later than this was held up by more than a busy computer. */
     private static final long SLEPT_MS = 30_000;
     /** How many copies of a mail are sent at once, unless it is larger than {@link #LARGE}. */
@@ -1257,12 +1259,7 @@ public final class TegamiClient implements AutoCloseable {
      * @throws ClientException if it is not a copy, or not of this address; then nothing is erased
      */
     public void checkReserveCopy(String address, String copy, boolean forget) {
-        ReserveCopy c;
-        try {
-            c = ReserveCopy.parse(copy);
-        } catch (InvalidAddressException e) {
-            throw new ClientException(Reason.BAD_COPY, e.getMessage());
-        }
+        ReserveCopy c = parsed(copy);
         try {
             MailClient m = mail();
             Identity id = identity(address);
@@ -1272,6 +1269,151 @@ public final class TegamiClient implements AutoCloseable {
         } finally {
             c.destroy();
         }
+    }
+
+    private static ReserveCopy parsed(String copy) {
+        try {
+            return ReserveCopy.parse(copy);
+        } catch (InvalidAddressException e) {
+            throw new ClientException(Reason.BAD_COPY, e.getMessage());
+        }
+    }
+
+    /** Whether a key is being replaced or an address recovered: each takes seconds, and one at a time is enough. */
+    private boolean replacing;
+
+    private <T> T replacing(java.util.function.Function<MailClient, T> work) {
+        MailClient m;
+        synchronized (this) {
+            m = mail();
+            if (movedAway) {
+                throw new ClientException(Reason.MOVED_AWAY, "this mail has moved to another device");
+            }
+            if (replacing) {
+                throw new ClientException(Reason.BUSY, "another key is being made");
+            }
+            replacing = true;
+        }
+        try {
+            return work.apply(m);
+        } catch (IllegalStateException | IllegalArgumentException e) {
+            synchronized (this) {
+                if (mail != m) {
+                    throw new ClientException(Reason.LOCKED, "locked"); // meanwhile: nothing was changed
+                }
+            }
+            throw e;
+        } finally {
+            synchronized (this) {
+                replacing = false;
+            }
+        }
+    }
+
+    /**
+     * Replaces the signing key of an address, for a user whose device or keys
+     * may have been stolen ({@link MailClient#replaceSigningKey}); the address
+     * stays. Takes some seconds on a phone. The key is published as soon as
+     * there is a connection.
+     *
+     * @param password that of the store; anything if it has none
+     * @param copy the copy of the reserve key, or {@code null} to use the one on this device
+     */
+    public void replaceSigningKey(String address, byte[] password, String copy) throws IOException {
+        checkPassword(password);
+        Identity id = identity(address);
+        ReserveCopy c = copy == null ? null : parsed(copy);
+        try {
+            if (c == null && !id.hasReserveKey()) {
+                throw new ClientException(Reason.NO_RESERVE_KEY, "the reserve key is not here any more");
+            }
+            MailClient m = replacing(x -> {
+                if (!x.replaceSigningKey(id, c)) {
+                    throw new ClientException(Reason.OTHER_COPY, "the copy is of another address");
+                }
+                return x;
+            });
+            publish(m, id);
+        } finally {
+            if (c != null) {
+                c.destroy();
+            }
+        }
+    }
+
+    /** Which address the copy of a reserve key is of, to show before {@link #recoverIdentity}. */
+    public String addressOf(String copy) {
+        ReserveCopy c = parsed(copy);
+        try {
+            return c.address().toString();
+        } finally {
+            c.destroy();
+        }
+    }
+
+    /**
+     * Gets an address back from the copy of its reserve key alone, with new
+     * keys ({@link MailClient#recoverIdentity}). Takes some seconds on a phone.
+     */
+    public Identity recoverIdentity(String name, String copy) {
+        ReserveCopy c = parsed(copy);
+        try {
+            String address = c.address().toString();
+            if (identities().stream().anyMatch(i -> i.address().toString().equals(address))) {
+                throw new ClientException(Reason.ADDRESS_HERE, "this address is here already");
+            }
+            Identity[] id = new Identity[1];
+            MailClient m = replacing(x -> {
+                id[0] = x.recoverIdentity(name, c);
+                return x;
+            });
+            publish(m, id[0]);
+            return id[0];
+        } finally {
+            c.destroy();
+        }
+    }
+
+    /** Whether the key of an address was replaced on another device ({@link MailClient#replacedElsewhere}). */
+    public boolean replacedElsewhere(String address) {
+        return mail().replacedElsewhere(identity(address));
+    }
+
+    /** Someone to tell of a replaced key; {@code name} is that in the address book, or {@code null}. */
+    public record Correspondent(String address, String name) {
+    }
+
+    /** Those who have had signed mail from {@code address} in the last half year, by name. */
+    public List<Correspondent> correspondents(String address) throws IOException {
+        Map<String, String> names = names();
+        List<Correspondent> out = new ArrayList<>();
+        for (Address a : mail().correspondents(identity(address))) {
+            out.add(new Correspondent(a.toString(), names.get(a.toString())));
+        }
+        out.sort(java.util.Comparator.comparing((Correspondent c) -> c.name() == null)
+                .thenComparing(c -> c.name() == null ? c.address() : c.name().toLowerCase(Locale.ROOT)));
+        return out;
+    }
+
+    /**
+     * Sends the same signed mail to each of {@code to}, at random times within a
+     * day: together, they would show who belongs to whom. None is told
+     * of the others.
+     *
+     * @return the ID of the sent record
+     */
+    public String tell(String from, List<String> to, String subject, String text) throws IOException {
+        Identity id = identity(from);
+        Map<Address, SentMail.Kind> rcpts = new LinkedHashMap<>();
+        for (String a : to) {
+            rcpts.putAll(new Recipients(List.of(), List.of(), List.of(a)).checked());
+        }
+        if (rcpts.isEmpty()) {
+            throw new ClientException(Reason.BAD_ADDRESS, "nobody to tell");
+        }
+        byte[] message = Mime.compose(id.name(), id.address().toMailAddress(), List.of(), List.of(), Map.of(), subject, text,
+                List.of(), scheduler.now(), random);
+        return send(id, null, rcpts, message, subject, true, TELL_SPREAD_MS);
     }
 
     /** Whether to tell the user once that they should write down the reserve key of an address. */
@@ -1797,6 +1939,12 @@ public final class TegamiClient implements AutoCloseable {
 
     private String send(Identity from, String via, Map<Address, SentMail.Kind> to, byte[] message, String subject,
             boolean signed) throws IOException {
+        return send(from, via, to, message, subject, signed, 0);
+    }
+
+    /** @param spread within which time all copies go out, in milliseconds; 0 for that of blind ones */
+    private String send(Identity from, String via, Map<Address, SentMail.Kind> to, byte[] message, String subject,
+            boolean signed, long spread) throws IOException {
         if (signed && to.size() > 1 && HeaderFilter.header(message, "references") == null
                 && HeaderFilter.header(message, "in-reply-to") == null) {
             // Each copy has its own Message-ID, so that a recipient cannot send another one a mail that would
@@ -1811,6 +1959,9 @@ public final class TegamiClient implements AutoCloseable {
         }
         rec.put("subject", subject);
         rec.put("signed", signed);
+        if (spread > 0) {
+            rec.put("spread", spread);
+        }
         List<Map<String, Object>> rs = new ArrayList<>();
         to.forEach((a, k) -> {
             Map<String, Object> r = new LinkedHashMap<>();
@@ -1942,7 +2093,7 @@ public final class TegamiClient implements AutoCloseable {
                 r.put("status", "waiting");
                 r.remove("error");
             }
-            schedule(to);
+            schedule(o.rec, to);
             o.rec.put("time", scheduler.now());
             o.folders.putSent(o.id, o.rec);
             o.folders.setInOutbox(o.id, true);
@@ -1952,8 +2103,12 @@ public final class TegamiClient implements AutoCloseable {
     }
 
     /** Says when waiting copies go out: now, but blind ones apart from each other and from the rest. */
-    private void schedule(List<Map<String, Object>> to) {
+    private void schedule(Map<String, Object> rec, List<Map<String, Object>> to) {
         long now = scheduler.now();
+        if (rec.get("spread") instanceof Number n && n.longValue() > 60_000) {
+            to.forEach(r -> r.put("due", now + random.nextLong(60_000, n.longValue())));
+            return;
+        }
         boolean first = true;
         for (Map<String, Object> r : to) {
             r.put("due", first || !"bcc".equals(r.get("kind")) ? now : now + random.nextLong(60_000, BCC_SPREAD_MS));
@@ -1969,7 +2124,7 @@ public final class TegamiClient implements AutoCloseable {
                 overdue.add(r);
             }
         }
-        schedule(overdue);
+        schedule(rec, overdue);
     }
 
     /** @throws ClientException if it is of the form used until 0.3.0 */

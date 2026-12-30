@@ -55,6 +55,8 @@ public final class ClientException extends RuntimeException {
         OTHER_COPY,
         /** The reserve key is not on this device any more, only in the copy. */
         NO_RESERVE_KEY,
+        /** The address is on this device already; its key can be replaced instead. */
+        ADDRESS_HERE,
         /** {@link ClientException#detail} is how many there may be. */
         TOO_MANY_RECIPIENTS,
         /** Anonymous mail cannot be signed. */

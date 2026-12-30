@@ -330,4 +330,68 @@ class SeveralRecipientsTest {
         assertTrue(m.kept());
         assertEquals(m, a.sent(id));
     }
+
+    /** After a key was replaced: those chosen are told, each at a time of its own within a day, and of nobody else. */
+    @Test
+    void aReplacedKeyIsToldOnlyToThoseChosen() throws Exception {
+        done(send(new Recipients(List.of(bob), List.of(carol), List.of(dave))));
+        a.putContact("Bobby", bob);
+        String anonymous = a.send(null, new Recipients(List.of(erin), List.of(), List.of()), "x", "y", List.of(), false, null);
+        done(anonymous);
+        TegamiClientTest.refused(ClientException.Reason.WRONG_PASSWORD,
+                () -> a.replaceSigningKey(alice, utf8("something else"), null));
+        assertEquals(0, a.identity(alice).replaced());
+        s.advance(1000);
+        a.replaceSigningKey(alice, utf8("correct horse"), null);
+        assertEquals(s.now(), a.identity(alice).replaced());
+        assertTrue(s.runUntil(() -> a.identity(alice).published() > 0, 3_600_000));
+        List<TegamiClient.Correspondent> people = a.correspondents(alice);
+        assertEquals("Bobby", people.get(0).name());
+        assertEquals(java.util.Set.of(bob, carol, dave), new java.util.HashSet<>(people.stream()
+                .map(TegamiClient.Correspondent::address).toList()), "Erin must not learn who wrote to her");
+
+        String id = a.tell(alice, List.of(bob, dave), "New key", "It is me.");
+        List<Long> due = a.sent(id).recipients().stream().map(SentMail.Recipient::due).toList();
+        assertTrue(due.stream().allMatch(d -> d >= s.now() + 60_000 && d <= s.now() + TegamiClient.TELL_SPREAD_MS));
+        assertNotEquals(due.get(0), due.get(1));
+        s.advance(59_000);
+        assertEquals(List.of(State.WAITING, State.WAITING), states(a, id));
+        assertTrue(s.runUntil(() -> !a.sending(), TegamiClient.TELL_SPREAD_MS + 3_600_000));
+        assertEquals(State.SENT, a.sent(id).state());
+        assertEquals(1, got(carol).size());
+        List<MessageSummary> bobs = got(bob); // both at once, in any order
+        assertEquals(2, bobs.size());
+        MessageSummary m = bobs.stream().filter(x -> x.subject().equals("New key")).findFirst().orElseThrow();
+        byte[] raw = b.message(bob, m.id()).message();
+        assertEquals(alice, b.message(bob, m.id()).signer().toString());
+        assertNull(HeaderFilter.unproven(raw));
+        assertFalse(new String(raw, StandardCharsets.ISO_8859_1).contains(dave));
+    }
+
+    /** With nothing but the paper, on another device. */
+    @Test
+    void anAddressIsBroughtBackElsewhere() throws Exception {
+        String copy = a.reserveCopy(alice, utf8("correct horse")).grouped();
+        TegamiClientTest.refused(ClientException.Reason.ADDRESS_HERE, () -> a.recoverIdentity("x", copy));
+        TegamiClientTest.refused(ClientException.Reason.BAD_COPY, () -> b.recoverIdentity("x", copy + "a"));
+        assertEquals(alice, b.addressOf(copy));
+        TegamiClientTest.refused(ClientException.Reason.OTHER_COPY,
+                () -> b.replaceSigningKey(bob, utf8("battery staple"), copy));
+        a.checkReserveCopy(alice, copy, true);
+        TegamiClientTest.refused(ClientException.Reason.NO_RESERVE_KEY,
+                () -> a.replaceSigningKey(alice, utf8("correct horse"), null));
+        s.advance(1000);
+        assertEquals("Al", b.recoverIdentity("Al", copy).name());
+        assertTrue(s.runUntil(() -> b.identity(alice).published() > 0, 3_600_000));
+        String id = b.send(alice, new Recipients(List.of(bob), List.of(), List.of()), "Back", "Hi", List.of(), true, null);
+        assertTrue(s.runUntil(() -> !b.sending(), 3_600_000));
+        assertEquals(State.SENT, b.sent(id).state());
+        assertEquals(alice, b.message(bob, got(bob).get(0).id()).signer().toString());
+
+        assertFalse(a.replacedElsewhere(alice));
+        a.republish(alice);
+        assertTrue(s.runUntil(() -> a.replacedElsewhere(alice), 3_600_000));
+        a.replaceSigningKey(alice, utf8("correct horse"), copy);
+        assertFalse(a.replacedElsewhere(alice));
+    }
 }
