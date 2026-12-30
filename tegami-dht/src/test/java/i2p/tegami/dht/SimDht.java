@@ -60,7 +60,15 @@ final class SimDht {
     }
 
     Node add(java.util.function.Supplier<NodeRecord> record) {
-        SimNetwork.SimTransport t = net.addNode();
+        return add(record, net.addNode());
+    }
+
+    /** One of an attacker, who chooses where it is. */
+    Node add(java.util.function.Predicate<I2PDestination> wanted) {
+        return add(() -> null, net.addNode(wanted));
+    }
+
+    private Node add(java.util.function.Supplier<NodeRecord> record, SimNetwork.SimTransport t) {
         Messenger m = new Messenger(t, scheduler, TestPackets.P, TestPackets.R, RateLimits.DEFAULT,
                 Messenger.DEFAULT_TIMEOUT, Messenger.DEFAULT_MAX_PENDING);
         DhtNode d = new DhtNode(m, scheduler, new MemoryPacketStore(), config, TestPackets.P,

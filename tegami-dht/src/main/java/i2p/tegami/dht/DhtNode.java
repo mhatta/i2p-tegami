@@ -160,6 +160,7 @@ public final class DhtNode implements AutoCloseable, MailNetwork {
         this.self = messenger.localDestination();
         this.table = new RoutingTable(self, config, scheduler.now());
         this.storage = new LocalStorage(store, config);
+        this.region = new Region(config.k());
         this.relay = new RelayService(this, params, new java.security.SecureRandom());
         messenger.setRequestHandler(this::handle);
     }
@@ -336,9 +337,77 @@ public final class DhtNode implements AutoCloseable, MailNetwork {
         return e instanceof CompletionException && e.getCause() != null ? e.getCause() : e;
     }
 
-    /** The {@code k} nodes closest to {@code key}, possibly including this one (spec 6.3). */
+    /**
+     * The {@code k} nodes closest to {@code key}, possibly including this one
+     * (spec 6.1); more if the ways there do not agree ({@link NodeLookup}).
+     */
     public CompletableFuture<List<I2PDestination>> findClosest(Bytes32 key) {
         return new NodeLookup(key, self, table, this::ask, scheduler, config, params).run(List.of());
+    }
+
+    private final Region region;
+
+    /** About how many nodes the network has, or 0 as long as too little is known (spec 6.8). */
+    public double networkSize() {
+        return region.networkSize();
+    }
+
+    /** Looks up a random key, to see how far its closest nodes are. */
+    CompletableFuture<Void> sampleNetwork() {
+        byte[] b = new byte[Bytes32.SIZE];
+        random.nextBytes(b);
+        Bytes32 key = Bytes32.of(b);
+        return findClosest(key).thenAccept(l -> region.sample(key, l));
+    }
+
+    /**
+     * The closest nodes to {@code key} and, if somebody has crowded round it,
+     * others from the region that would hold {@code k} nodes without them
+     * (spec 6.8). They are found with lookups of other keys there: all
+     * that is known near the key itself may belong to whoever crowds it.
+     */
+    private CompletableFuture<Near> findNear(Bytes32 key) {
+        return findClosest(key).thenCompose(closest -> {
+            java.math.BigInteger r = region.crowded(key, closest);
+            if (r == null) {
+                return CompletableFuture.completedFuture(new Near(closest, List.of()));
+            }
+            Set<I2PDestination> found = java.util.Collections.synchronizedSet(new LinkedHashSet<>());
+            List<CompletableFuture<Void>> fs = new ArrayList<>();
+            for (Bytes32 t : Region.targets(key, r, random)) {
+                fs.add(findClosest(t).thenAccept(found::addAll));
+            }
+            return CompletableFuture.allOf(fs.toArray(new CompletableFuture<?>[0])).thenApply(v -> new Near(closest,
+                    Region.others(key, r, List.copyOf(found), closest, Region.MOST * config.k(), random)));
+        });
+    }
+
+    /** The {@code closest} nodes to a key, and {@code others} in its region if it is crowded. */
+    private record Near(List<I2PDestination> closest, List<I2PDestination> others) {
+        /** One of each in turn, so that a retrieval that asks a few at a time has both. */
+        List<I2PDestination> all() {
+            List<I2PDestination> out = new ArrayList<>();
+            for (int i = 0; i < Math.max(closest.size(), others.size()); i++) {
+                if (i < closest.size()) {
+                    out.add(closest.get(i));
+                }
+                if (i < others.size()) {
+                    out.add(others.get(i));
+                }
+            }
+            return out;
+        }
+    }
+
+    /** The peers to give a copy of what is stored at {@code key}, from the routing table alone. */
+    List<I2PDestination> peersFor(Bytes32 key) {
+        List<I2PDestination> all = table.closest(key, Integer.MAX_VALUE, scheduler.now());
+        List<I2PDestination> closest = all.subList(0, Math.min(config.k(), all.size()));
+        java.math.BigInteger r = region.crowded(key, closest);
+        if (r == null) {
+            return List.copyOf(closest);
+        }
+        return new Near(closest, Region.others(key, r, all, closest, config.k(), random)).all();
     }
 
     private volatile List<I2PDestination> anchors = List.of();
@@ -354,9 +423,9 @@ public final class DhtNode implements AutoCloseable, MailNetwork {
         anchors = List.copyOf(new LinkedHashSet<>(nodes));
     }
 
-    /** The nodes for an item: the {@code k} closest and the anchors. */
+    /** The nodes for an item: the {@code k} closest, those of a crowded region, and the anchors. */
     private CompletableFuture<List<I2PDestination>> nodesFor(Bytes32 key) {
-        return findClosest(key).thenApply(this::withAnchors);
+        return findNear(key).thenApply(n -> withAnchors(n.all()));
     }
 
     /** Every third is an anchor, so that a retrieval, which asks three at a time, soon comes to one. */
@@ -448,8 +517,8 @@ public final class DhtNode implements AutoCloseable, MailNetwork {
     }
 
     /**
-     * Stores an E, an I with one entry, or a B on the {@code k} closest nodes
-     * and the anchors (spec 6.2). Succeeds when {@code min(storeMinAck, nodes found)} nodes
+     * Stores an E, an I with one entry, or a B on the {@code k} closest nodes,
+     * others in their region if it is crowded, and the anchors (spec 6.2). Succeeds when {@code min(storeMinAck, nodes found)} nodes
      * answered 0 or 7; the result comes as soon as that is reached, and the
      * requests to the other nodes go on (see {@link #storeTracked}). Retrying
      * a failed store is left to the caller.
@@ -487,8 +556,8 @@ public final class DhtNode implements AutoCloseable, MailNetwork {
                 return CompletableFuture.completedFuture(f);
             }
         }
-        return findClosest(key).thenApply(closest -> {
-            Found f = new Found(closest, withAnchors(closest), now);
+        return findNear(key).thenApply(near -> {
+            Found f = new Found(near.closest(), withAnchors(near.all()), now);
             synchronized (storeLookups) {
                 storeLookups.put(key, f);
             }
@@ -588,6 +657,15 @@ public final class DhtNode implements AutoCloseable, MailNetwork {
                 return null;
             }
         }, () -> storage.email(key)).thenApply(v -> new Located<>(v, nodes)));
+    }
+
+    /** Whether another node has the Email packet {@code key}; for measurements, which must not count the copy here. */
+    CompletableFuture<Boolean> isElsewhere(Bytes32 key) {
+        return nodesFor(key).thenCompose(nodes -> firstValid(nodes.stream().filter(n -> !n.equals(self)).toList(),
+                cid -> new RetrieveRequest(cid, DataPacket.TYPE_EMAIL, key), r -> {
+                    EmailPacket e = as(r, EmailPacket.class);
+                    return e != null && e.key().equals(key) ? e : null;
+                }, () -> null)).thenApply(Optional::isPresent);
     }
 
     /** Certificates that were checked, by {@code HC}. */
@@ -1124,15 +1202,24 @@ public final class DhtNode implements AutoCloseable, MailNetwork {
             }
             replicating = true;
         }
-        return new Replicator(this, storage, table, scheduler, config, params).run().whenComplete((r, e) -> {
+        return new Replicator(this, storage, scheduler, config, params).run().whenComplete((r, e) -> {
             synchronized (this) {
                 replicating = false;
             }
         });
     }
 
+    /** When the size of the network was last estimated. */
+    private volatile long sampled;
+
     private void refreshAndReschedule() {
-        refreshNow().whenComplete((n, e) -> schedule("refresh", config.bucketRefresh().toMillis() / 10,
+        long now = scheduler.now();
+        boolean sample = !region.settled() || now - sampled >= config.bucketRefresh().toMillis();
+        if (sample) {
+            sampled = now;
+        }
+        (sample ? sampleNetwork() : CompletableFuture.<Void>completedFuture(null)).handle((v, e) -> null)
+                .thenCompose(v -> refreshNow()).whenComplete((n, e) -> schedule("refresh", config.bucketRefresh().toMillis() / 10,
                 this::refreshAndReschedule));
     }
 

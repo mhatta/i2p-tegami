@@ -64,10 +64,19 @@ public final class SimNetwork {
 
     /** Creates a node with a fresh EdDSA destination. */
     public SimTransport addNode() {
-        byte[] seed = new byte[32];
-        random.nextBytes(seed);
-        byte[] pub = new Ed25519PrivateKeyParameters(seed).generatePublicKey().getEncoded();
-        I2PDestination d = I2PDestination.build(pub, 0, (byte) random.nextInt());
+        return addNode(d -> true);
+    }
+
+    /** As above, with one that {@code wanted} takes: an attacker makes destinations until one is where he wants it. */
+    public SimTransport addNode(java.util.function.Predicate<I2PDestination> wanted) {
+        byte[] seed;
+        I2PDestination d;
+        do {
+            seed = new byte[32];
+            random.nextBytes(seed);
+            byte[] pub = new Ed25519PrivateKeyParameters(seed).generatePublicKey().getEncoded();
+            d = I2PDestination.build(pub, 0, (byte) random.nextInt());
+        } while (!wanted.test(d));
         SimTransport t = new SimTransport(d);
         t.seed = seed;
         nodes.put(d, t);

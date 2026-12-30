@@ -62,18 +62,16 @@ import i2p.tegami.transport.Scheduler;
 final class Replicator {
     private final DhtNode node;
     private final LocalStorage storage;
-    private final RoutingTable table;
     private final Scheduler scheduler;
     private final DhtConfig config;
     private final ProtocolParams params;
     private int stored;
     private int deleted;
 
-    Replicator(DhtNode node, LocalStorage storage, RoutingTable table, Scheduler scheduler, DhtConfig config,
+    Replicator(DhtNode node, LocalStorage storage, Scheduler scheduler, DhtConfig config,
             ProtocolParams params) {
         this.node = node;
         this.storage = storage;
-        this.table = table;
         this.scheduler = scheduler;
         this.config = config;
         this.params = params;
@@ -116,7 +114,7 @@ final class Replicator {
     }
 
     private List<I2PDestination> peers(Bytes32 key) {
-        return table.closest(key, config.k(), scheduler.now());
+        return node.peersFor(key);
     }
 
     private CompletableFuture<Void> email(Bytes32 key) {

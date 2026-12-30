@@ -24,7 +24,6 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -49,6 +48,15 @@ import i2p.tegami.transport.Scheduler;
  * lookup timeout. Derived from Bote's {@code ClosestNodesLookupTask}, rewritten
  * to run on callbacks instead of polling a thread every second.
  *
+ * <p>It goes along up to {@link #PATHS} paths, as in S/Kademlia: each begins
+ * with other nodes from the routing table, no node is asked for two of them,
+ * and what a node answers counts for the path it was asked for. A hostile node
+ * that names only its friends leads one path astray, and not the lookup. Each
+ * path goes on until the {@code k} closest nodes that it knows have answered,
+ * whoever asked them, so that where all are honest nobody is asked more than
+ * in a single one. The result is the {@code k} closest of each path: more than
+ * {@code k} nodes only if the paths do not agree.
+ *
  * <p>The local node counts as a result, as in Bote. A peer that does not
  * answer is not asked again in the same lookup; with i2pd routers some first
  * contacts are lost (docs/milestones/m2.md), and asking another node is the
@@ -72,8 +80,16 @@ final class NodeLookup {
     private final Scheduler scheduler;
     private final DhtConfig config;
     private final ProtocolParams params;
-    private final TreeSet<I2PDestination> candidates;
-    private final TreeSet<I2PDestination> responded;
+    /** The most paths. */
+    static final int PATHS = 4;
+    private final List<Path> paths = new ArrayList<>();
+    /** The path whose turn it is to ask. */
+    private int turn;
+    /** All that are known and not asked yet. */
+    private final Set<I2PDestination> candidates = new HashSet<>();
+    private final Set<I2PDestination> responded = new HashSet<>();
+    /** For which path each node was asked. */
+    private final Map<I2PDestination, Path> askedFor = new HashMap<>();
     private final Set<I2PDestination> pending = new HashSet<>();
     private final Set<I2PDestination> failed = new HashSet<>();
     /** Asked, not answered within {@code findTimeout}, and no longer holding a slot. */
@@ -103,22 +119,66 @@ final class NodeLookup {
         this.scheduler = scheduler;
         this.config = config;
         this.params = params;
-        this.candidates = new TreeSet<>(Distance.byDistanceTo(key));
-        this.responded = new TreeSet<>(Distance.byDistanceTo(key));
+    }
+
+    /** What one path knows. */
+    private final class Path {
+        final TreeSet<I2PDestination> known = new TreeSet<>(Distance.byDistanceTo(key));
+
+        /** Whether its {@code k} closest have answered, and nobody closer is left to ask or being asked. */
+        boolean found() {
+            int n = 0;
+            for (I2PDestination d : known) {
+                if (responded.contains(d)) {
+                    if (++n == config.k()) {
+                        return true;
+                    }
+                } else if (candidates.contains(d) || pending.contains(d)) {
+                    return false;
+                }
+            }
+            return false;
+        }
+
+        /** Whether it knows nobody else to ask, and waits for none. */
+        boolean exhausted() {
+            return known.stream().noneMatch(d -> pending.contains(d)
+                    || candidates.contains(d) && queries < config.maxLookupQueries());
+        }
+
+        I2PDestination next() {
+            for (I2PDestination d : known) {
+                if (candidates.contains(d)) {
+                    return d;
+                }
+            }
+            return null;
+        }
+
+        void learn(I2PDestination d) {
+            known.add(d);
+            if (!responded.contains(d) && !pending.contains(d) && !failed.contains(d) && !slow.contains(d)) {
+                candidates.add(d);
+            }
+        }
     }
 
     /** Starts the lookup, seeded from the routing table and {@code extraSeeds}. */
     synchronized CompletableFuture<List<I2PDestination>> run(Collection<I2PDestination> extraSeeds) {
         responded.add(self);
-        candidates.addAll(table.closest(key, Integer.MAX_VALUE, scheduler.now()));
-        if (candidates.size() < config.alpha()) {
-            addLocked(); // too few to do without the others
+        TreeSet<I2PDestination> seeds = new TreeSet<>(Distance.byDistanceTo(key));
+        seeds.addAll(table.closest(key, Integer.MAX_VALUE, scheduler.now()));
+        if (seeds.size() < config.alpha()) {
+            seeds.addAll(locked()); // too few to do without the others
         }
-        for (I2PDestination d : extraSeeds) {
-            if (!d.equals(self)) {
-                candidates.add(d);
-            }
+        seeds.addAll(extraSeeds);
+        seeds.remove(self);
+        for (int i = 0; i < Math.max(1, Math.min(PATHS, seeds.size())); i++) {
+            Path p = new Path();
+            p.known.add(self);
+            paths.add(p);
         }
+        deal(seeds);
         timer = scheduler.schedule(config.lookupTimeout().toMillis(), this::timeout);
         step();
         return result;
@@ -128,19 +188,22 @@ final class NodeLookup {
         finish();
     }
 
+    /** Gives each path some of {@code seeds}, near and far ones. */
+    private void deal(Collection<I2PDestination> seeds) {
+        int i = 0;
+        for (I2PDestination d : seeds) {
+            paths.get(i++ % paths.size()).learn(d);
+        }
+    }
+
     /**
      * Peers that are left alone for some minutes because an answer of theirs
      * did not come. I2P loses datagrams, so it says little: when many
      * requests were sent at once, that can be nearly all of them.
      */
-    private void addLocked() {
+    private List<I2PDestination> locked() {
         lockedTried = true;
-        for (Peer p : table.peers()) {
-            I2PDestination d = p.destination();
-            if (!responded.contains(d) && !pending.contains(d) && !failed.contains(d) && !slow.contains(d)) {
-                candidates.add(d);
-            }
-        }
+        return table.peers().stream().map(Peer::destination).filter(d -> !askedFor.containsKey(d)).toList();
     }
 
     private void step() {
@@ -148,7 +211,7 @@ final class NodeLookup {
             return;
         }
         if (!heard && !lockedTried && pending.isEmpty() && candidates.isEmpty()) {
-            addLocked(); // nobody has answered so far, but there are others
+            deal(locked()); // nobody has answered so far, but there are others
         }
         if (isDone()) {
             finish();
@@ -156,12 +219,23 @@ final class NodeLookup {
         }
         while (!done && pending.size() < config.alpha() && !candidates.isEmpty()
                 && queries < config.maxLookupQueries()) {
-            I2PDestination d = candidates.pollFirst();
+            Path p = null;
+            I2PDestination d = null;
+            for (int i = 0; i < paths.size() && d == null; i++) {
+                p = paths.get(turn++ % paths.size());
+                d = p.found() ? null : p.next();
+            }
+            if (d == null) {
+                break; // those that are left are of no use to any path
+            }
+            I2PDestination to = d;
+            candidates.remove(d);
+            askedFor.put(d, p);
             pending.add(d);
             queries++;
             started.put(d, scheduler.now());
-            slowTimers.put(d, scheduler.schedule(patience(), () -> onSlow(d)));
-            asker.ask(d, cid -> new FindCloseNodes(cid, key)).whenComplete((r, e) -> onResult(d, r, e));
+            slowTimers.put(d, scheduler.schedule(patience(), () -> onSlow(to)));
+            asker.ask(d, cid -> new FindCloseNodes(cid, key)).whenComplete((r, e) -> onResult(to, r, e));
         }
         if (!done && pending.isEmpty() && !waitingForSlow()) {
             finish();
@@ -245,9 +319,8 @@ final class NodeLookup {
             heard = true;
             for (PeerList.Peer p : list.peers()) {
                 I2PDestination d = p.destination();
-                if (!d.equals(self) && !responded.contains(d) && !pending.contains(d) && !failed.contains(d)
-                        && !slow.contains(d)) {
-                    candidates.add(d);
+                if (!d.equals(self)) {
+                    askedFor.get(from).learn(d);
                 }
             }
         }
@@ -267,36 +340,19 @@ final class NodeLookup {
     }
 
     /**
-     * Done when nothing is left to ask, or when {@code k} nodes have answered
-     * and neither a candidate nor a pending request is closer than the
-     * {@code k}-th of them.
+     * Done when each path has found its {@code k} closest nodes or knows
+     * nobody else to ask. A path that runs out does not hold up the others.
      */
     private boolean isDone() {
-        if (pending.isEmpty() && (candidates.isEmpty() || queries >= config.maxLookupQueries())) {
-            return !waitingForSlow();
-        }
-        if (responded.size() < config.k()) {
-            return false;
-        }
-        I2PDestination kth = kth();
-        if (!candidates.isEmpty() && candidates.comparator().compare(candidates.first(), kth) < 0) {
-            return false;
-        }
-        for (I2PDestination d : pending) {
-            if (responded.comparator().compare(d, kth) < 0) {
+        boolean found = false;
+        for (Path p : paths) {
+            if (p.found()) {
+                found = true;
+            } else if (!p.exhausted()) {
                 return false;
             }
         }
-        return true;
-    }
-
-    private I2PDestination kth() {
-        Iterator<I2PDestination> it = responded.iterator();
-        I2PDestination d = null;
-        for (int i = 0; i < config.k(); i++) {
-            d = it.next();
-        }
-        return d;
+        return found || pending.isEmpty() && !waitingForSlow();
     }
 
     private void finish() {
@@ -311,14 +367,17 @@ final class NodeLookup {
             t.cancel();
         }
         slowTimers.clear();
-        List<I2PDestination> out = new ArrayList<>();
-        for (I2PDestination d : responded) {
-            if (out.size() == config.k()) {
-                break;
+        TreeSet<I2PDestination> all = new TreeSet<>(Distance.byDistanceTo(key));
+        all.addAll(responded);
+        // each path that found its k closest wants them in; a path that ran out knows perhaps only nodes that are far
+        TreeSet<I2PDestination> out = new TreeSet<>(Distance.byDistanceTo(key));
+        for (Path p : paths) {
+            if (p.found()) {
+                p.known.stream().filter(responded::contains).limit(config.k()).forEach(out::add);
             }
-            out.add(d);
         }
+        all.stream().limit(config.k()).forEach(out::add);
         table.lookupDone(key, scheduler.now());
-        result.complete(out);
+        result.complete(new ArrayList<>(out));
     }
 }
