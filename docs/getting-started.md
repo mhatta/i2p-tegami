@@ -8,7 +8,7 @@ recipient can read what you wrote.
 - [Before you start](#before-you-start): what not to rely on yet
 - [Which one do I want?](#which-one-do-i-want) and how to install it:
   [the plugin](#the-plugin), [tegami-mail](#tegami-mail)
-- [Your first mail](#your-first-mail), with pictures
+- [Your first mail](#your-first-mail), with pictures, and [an address that answers it](#nobody-to-write-to)
 - [Questions](#questions): fake senders, anonymous mail and abuse, ordinary e-mail
 - [Running a node](#running-a-node), to help the network
 - [When something goes wrong](#when-something-goes-wrong)
@@ -198,9 +198,27 @@ The inbox shows who a mail is from:
 - **Unknown sender**: signed, but by an address that is not in your contacts;
 - **Anonymous**: not signed, so nobody can tell who wrote it.
 
-Nobody to write to? Make a second identity and write to that, or ask where you
-heard of Tegami. An address posted in public is tied to the name you post it
-under, so make one just for that.
+### Nobody to write to?
+
+Write to the test address. A program there answers by itself, in English and Japanese:
+
+```
+tg1ak6eupqhan54ayjgefyfar7fapzplv7docsai7zuzckph4hcbhq5bcmgtrfa@tegami
+```
+
+Leave **Sign** ticked, for it cannot answer an anonymous mail. The answer usually comes after some
+minutes, from **Unknown sender**. It shows that your mail went out and that mail reaches you, and
+says when yours came and how large it was. If you attached files, compare their SHA-256 to see
+that they arrived whole.
+
+- **Send nothing there that matters.** The author runs it. Your mail is deleted once the answer has
+  gone out, and no person reads it, but the author could, and could see your address. If nobody
+  should know that address, make another identity for the test.
+- It answers up to five mails a day from one address, and it can be down. If nothing comes within an
+  hour, see [When something goes wrong](#when-something-goes-wrong).
+
+You can also make a second identity and write to that, or ask where you heard of Tegami. An
+address posted in public is tied to the name you post it under, so make one just for that.
 
 ### Good to know
 
@@ -387,6 +405,9 @@ A later release can then carry your node. The list is public.
 - **`I2P: not connected`:** the node cannot reach the router. Hold the pointer
   over the message to see the reason. With i2pd, I2CP is probably still off:
   see [Setting up i2pd](#setting-up-i2pd), and restart i2pd after the change.
+- **The test address does not answer:** look under **Sent** whether your mail says `sent`, and whether it
+  was signed: the test address takes no anonymous mail. If both are right, wait for another hour, for the test
+  address may be down, and then open an issue.
 - **Something else:** open an
   [issue](https://github.com/mhatta/i2p-tegami/issues), and say which version you
   have: it is at the end of **Settings**. For a weakness, please see

@@ -27,7 +27,8 @@ identifier, though not the mail or who writes to whom.
 ## Installing
 
 New here? [Getting started](docs/getting-started.md) goes from installing to
-the first mail, and shows how to run a node.
+the first mail, and shows how to run a node. It also has
+[an address that answers](docs/getting-started.md#nobody-to-write-to), to try it out.
 
 You need a running I2P router. The files are on the
 [releases page](https://github.com/mhatta/i2p-tegami/releases); each release

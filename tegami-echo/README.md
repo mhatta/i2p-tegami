@@ -5,7 +5,10 @@ sees two things at once: that their mail went out, and that mail reaches them.
 The answer says when the mail came, how large it was, and the SHA-256 of each
 attachment. Then both the mail and the answer are deleted.
 
-It is a program for whoever wants to run such an address. It is in no package and
+The author runs one, which [Getting started](../docs/getting-started.md#nobody-to-write-to) names:
+`tg1ak6eupqhan54ayjgefyfar7fapzplv7docsai7zuzckph4hcbhq5bcmgtrfa@tegami`
+
+This is the program for whoever wants to run another. It is in no package and
 no release: build it from the source, with JDK 21.
 
 ```
