@@ -22,3 +22,14 @@ dependencies {
 tasks.test {
     inputs.file(rootProject.file("docs/spec/09-parameters.md")).withPathSensitivity(PathSensitivity.RELATIVE)
 }
+
+// For tools/measure/relay_sim.py: RelaySimulation is among the test sources, but is no test
+tasks.register("relaySimulationClasspath") {
+    description = "Compiles RelaySimulation and writes its class path to build/relaysim.classpath."
+    val cp = sourceSets.test.get().runtimeClasspath
+    val out = layout.buildDirectory.file("relaysim.classpath")
+    dependsOn(tasks.testClasses)
+    inputs.files(cp)
+    outputs.file(out)
+    doLast { out.get().asFile.writeText(cp.asPath) }
+}

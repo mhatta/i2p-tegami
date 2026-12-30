@@ -55,7 +55,7 @@ have answered or timed out (`store, all answered`).
   more is lost.
 - Failed runs are counted in the tables. Look at them before leaving any out.
 - All routers of this setup share one host and one address. For other places see below.
-- Relays are not measured here.
+- Relays are not measured on the real network yet; for a simulated one see below.
 
 ## Routers in different places
 
@@ -76,3 +76,18 @@ it has no authentication.
 The nodes form a DHT of their own and never contact production nodes. A datagram run
 sends about 29 MB at about 32 KB/s, multiplied by the hops of the tunnels, which others carry. Let the
 routers take part in the network for others, and do not run many copies.
+
+## Relays, on a simulated network
+
+`relay_sim.py` runs `RelaySimulation` (test sources of `tegami-core`) over many seeds in virtual time:
+single stores and fetches, with and without sending lost relay packets again, and whole mails of 1 KB to 1 MB.
+
+```
+./gradlew :tegami-core:relaySimulationClasspath
+tools/measure/relay_sim.py run sim --cp "$(cat tegami-core/build/relaysim.classpath)"
+tools/measure/relay_sim.py report sim
+```
+
+840 runs, about an hour on two cores. The same seed gives the same result. The simulated network has no limits of
+bandwidth, and computing takes no time there, so on I2P everything takes longer: 1 MB took
+56 minutes with 0.5.1, against 15 to 30 simulated.
