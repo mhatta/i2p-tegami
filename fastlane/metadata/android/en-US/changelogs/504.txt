@@ -1,3 +1,0 @@
-- A long mail goes on being sent while the screen is off
-- Finds the network again more easily after a long time without a connection
-- If you have nobody to write to: "Getting started" on the project page has a test address that answers

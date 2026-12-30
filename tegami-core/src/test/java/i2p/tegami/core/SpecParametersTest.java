@@ -84,6 +84,10 @@ class SpecParametersTest {
         code.put("BUNDLE_MAX_FUTURE", Protocol.BUNDLE_MAX_FUTURE.toDays());
         code.put("ALPHA", (long) d.alpha());
         code.put("SIBLINGS", (long) d.siblings());
+        code.put("LOOKUP_PATHS", hidden("i2p.tegami.dht.NodeLookup", "PATHS"));
+        code.put("REGION_SAMPLES", hidden("i2p.tegami.dht.Region", "SAMPLES"));
+        code.put("REGION_NODES", hidden("i2p.tegami.dht.Region", "MOST") * d.k());
+        code.put("PAIR_REST", Contact.RETIRED_REST_MILLIS / DAY);
         code.put("STORE_MIN_ACK", (long) d.storeMinAck());
         code.put("BUNDLE_POW", (long) d.bundlePow());
         code.put("POW_FLOOR", (long) d.powFloor());

@@ -11,6 +11,12 @@ A lookup sends `F` to up to `ALPHA` of the closest nodes known at a time, until
 the `K` closest that answered do not change any more, or for 5 minutes. A node
 that did not answer is not asked again in the same lookup.
 
+A node that lies names only its friends, and a lookup that follows it never hears of the others. So a lookup SHOULD
+go along several paths, as in S/Kademlia: each begins with other nodes, no node is asked for two of them, and what a node
+answers counts only for the path it was asked for. Each goes on until the `K` closest nodes *it* knows have answered, whoever
+asked them. The result is the `K` closest of each path. Where nobody lies these are the same nodes, and it costs little
+more than one path. The reference implementation uses four.
+
 Datagrams get lost, so a node SHOULD NOT wait for every answer: after 10 seconds, or
 after about twice the time the others took once most have answered, it goes on
 without the missing ones, and still uses an answer that comes late. When it asks the
@@ -27,8 +33,8 @@ program, and then looks up its own ID.
 
 ## 6.2. Storing
 
-A node finds the `K` closest nodes and sends `S` to all of them, and to the
-anchors ([6.8](#68-anchors)). A store succeeded when min(3, number of closest nodes
+A node finds the `K` closest nodes and sends `S` to all of them, to others in their region if the key is crowded, and to
+the anchors ([6.8](#68-crowded-keys-and-anchors)). A store succeeded when min(3, number of closest nodes
 found) nodes answered with status 0 or 7.
 
 ## 6.3. TIME
@@ -141,22 +147,40 @@ Key bundles are sent without step 1, and certificates, too, but once a day only.
 status 2, it gets the certificate and then the bundle again. A node that is no longer among the closest
 MAY keep an item until it expires.
 
-## 6.8. Anchors
+## 6.8. Crowded keys, and anchors
 
 Whoever puts `K` nodes closer to a key than all others can make what is stored
 there disappear. In a network of 100 nodes, trying about 2000 destinations is
-enough. Therefore everything that is stored, retrieved, asked about with `Y` or
+enough. There are two defences.
+
+**The region of a key** is the part of the key space around it in which `K` nodes are expected: all keys closer to it than
+
+    R = 2^256 K / N
+
+where `N` is the number of nodes in the network. A node estimates `N` from lookups of random keys, for which nobody can
+prepare: if the `K`-th closest node to a random key is at the distance `D`, then `N` is about `(K - 1) 2^256 / D`. The median of
+several such values counts. If fewer than `K` nodes answer, they are all there are, and there is no region.
+
+A key is *crowded* if its `K` closest nodes are all closer than `R/2`. Without an attacker that happens once in some 300
+keys. For a crowded key, whoever stores, retrieves, asks with `Y` or deletes SHOULD also use other nodes of the region, chosen at
+random. It finds them by looking up a random key in each quarter of the region, since all that is known near the
+key itself may be the attacker's. A node that replicates does the same with the nodes in its routing table. An attacker who wants to
+hide something then has to fill the whole region, with so many nodes that hardly any of those picked at random is an honest one: some hundreds that
+all answer, instead of `K`.
+
+As long as `N` is not known, after the start, only the `K` closest nodes and the anchors are used.
+
+**Anchors.** Everything that is stored, retrieved, asked about with `Y` or
 deleted at the `K` closest nodes also goes to the built-in nodes of
 [6.1](#61-routing), the *anchors*, whether they are close or not.
 
 A sender SHOULD try an anchor that does not answer a second time, whatever the
-others answer. A reader that asks a few nodes at a time SHOULD have an anchor
+others answer. A reader that asks a few nodes at a time SHOULD have an anchor, and one from the region of a crowded key,
 among the first. Anchors that are away MUST NOT make a store fail.
 
 Lookups do not treat anchors differently, and replication does not go to them:
 they replicate like all other nodes what they hold.
 
-This is for a young network. It leaves the built-in nodes with a copy of
-everything, and lets those who run them see more. It is to be replaced by storing
-in the whole region of the key that holds `K` honest nodes on average, however
-many nodes someone adds to it.
+Anchors are for a young network. They leave the built-in nodes with a copy of everything, and let those who run them
+see more. They are to go once enough nodes use the regions, which programs do from 0.6.0 on: a store that comes
+through a relay is as good as the relay that carries it out.

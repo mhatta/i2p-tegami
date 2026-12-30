@@ -1,0 +1,5 @@
+- Replace the keys of your address if somebody may have them; the address stays the same
+- Get an address back with the copy of its reserve key, if the phone is lost
+- It is harder to make mail disappear from the network with many hostile nodes
+- A long mail goes on being sent while the screen is off
+- If you have nobody to write to: "Getting started" on the project page has a test address that answers

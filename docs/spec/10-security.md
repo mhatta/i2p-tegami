@@ -10,10 +10,12 @@ goes directly, unless told not to; storage nodes then see which node reads which
 **Sybil and eclipse attacks.** I2P destinations cost nothing, so someone can
 make enough of them to surround a DHT key: a public mailbox can be computed for
 days to come, and a key bundle's place never changes. Such a person can drop
-or hide mail, though not read or forge it. The sibling list and parallel requests
-help only against a few such nodes. For now the built-in nodes keep a copy of
-everything ([6.8](06-dht.md#68-anchors)), so that hiding it takes them, too; watching
-it does not.
+or hide mail, though not read or forge it. Against that, a node also uses others in the region of a key that has more nodes near it
+than chance would put there, its lookups go along separate paths ([6.1](06-dht.md#61-routing)), and for now the built-in nodes keep a copy of
+everything ([6.8](06-dht.md#68-crowded-keys-and-anchors)). So hiding mail takes some hundreds of nodes
+near the key instead of twenty, and the built-in nodes, too. That is dearer, but not out of reach: somebody who runs that many wins. *Watching* what is stored at a key and asked for takes only one node close to
+it, and none of this helps against that; relays hide who asks. Through a relay, a store or a fetch is only as good as the program that
+the last relay runs, and programs up to 0.5.3 know nothing of regions and paths.
 
 **The public mailbox** can be watched by all who know the address: they see how
 many packets of what age are in it, and link the days. Key bundles are public and
@@ -57,12 +59,17 @@ they know, not even when an identity moved from an address of version 0x01 to on
 trusted for other reasons. Whoever has the key bundles of both versions sees that they
 have the same signing key.
 
-**A stolen signing key** can be used until its owner replaces it ([3.4](03-identities.md#34-replaced-signing-keys)). Even then
+**A stolen signing key** can be used until its owner replaces it ([3.4](03-identities.md#34-replaced-signing-keys)). The thief of a whole store
+also opens all that was sealed to the encryption keys in it, for as long as it is in the network, and mail that others go on sealing
+to them until they learn of the new ones, which can take a day. Even then
 the thief can write to those who have not heard of it: a recipient learns of the certificate from the owner's next mail or bundle, and
 does not look for it. Storage nodes that never got the certificate, or say so, still hand out a bundle of the old key.
 Who has the reserve key, too, has the address for good, and nobody can tell the two apart. So it
 SHOULD be kept elsewhere ([3.5](03-identities.md#35-the-copy-of-a-reserve-key)). The reference implementation keeps it in the same store
 until the user has made a copy and asks for it to be erased.
+
+**Telling others of a replaced key** shows the storage nodes as many mails as there are people to tell. The reference
+implementation asks its user whom to tell, and spreads the mails over a day. Whoever is told also gets to know that something happened.
 
 **A replaced key can be seen.** The bundle of such an identity has another version and size, and its certificate is public and says
 when the key was replaced. `KH` and `RPK` in it show nothing that the address did not commit to.

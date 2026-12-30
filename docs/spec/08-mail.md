@@ -38,7 +38,11 @@ and MUST have removed any such header that came with the mail.
    that failed, at growing intervals.
 
 A sender who has replaced the signing key sets REPLACED in every signed mail, and SHOULD attach the certificate until
-the recipient has answered with a mail to the new key; afterwards they know it.
+the recipient has answered with a mail to the new key; afterwards they know it. It SHOULD attach it again once the recipient
+has a new encryption key, until they answer again: they may have gone back to a backup from before.
+
+If the sender learns, on the way to the recipient's bundle, that the *recipient* has replaced the signing key, a mail that was
+meant for the private mailbox MUST go to the public one instead (8.4).
 
 If the user stops the sending, the client just stores no more. It MUST NOT delete the
 fragments that are stored: deleted together, they would show the storage nodes that they
@@ -143,6 +147,14 @@ From the epoch PAIRFROM on, A writes to `MBX_pair(P, d)` as long as the last mai
 Signed mail can come from any number of addresses, so A MUST limit how many secrets it
 keeps, and SHOULD first drop those of senders it has never written to; mail to them goes
 to the public mailbox again. The reference implementation keeps 10000.
+
+**When a signing key is replaced**, whoever has the one before may have the secrets of both sides, too, and an owner who had only the
+copy of the reserve key left has none of them. So
+
+- the owner makes a new `P` for each correspondent, and offers it in the next mail. The one before is read for as long as
+  they may still write to it: 90 + 100 days, or some days after their first mail in the new one;
+- a correspondent who learns of the certificate MUST NOT write to the `P` they had from the owner any more, but to the public
+  mailbox until they have another, and makes a new one for the owner as well.
 
 ## 8.5. Deletion and delivery
 

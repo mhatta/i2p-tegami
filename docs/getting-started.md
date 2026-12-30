@@ -49,7 +49,7 @@ matter.
 - The protocol may change before 1.0, and then everyone has to update. 0.4.0 was such a
   change: it does not work together with 0.3.0, and everybody got a new address. If you
   come from 0.3.0, read [its notes](releases/0.4.0.md) before you update. 0.5.0 to
-  0.5.4 work together with 0.4.0, but [there is no way back](releases/0.5.0.md#updating) without a copy
+  0.6.0 work together with 0.4.0, but [there is no way back](releases/0.5.0.md#updating) without a copy
   of your data.
 
 ## Which one do I want?
@@ -83,7 +83,7 @@ under "Assets" of the topmost release. You need only these:
 | Android | `tegami-android-VERSION.apk` |
 | `tegami-node` | see [Running a node](#running-a-node) |
 
-`VERSION` stands for the number of the release, such as 0.5.4.
+`VERSION` stands for the number of the release, such as 0.6.0.
 
 ## The plugin
 
@@ -243,10 +243,15 @@ address posted in public is tied to the name you post it under, so make one just
   encrypted file, which opens with your password. Keep it on another device. With 0.4.0 and
   before, stop Tegami and copy the directory above.
 - **Write down the reserve key** (from 0.5.3): **Identities → Write down the reserve key**. If this
-  computer is lost, or somebody steals your keys, it will let you keep your address. The step that
-  uses it comes with 0.6.0, but the copy has to be made before you need it. Keep it on paper, away from
+  computer is lost, or somebody steals your keys, it lets you keep your address. The copy has to be made
+  before you need it. Keep it on paper, away from
   the computer, and show it to nobody: **whoever has it can take your address over**. It does not
   open your mail, so it does not replace a backup.
+- **If somebody may have your keys** (from 0.6.0): **Identities → Replace the key**. Your address stays. It gets new keys,
+  and whoever has the old ones can no longer sign mail as you or read what is sent to the new ones. Tegami asks whom you want to tell.
+  Change your password as well, and make a new backup.
+- **If all you have left is the copy of the reserve key** (from 0.6.0): install Tegami and choose **Identities → Get an address back
+  with its reserve key**. Mail that was sent to the old keys is lost, and so are your contacts. If you have a backup, use that instead.
 - **Do not use one address on two devices.** Whichever fetches a mail first takes it off the network.
   To go on with another device, use **Settings → Move to another device** (from 0.5.0) and choose
   the file on the first page there.

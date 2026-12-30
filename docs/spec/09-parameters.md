@@ -32,7 +32,10 @@ Choices of the reference implementation:
 | Name | Value | Meaning |
 |---|---|---|
 | `ALPHA` | 10 | parallel requests in a lookup |
+| `LOOKUP_PATHS` | 4 | separate paths of a lookup |
 | `SIBLINGS` | 100 | sibling list |
+| `REGION_SAMPLES` | 16 | lookups of random keys from which the size of the network is estimated |
+| `REGION_NODES` | 80 | most nodes of a crowded region used besides the closest |
 | `STORE_MIN_ACK` | 3 | nodes that must confirm a store |
 | `POW_DEFAULT` | 16 | proof of work a bundle asks for, bits |
 | `POW_MAX_SEND` | 20 | most proof of work a sender does, bits |
@@ -42,6 +45,7 @@ Choices of the reference implementation:
 | `KEM_ROTATE_BEFORE` | 7 | days before the end that the next is made |
 | `BUNDLE_REPUBLISH` | 24 | hours |
 | `PAIR_VALID` | 90 | days that a private mailbox is written to |
+| `PAIR_REST` | 3 | days that one given up is read after the first mail in the new one |
 | `NODE_KEY_LIFETIME` | 30 | days that a relay key is valid |
 | `NODE_KEY_GRACE` | 7 | days that it is kept after that |
 | `RELAY_SEEN` | 24 | hours that a relay remembers what it opened |

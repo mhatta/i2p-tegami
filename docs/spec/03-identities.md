@@ -134,8 +134,16 @@ encryption key.
 A program that has seen a valid certificate of an address SHOULD remember its `HC`, `SINCE` and signing key, and MUST then
 refuse what is signed with an older key.
 
-> The version of this text that first has certificates is there so that everybody can read them. The reference
-> implementation does not let its users replace a key before 0.6.0: programs up to 0.5.2 could not write to them any more.
+Whoever has a stolen store has the secrets of the private mailboxes, too. So with a new signing key, the owner gives
+them up on both sides ([8.4](08-mail.md#84-private-mailboxes)).
+
+If all that is left of an identity is the copy of its reserve key (3.5), it goes on in the same way: with a new signing
+key and its certificate, and a new encryption key. What was sealed to the keys before cannot be opened. An owner who finds a certificate
+for the own address with a larger `SINCE` than that of the key at hand SHOULD be told: the key was replaced
+elsewhere, or the store comes from a backup made before.
+
+> Programs up to 0.5.2 do not know certificates, and cannot write to an address whose key was replaced, nor read its signed
+> mail. From 0.5.3 on they can. Keys can be replaced from 0.6.0 on.
 
 ## 3.5. The copy of a reserve key
 
