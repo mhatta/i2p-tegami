@@ -76,6 +76,30 @@ class UnwantedMailTest {
         return least;
     }
 
+    /** For a program that answers whoever writes: it must not read a mailbox for each of them for half a year. */
+    @Test
+    void whoeverWasAnsweredCanBeForgotten() throws Exception {
+        bob.setOffersPrivateMailbox(false);
+        for (int i = 1; i <= 2; i++) {
+            assertFalse(net.await(alice.send(a, b.address(), mail("question " + i), true)).privateMailbox());
+            assertEquals(1, net.await(bob.poll(b)).size());
+            assertTrue(net.await(bob.send(b, a.address(), mail("answer " + i), true)).privateMailbox(), "hers was offered");
+            assertEquals(1, net.await(alice.poll(a)).size());
+            assertFalse(bob.contact(b, a.address()).watchesMyPair(MailConfig.DEFAULT, net.scheduler.now()));
+            bob.forget(b, a.address());
+            assertNull(bob.contact(b, a.address()));
+        }
+        bob.forget(b, a.address()); // does nothing
+
+        // but one who was offered a private mailbox goes on using it
+        bob.setOffersPrivateMailbox(true);
+        net.await(bob.send(b, a.address(), mail("from now on"), true));
+        assertEquals(1, net.await(alice.poll(a)).size());
+        bob.forget(b, a.address());
+        assertTrue(net.await(alice.send(a, b.address(), mail("question 3"), true)).privateMailbox());
+        assertEquals(1, net.await(bob.poll(b)).size());
+    }
+
     @Test
     void unwantedMailIsDroppedAndTheSenderSeesNoDifference() throws Exception {
         bob.setUnwanted((id, signer) -> signer == null || signer.equals(a.address()));

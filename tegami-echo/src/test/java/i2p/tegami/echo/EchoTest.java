@@ -22,6 +22,7 @@ package i2p.tegami.echo;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -57,6 +58,8 @@ class EchoTest {
     private final VirtualScheduler s = new VirtualScheduler(1_797_400_000_000L);
     private final SimNetwork net = new SimNetwork(s, NetworkConditions.PERFECT, 5);
     private final AtomicLong free = new AtomicLong(Long.MAX_VALUE);
+    /** Thrown the next time it looks for new mail. */
+    private Error error;
     private final List<AutoCloseable> open = new ArrayList<>();
     @TempDir
     Path tmp;
@@ -82,7 +85,14 @@ class EchoTest {
 
     private void startEcho() throws Exception {
         echoClient = client("echo");
-        echo = new Echo(config, echoClient, s, R, free::get);
+        echo = new Echo(config, echoClient, s, R, () -> {
+            Error e = error;
+            error = null;
+            if (e != null) {
+                throw e;
+            }
+            return free.get();
+        });
         echo.open(R);
     }
 
@@ -185,6 +195,31 @@ class EchoTest {
         assertEquals(1, inbox(2).size(), "not twice");
         assertTrue(echoClient.sent().isEmpty());
         assertTrue(echoClient.allMessages(address).isEmpty());
+    }
+
+    /** Everybody who ever tried would cost a mailbox to read for half a year, and 7 KB of the state. */
+    @Test
+    void keepsNothingOfThoseItAnswered() throws Exception {
+        Path state = tmp.resolve("echo/mail/state");
+        long before = Files.size(state);
+        send("one", "x", List.of(), true);
+        assertEquals(1, inbox(1).size());
+        s.advance(HOUR);
+        send("two", "x", List.of(), true);
+        assertEquals(2, inbox(2).size());
+        assertEquals(Boolean.FALSE, alice.sent().get(0).recipients().get(0).privateMailbox());
+        s.advance(HOUR);
+        assertTrue(Files.size(state) < before + 500, before + " to " + Files.size(state));
+    }
+
+    /** Nobody would start the timer again, and the program would run on without answering. */
+    @Test
+    void goesOnAfterAnError() throws Exception {
+        error = new OutOfMemoryError("a test");
+        s.advance(300_000);
+        assertNull(error, "it was thrown");
+        send("after", "x", List.of(), true);
+        assertEquals(1, inbox(1).size());
     }
 
     @Test

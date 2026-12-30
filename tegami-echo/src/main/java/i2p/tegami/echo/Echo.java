@@ -96,6 +96,7 @@ public final class Echo implements AutoCloseable {
         client.setAutoLockMinutes(0);
         client.setRelays(RelayMode.ALWAYS);
         client.setConfirmDelivery(false);
+        client.setOffersPrivateMailbox(false); // to be read for half a year, for everybody who ever tried
         Identity id = client.identities().isEmpty() ? client.createIdentity(config.name()) : client.identities().get(0);
         address = id.address().toString();
         if (!id.name().equals(config.name())) {
@@ -149,7 +150,7 @@ public final class Echo implements AutoCloseable {
             }
             try {
                 step();
-            } catch (IOException | RuntimeException e) {
+            } catch (IOException | RuntimeException | Error e) { // out of memory, say: nobody would start this again
                 LOG.log(Level.WARNING, "an error; going on", e);
             }
             scheduler.schedule(TICK_MS, this::run);
@@ -199,7 +200,7 @@ public final class Echo implements AutoCloseable {
                 state = SentMail.State.FAILED; // the record is gone
             }
             if (state == SentMail.State.SENT) {
-                done(e.getKey(), "answered");
+                done(e.getKey(), j.to(), "answered");
             } else if (state == SentMail.State.FAILED) {
                 deleteSent(j.sent());
                 failed(e.getKey(), j, now);
@@ -209,15 +210,15 @@ public final class Echo implements AutoCloseable {
 
     private void failed(String id, Job j, long now) throws IOException {
         if (j.tries() >= MAX_TRIES) {
-            done(id, "not sent");
+            done(id, j.to(), "not sent");
         } else {
             jobs.put(id, new Job(j.to(), null, j.tries(), now + RETRY_MS));
             writeJobs();
         }
     }
 
-    /** Deletes a mail and the answer to it. */
-    private void done(String id, String how) throws IOException {
+    /** Deletes a mail, the answer to it, and what the store keeps of {@code from}, who may be {@code null}. */
+    private void done(String id, String from, String how) throws IOException {
         Job j = jobs.get(id);
         delete(id); // before the job is forgotten, or the mail would be answered again
         if (j != null) {
@@ -226,6 +227,9 @@ public final class Echo implements AutoCloseable {
             }
             jobs.remove(id);
             writeJobs();
+        }
+        if (from != null && !ContactEntry.isOld(from) && jobs.values().stream().noneMatch(o -> o.to().equals(from))) {
+            client.forget(address, from);
         }
         counts.merge(how, 1, Integer::sum);
     }
@@ -256,13 +260,11 @@ public final class Echo implements AutoCloseable {
             if (jobs.containsKey(m.id())) {
                 continue;
             }
-            // whom it names is not enough: a mail without a proven sender gets no answer
-            if (m.signer() == null || ContactEntry.isOld(m.signer()) || m.signer().equals(address)) {
-                done(m.id(), "not signed");
-            } else if (Reply.isOne(Mime.parse(client.message(address, m.id()).message()))) {
-                done(m.id(), "from an echo");
+            String why = notToAnswer(m);
+            if (why != null) {
+                done(m.id(), m.signer(), why);
             } else if (!limits.take(m.signer(), now)) {
-                done(m.id(), "above the limit");
+                done(m.id(), m.signer(), "above the limit");
             } else {
                 jobs.put(m.id(), new Job(m.signer(), null, 0, now));
                 more = true;
@@ -270,6 +272,20 @@ public final class Echo implements AutoCloseable {
         }
         if (more) {
             writeJobs();
+        }
+    }
+
+    /** Why a mail gets no answer, or {@code null}. */
+    private String notToAnswer(MessageSummary m) {
+        // whom it names is not enough: a mail without a proven sender gets no answer
+        if (m.signer() == null || ContactEntry.isOld(m.signer()) || m.signer().equals(address)) {
+            return "not signed";
+        }
+        try {
+            return Reply.isOne(Mime.parse(client.message(address, m.id()).message())) ? "from an echo" : null;
+        } catch (IOException | RuntimeException | OutOfMemoryError | StackOverflowError e) { // it must not hold up the others
+            LOG.log(Level.WARNING, "a mail could not be read", e);
+            return "not readable";
         }
     }
 
@@ -297,11 +313,11 @@ public final class Echo implements AutoCloseable {
                 busy++;
             } catch (ClientException x) {
                 switch (x.reason()) {
-                    case NO_SUCH_MESSAGE -> done(id, "gone");
+                    case NO_SUCH_MESSAGE -> done(id, j.to(), "gone");
                     case NOT_CONNECTED, BUSY -> jobs.put(id, new Job(j.to(), null, j.tries(), now + 60_000));
                     default -> failed(id, tried, now);
                 }
-            } catch (RuntimeException x) { // a mail that cannot be answered must not hold up the others
+            } catch (RuntimeException | OutOfMemoryError | StackOverflowError x) { // it must not hold up the others
                 LOG.log(Level.WARNING, "an answer could not be made", x);
                 failed(id, tried, now);
             }

@@ -30,7 +30,7 @@ Appendices, which do not concern interoperation:
 
 | Date | Release | Change |
 |---|---|---|
-| 2026-12-30 | 0.5.4 | Nothing on the wire changed. |
+| 2026-12-30 | 0.5.4 | Nothing on the wire changed. Signed mail need not offer a private mailbox (8.4). |
 | 2026-12-30 | 0.5.3 | Signing keys that were replaced can be read: certificates (3.4, 5.7), key bundles of VER 0x03 (3.2), REPLACED and CERTIFICATE in mail (5.2, 8.2, 8.3), storing and fetching them (6.4, 6.5). No program makes them yet; those up to 0.5.2 refuse them. The copy of a reserve key (3.5). How often to read a mailbox while a long mail arrives (8.3). |
 | 2026-12-29 | 0.5.2 | Nothing on the wire changed. A sender who stops sending a mail must not delete the fragments that are stored (8.2). |
 | 2026-12-29 | 0.5.1 | Nothing on the wire changed. Looking for a stored entry past a full page, and sending a message to a relay again (7.1); waiting for relays at the start (7, 10); how much of a mailbox to read at a time (8.3). |

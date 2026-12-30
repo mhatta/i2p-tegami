@@ -1097,6 +1097,24 @@ public final class TegamiClient implements AutoCloseable {
     }
 
     /**
+     * Whether those who are answered may write to a private mailbox from then
+     * on, as is usual; see {@link MailClient#setOffersPrivateMailbox}. Not
+     * kept over a lock or a restart.
+     */
+    public void setOffersPrivateMailbox(boolean offers) {
+        mail().setOffersPrivateMailbox(offers);
+    }
+
+    /** Drops what is kept of someone who wrote to {@code identity} or was written to; see {@link MailClient#forget}. */
+    public void forget(String identity, String who) {
+        try {
+            mail().forget(identity(identity), Address.parse(who));
+        } catch (InvalidAddressException e) {
+            throw new ClientException(Reason.BAD_ADDRESS, "not an address: " + who);
+        }
+    }
+
+    /**
      * Asks more or less work of those who write to the identity's public
      * mailbox, that is, of everybody it has not answered. See
      * {@link MailClient#changePow}.

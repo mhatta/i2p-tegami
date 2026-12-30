@@ -126,6 +126,7 @@ public final class MailClient implements AutoCloseable {
     private final MailState state;
     private final Map<String, Scheduler.Cancellable> timers = new HashMap<>();
     private volatile boolean closed;
+    private boolean offersPrivateMailbox = true;
     private volatile java.util.function.BiPredicate<Identity, Address> unwanted = (id, signer) -> false;
     /** Index entries whose Email packet was not found, by KEY; not kept over a restart. */
     private final Map<Wanted, Missing> missing = new java.util.LinkedHashMap<>();
@@ -371,6 +372,36 @@ public final class MailClient implements AutoCloseable {
         this.unwanted = unwanted;
     }
 
+    /**
+     * Whether signed mail offers its recipient a private mailbox (it does,
+     * unless this is called). Each one offered is read for half a year, which
+     * is too much for a program that answers whoever writes. Without it,
+     * they go on writing to the public mailbox, and long mail is refused there.
+     */
+    public synchronized void setOffersPrivateMailbox(boolean offers) {
+        this.offersPrivateMailbox = offers;
+    }
+
+    /**
+     * Drops what is kept of a correspondent of {@code id}, except what cannot
+     * be had again: the private mailbox that they were offered and may write
+     * to, and that they replaced their key.
+     */
+    public synchronized void forget(Identity id, Address who) {
+        Map<Address, Contact> contacts = account(id).contacts;
+        Contact c = contacts.get(who);
+        if (c == null) {
+            return;
+        }
+        c.bundle = null;
+        c.bundleFetched = 0;
+        c.theirPair = null;
+        if (c.outOfUse(config, scheduler.now())) {
+            contacts.remove(who);
+        }
+        save();
+    }
+
     // ---- sending
 
     /**
@@ -437,7 +468,8 @@ public final class MailClient implements AutoCloseable {
             mbx = priv ? Mailboxes.pair(c.theirPair, epoch) : Mailboxes.pub(Bytes32.of(to.hash()), epoch);
             Bytes32 pair = null;
             long pairFrom = 0;
-            if (signed) {
+            boolean offer = signed && offersPrivateMailbox;
+            if (offer) {
                 pair = c.myPair == null ? Bytes32.random(random) : c.myPair;
                 pairFrom = c.myPair == null ? epoch : c.myPairFrom;
             }
@@ -450,7 +482,7 @@ public final class MailClient implements AutoCloseable {
             } catch (MailException e) {
                 return Futures.failed(e);
             }
-            if (signed) {
+            if (offer) {
                 c.myPair = pair;
                 c.myPairFrom = pairFrom;
                 c.myPairGiven = now;

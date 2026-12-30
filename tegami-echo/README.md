@@ -44,9 +44,9 @@ they share nothing but the router.
 - With less than 1 GB of free disk it fetches nothing.
 - It keeps no list of who wrote. The counts for the limits are in memory only,
   under hashes with a key that is made anew at each start. The log gets the totals of
-  a day. What the store has to keep is the same as with any Tegami: for each address
-  that it answered the keys and the private mailbox, until they are out of use for
-  half a year.
+  a day. When a mail was answered, the store forgets the address, too.
+- It offers no private mailbox to those it answers, for it would have to read each of
+  them for half a year. So it takes mail up to about 100 KB only.
 - There is no password: a service must start by itself. So whoever can read the
   data directory can read the mail that is there at that moment. The answers say
   that the operator could read what comes in.

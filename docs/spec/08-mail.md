@@ -133,6 +133,8 @@ it.
 An identity B makes a secret `P` for each correspondent A, and sends it in every
 signed mail to A: `PAIRSEC` = `P`, and `PAIRFROM` = the first epoch it reads that
 mailbox for. A MUST accept it only from a mail that carries B's valid signature.
+B MAY leave it out, as a program does that answers whoever writes: it would have to read a mailbox for each
+of them. Then A goes on writing to the public mailbox.
 
 From the epoch PAIRFROM on, A writes to `MBX_pair(P, d)` as long as the last mail with `P` came no more than
 90 days ago, and to the public mailbox after that. B reads the mailbox, from
