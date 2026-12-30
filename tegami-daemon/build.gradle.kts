@@ -19,6 +19,7 @@ description = "I2P-Tegami headless node and measurement tool"
 
 dependencies {
     implementation(project(":tegami-dht"))
+    implementation(project(":tegami-core")) // tegami-measure mail
 
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)

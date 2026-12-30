@@ -90,6 +90,12 @@ public final class Node implements AutoCloseable {
      */
     public Node(Path dataDir, Path builtinNodes, long sendRate, Scheduler scheduler, Transport transport,
             ProtocolParams params) throws IOException {
+        this(dataDir, builtinNodes, sendRate, scheduler, transport, params, true);
+    }
+
+    /** @param relaying whether it relays for others: one that is there for an hour only would take their packets with it */
+    public Node(Path dataDir, Path builtinNodes, long sendRate, Scheduler scheduler, Transport transport,
+            ProtocolParams params, boolean relaying) throws IOException {
         this.dataDir = dataDir;
         this.builtinNodes = builtinNodes;
         this.scheduler = scheduler;
@@ -103,7 +109,7 @@ public final class Node implements AutoCloseable {
         this.dht = new DhtNode(messenger, scheduler, FilePacketStore.open(dataDir.resolve("dht"), params),
                 DhtConfig.DEFAULT, params, new Random(new SecureRandom().nextLong()), () -> null);
         // every node relays for others (M7): the more relays, the less any one of them sees
-        byte[] seed = transport.signingSeed();
+        byte[] seed = relaying ? transport.signingSeed() : null;
         if (seed != null) {
             dht.enableRelaying(RelayKeys.load(dataDir.resolve("relay.keys"), transport.localDestination(),
                     seed, new SecureRandom()));

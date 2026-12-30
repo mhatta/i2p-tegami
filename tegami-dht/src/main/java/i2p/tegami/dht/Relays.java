@@ -126,11 +126,11 @@ public final class Relays {
     private final DhtNode dht;
     private final Settings settings;
     private final SecureRandom random;
-    private final Map<I2PDestination, NodeRecord> records = new ConcurrentHashMap<>();
+    private final Map<I2PDestination, NodeRecord> records;
     /** The peers that gave no record so far, and when to ask them again. */
-    private final Map<I2PDestination, Asked> asked = new ConcurrentHashMap<>();
+    private final Map<I2PDestination, Asked> asked;
     /** Requests in a row that a relay did not take. */
-    private final Map<I2PDestination, Integer> misses = new ConcurrentHashMap<>();
+    private final Map<I2PDestination, Integer> misses;
 
     private record Asked(int times, long again) {
     }
@@ -157,6 +157,9 @@ public final class Relays {
         this.settings = settings;
         this.random = random;
         this.file = file;
+        this.records = new ConcurrentHashMap<>();
+        this.asked = new ConcurrentHashMap<>();
+        this.misses = new ConcurrentHashMap<>();
         load();
     }
 
@@ -229,6 +232,21 @@ public final class Relays {
 
     public Settings settings() {
         return settings;
+    }
+
+    /** The same relays with other paths, for measurements: what one of the two learns about a relay, both know. */
+    Relays with(Settings other) {
+        return new Relays(this, other);
+    }
+
+    private Relays(Relays r, Settings settings) {
+        this.dht = r.dht;
+        this.settings = settings;
+        this.random = r.random;
+        this.file = null;
+        this.records = r.records;
+        this.asked = r.asked;
+        this.misses = r.misses;
     }
 
     /**

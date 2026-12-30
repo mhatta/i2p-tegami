@@ -1,0 +1,152 @@
+/*
+ * Copyright (C) 2026  Masayuki Hatta <mhatta@mhatta.org>
+ *
+ * This file is part of I2P-Tegami.
+ *
+ * I2P-Tegami is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * I2P-Tegami is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with I2P-Tegami.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package i2p.tegami.daemon;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.BooleanSupplier;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import i2p.tegami.dht.Node;
+import i2p.tegami.protocol.ProtocolParams;
+import i2p.tegami.transport.VirtualScheduler;
+import i2p.tegami.transport.sim.NetworkConditions;
+import i2p.tegami.transport.sim.SimNetwork;
+
+/** The measurements of the network in use, on a simulated one. */
+class NetworkMeasurementTest {
+    @TempDir
+    Path tmp;
+    private final VirtualScheduler s = new VirtualScheduler(1_797_400_000_000L);
+    private final SimNetwork net = new SimNetwork(s, new NetworkConditions(500, 3000, 0.01), 3);
+    private final List<Node> nodes = new ArrayList<>();
+    private final Clock clock = new Clock() {
+        @Override
+        public long now() {
+            return s.now();
+        }
+
+        @Override
+        public boolean until(BooleanSupplier done, long millis) {
+            return s.runUntil(done, millis);
+        }
+    };
+
+    private Node node(String name, boolean relaying) throws Exception {
+        Node n = new Node(tmp.resolve(name), tmp.resolve("builtin-nodes.txt"), 0, s, net.addNode(), ProtocolParams.DEFAULT,
+                relaying);
+        nodes.add(n);
+        return n;
+    }
+
+    private void network() throws Exception {
+        Node first = node("n0", true);
+        Files.copy(tmp.resolve("n0/destination.txt"), tmp.resolve("builtin-nodes.txt"));
+        first.run();
+        for (int i = 1; i < 8; i++) {
+            node("n" + i, true).run();
+        }
+        s.advance(300_000);
+    }
+
+    private static void close(List<Node> nodes) {
+        nodes.forEach(Node::close);
+    }
+
+    @Test
+    void everyStepIsMeasured() throws Exception {
+        network();
+        Node mine = node("mine", false);
+        Path csv = tmp.resolve("m.csv");
+        Samples out = new Samples(csv);
+        NetworkMeasurement m = new NetworkMeasurement(mine, clock, out);
+        assertTrue(m.join(3));
+        assertFalse(mine.dht().relaying());
+        m.round(List.of(1, 3));
+        m.round(List.of(1, 3));
+        for (String what : List.of("lookup", "store", "fetch")) {
+            assertEquals(2, out.of(what, "direct").size(), what);
+        }
+        for (int hops : new int[] {1, 3}) {
+            for (String what : List.of("relay-taken", "relay-store", "relay-fetch")) {
+                assertEquals(2, out.of(what, hops).size(), what);
+            }
+            assertTrue(out.of("relay-store", hops).stream().anyMatch(Samples.Sample::ok), "some arrive");
+            assertTrue(out.of("relay-fetch", hops).stream().anyMatch(Samples.Sample::ok), "some come back");
+        }
+        assertEquals(2, out.of("mail-store", 2).size());
+        assertEquals(2, out.of("mail-index", 2).size());
+        assertEquals(8, out.of("#peers", "").get(1).value());
+        s.advance(60_000);
+        int left = nodes.stream().mapToInt(n -> n.dht().storage().counts()[0]).sum();
+        assertTrue(left < 15, "8 packets on 9 nodes were deleted again, but for lost datagrams; left: " + left);
+
+        // the file has all of it, and nothing that says who took part
+        String text = Files.readString(csv);
+        for (Node n : nodes) {
+            assertFalse(text.contains(n.destination().b32().substring(0, 20)));
+        }
+        Report direct = new Report();
+        out.report(direct);
+        Report read = new Report();
+        Samples.read(List.of(csv)).report(read);
+        assertEquals(direct.toString(), read.toString());
+        assertTrue(read.toString().contains("| relay-store | 3 | 2 |"), read.toString());
+        close(nodes);
+    }
+
+    @Test
+    void mailIsMeasured() throws Exception {
+        network();
+        Samples out = new Samples(null);
+        Node a = node("a", false);
+        Node b = node("b", false);
+        for (Node n : List.of(a, b)) {
+            assertTrue(new NetworkMeasurement(n, clock, out).join(2));
+        }
+        try (MailMeasurement m = new MailMeasurement(a, b, tmp.resolve("stores"), s, clock, out)) {
+            assertTrue(m.prepare());
+            assertTrue(m.mail(0));
+            assertTrue(m.mail(60));
+        }
+        assertEquals(1, out.of("mail-received", 60).size());
+        assertTrue(out.of("mail-sent", 60).get(0).ok());
+        assertTrue(out.of("#fragments", 60).get(0).value() >= 9, "" + out.of("#fragments", 60));
+        close(nodes);
+    }
+
+    @Test
+    void ratesHaveARange() {
+        assertEquals("-", Samples.range(0, 0));
+        assertEquals("72 to 100 %", Samples.range(10, 10));
+        assertEquals("40 to 60 %", Samples.range(48, 96));
+        assertEquals(new Samples.Sample(Instant.parse("2027-01-02T03:04:05Z"), "store", "2", false, 7),
+                Samples.Sample.parse("2027-01-02T03:04:05Z,store,2,0,7"));
+    }
+}

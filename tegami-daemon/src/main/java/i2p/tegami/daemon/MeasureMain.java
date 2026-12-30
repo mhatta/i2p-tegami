@@ -31,6 +31,10 @@ import java.util.List;
 import java.util.Map;
 
 import i2p.tegami.dht.DhtConfig;
+import i2p.tegami.dht.Node;
+import i2p.tegami.protocol.ProtocolParams;
+import i2p.tegami.transport.RealScheduler;
+import i2p.tegami.transport.Scheduler;
 import i2p.tegami.transport.i2cp.I2cpConfig;
 
 /**
@@ -42,8 +46,16 @@ import i2p.tegami.transport.i2cp.I2cpConfig;
  *                         [--count 1000] [--interval-ms 300] [--wait-s 120]
  * tegami-measure dht --i2cp HOST:PORT[,HOST:PORT...] [--nodes 8] [--items 20] [--kill 3]
  *                    [--find-timeout-s 10]
- * common: [--raw FILE.csv] (every single result) [--zero-hop] (local testing only) [--out FILE] (append the report)
+ * tegami-measure network --i2cp HOST:PORT --builtin FILE [--rounds 10] [--hops 1,2,3,4] [--dir DIR] [--csv FILE]
+ * tegami-measure mail --i2cp HOST:PORT [--to HOST:PORT] --builtin FILE [--kb 0,100,1000] [--rounds 1] [--dir DIR] [--csv FILE]
+ * tegami-measure report --in FILE[,FILE...]    one report from the --csv files of several runs
+ * datagram, dht: [--raw FILE.csv] (every single result)
+ * common: [--zero-hop] (local testing only) [--out FILE] (append the report)
  * </pre>
+ *
+ * {@code network} and {@code mail} join the network that is in use, through the
+ * nodes in {@code --builtin} (docs/measuring.md); the others keep to
+ * themselves.
  */
 public final class MeasureMain {
     private MeasureMain() {
@@ -81,6 +93,9 @@ public final class MeasureMain {
                     DhtMeasurement.run(routers, num(o, "nodes", 8), num(o, "items", 20), num(o, "kill", 3),
                             DhtConfig.DEFAULT.withFindTimeout(Duration.ofSeconds(num(o, "find-timeout-s", 10))), r, raw);
                 }
+                case "network" -> network(o, zeroHop, r);
+                case "mail" -> mail(o, zeroHop, r);
+                case "report" -> Samples.read(java.util.Arrays.stream(need(o, "in").split(",")).map(Path::of).toList()).report(r);
                 default -> usage();
             }
         }
@@ -90,6 +105,91 @@ public final class MeasureMain {
                     StandardOpenOption.CREATE, StandardOpenOption.APPEND);
         }
         System.exit(0); // the I2P client library leaves threads behind
+    }
+
+    private static List<Integer> numbers(Map<String, String> o, String k, String def) {
+        return java.util.Arrays.stream(o.getOrDefault(k, def).split(",")).map(s -> Integer.parseInt(s.strip())).toList();
+    }
+
+    /** A node on the network in use. It sends as fast as the mail programs do, but does not relay. */
+    private static Node node(String i2cp, boolean zeroHop, Path dir, Path builtin, Scheduler s) throws Exception {
+        Files.createDirectories(dir);
+        return new Node(dir, builtin, 0, s, Sessions.open(Sessions.config(i2cp, zeroHop), dir, "node"),
+                ProtocolParams.DEFAULT, false);
+    }
+
+    private static Path dir(Map<String, String> o) throws Exception {
+        return o.containsKey("dir") ? Files.createDirectories(Path.of(o.get("dir"))) : Files.createTempDirectory("tegami-measure");
+    }
+
+    private static Path builtin(Map<String, String> o) {
+        Path p = Path.of(need(o, "builtin"));
+        if (!Files.isReadable(p)) {
+            System.err.println("cannot read " + p);
+            System.exit(2);
+        }
+        return p;
+    }
+
+    /** Prints what there is when the user stops a run with Ctrl-C. */
+    private static Thread whenStopped(Samples out) {
+        Thread t = new Thread(() -> {
+            Report r = new Report();
+            out.report(r);
+            System.out.println(r);
+        });
+        Runtime.getRuntime().addShutdownHook(t);
+        return t;
+    }
+
+    private static void network(Map<String, String> o, boolean zeroHop, Report r) throws Exception {
+        List<Integer> hops = numbers(o, "hops", "1,2,3,4");
+        String i2cp = need(o, "i2cp");
+        Path builtin = builtin(o);
+        Samples out = new Samples(o.containsKey("csv") ? Path.of(o.get("csv")) : null);
+        Thread stopped = whenStopped(out);
+        try (Node n = node(i2cp, zeroHop, dir(o), builtin, new RealScheduler(4))) {
+            NetworkMeasurement m = new NetworkMeasurement(n, Clock.REAL, out);
+            if (m.join(java.util.Collections.max(hops))) {
+                int rounds = num(o, "rounds", 10);
+                for (int i = 0; i < rounds; i++) {
+                    m.round(hops);
+                }
+            }
+        }
+        Runtime.getRuntime().removeShutdownHook(stopped);
+        r.heading("The network, directly and through relays");
+        out.report(r);
+    }
+
+    private static void mail(Map<String, String> o, boolean zeroHop, Report r) throws Exception {
+        String i2cp = need(o, "i2cp");
+        Path builtin = builtin(o);
+        Path dir = dir(o);
+        Samples out = new Samples(o.containsKey("csv") ? Path.of(o.get("csv")) : null);
+        Thread stopped = whenStopped(out);
+        // the stores are made anew each time; the nodes, their peers and relays stay in --dir
+        Path stores = Files.createTempDirectory("tegami-measure-mail");
+        Scheduler shared = new RealScheduler(4);
+        try (Node a = node(i2cp, zeroHop, dir.resolve("a"), builtin, new RealScheduler(4));
+                Node b = node(o.getOrDefault("to", i2cp), zeroHop, dir.resolve("b"), builtin, new RealScheduler(4));
+                MailMeasurement m = new MailMeasurement(a, b, stores, shared, Clock.REAL, out)) {
+            boolean joined = true;
+            for (Node n : List.of(a, b)) {
+                joined &= new NetworkMeasurement(n, Clock.REAL, out).join(n.relays().settings().sendHops());
+            }
+            if (joined && m.prepare()) {
+                int rounds = num(o, "rounds", 1);
+                for (int i = 0; i < rounds; i++) {
+                    for (int kib : numbers(o, "kb", "0,100,1000")) {
+                        m.mail(kib);
+                    }
+                }
+            }
+        }
+        Runtime.getRuntime().removeShutdownHook(stopped);
+        r.heading("Mail from one node to another, through relays");
+        out.report(r);
     }
 
     private static Map<String, String> options(String[] args) {
@@ -124,7 +224,7 @@ public final class MeasureMain {
     }
 
     private static void usage() {
-        System.err.println("usage: tegami-measure pow|datagram|dht [options]; see the class comment or docs/milestones/m5.md");
+        System.err.println("usage: tegami-measure pow|datagram|dht|network|mail|report [options]; see docs/measuring.md");
         System.exit(2);
     }
 }

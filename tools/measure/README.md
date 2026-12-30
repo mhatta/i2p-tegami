@@ -55,7 +55,8 @@ have answered or timed out (`store, all answered`).
   more is lost.
 - Failed runs are counted in the tables. Look at them before leaving any out.
 - All routers of this setup share one host and one address. For other places see below.
-- Relays are not measured on the real network yet; for a simulated one see below.
+- Relays are not measured here. `tegami-measure network` measures them on the network in use, see
+  [measuring.md](../../docs/measuring.md); for a simulated one see below.
 
 ## Routers in different places
 
