@@ -147,6 +147,23 @@ class MimeTest {
         assertEquals("Hello\nWorld & you", Mime.parse(m.getBytes(StandardCharsets.UTF_8)).text());
     }
 
+    /** One mail of 18 MB, nested eight times, took the memory of a node or a phone. */
+    @Test
+    void nestingCostsNoMemory() {
+        StringBuilder h = new StringBuilder("Content-Type: multipart/mixed; boundary=b0\r\n\r\n");
+        for (int i = 0; i < Mime.MAX_DEPTH; i++) {
+            h.append("--b").append(i).append("\r\nContent-Type: ").append(i < Mime.MAX_DEPTH - 1
+                    ? "multipart/mixed; boundary=b" + (i + 1) : "application/x; name=q").append("\r\n\r\n");
+        }
+        byte[] raw = (h + "x".repeat(4_000_000)).getBytes(StandardCharsets.US_ASCII);
+        var threads = (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
+        long before = threads.getCurrentThreadAllocatedBytes();
+        Mime.Parsed p = Mime.parse(raw);
+        long took = threads.getCurrentThreadAllocatedBytes() - before;
+        assertEquals(4_000_000, p.attachments().get(0).size());
+        assertTrue(took < 2L * raw.length, took + " bytes");
+    }
+
     @Test
     void nestingIsBounded() {
         StringBuilder b = new StringBuilder();

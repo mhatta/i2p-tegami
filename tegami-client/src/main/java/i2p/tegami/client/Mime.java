@@ -234,7 +234,8 @@ public final class Mime {
     public record AttachmentInfo(int index, String name, String type, int size) {
     }
 
-    private record Part(Map<String, String> headers, byte[] body) {
+    /** The body is a range of the whole message: copies would take its size again for each level of nesting. */
+    private record Part(Map<String, String> headers, byte[] raw, int from, int to) {
         String header(String name) {
             return headers.get(name.toLowerCase(Locale.ROOT));
         }
@@ -267,7 +268,7 @@ public final class Mime {
     }
 
     public static Parsed parse(byte[] raw) {
-        Part top = part(raw);
+        Part top = part(raw, 0, raw.length);
         List<Leaf> leaves = new ArrayList<>();
         walk(top, 0, leaves);
         String text = null;
@@ -293,7 +294,7 @@ public final class Mime {
     /** The content of attachment {@code index} as listed by {@link #parse}, or {@code null}. */
     public static byte[] attachment(byte[] raw, int index) {
         List<Leaf> leaves = new ArrayList<>();
-        walk(part(raw), 0, leaves);
+        walk(part(raw, 0, raw.length), 0, leaves);
         boolean seenText = false;
         boolean seenHtml = false;
         int n = 0;
@@ -318,15 +319,15 @@ public final class Mime {
         Map<String, String> ct = params(p.header("content-type"));
         String type = ct.getOrDefault("", "text/plain").toLowerCase(Locale.ROOT);
         if (type.startsWith("multipart/") && depth < MAX_DEPTH && ct.containsKey("boundary")) {
-            for (byte[] child : split(p.body(), ct.get("boundary"))) {
-                walk(part(child), depth + 1, out);
+            for (int[] child : split(p, ct.get("boundary"))) {
+                walk(part(p.raw(), child[0], child[1]), depth + 1, out);
             }
             return;
         }
         Map<String, String> cd = params(p.header("content-disposition"));
         String name = cd.containsKey("filename") ? cd.get("filename") : ct.get("name");
         boolean att = cd.getOrDefault("", "").equalsIgnoreCase("attachment") || (name != null && !type.startsWith("text/"));
-        byte[] data = decodeBody(p.body(), p.header("content-transfer-encoding"));
+        byte[] data = decodeBody(java.util.Arrays.copyOfRange(p.raw(), p.from(), p.to()), p.header("content-transfer-encoding"));
         out.add(new Leaf(type, ct.get("charset"), name == null ? null : shown(decodeHeader(name)), att, data));
     }
 
@@ -339,29 +340,28 @@ public final class Mime {
         return name.replaceAll("[\\p{Cc}\\u061C\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069]", "_");
     }
 
-    private static Part part(byte[] raw) {
+    private static Part part(byte[] raw, int from, int to) {
         int split = -1;
         int skip = 0;
-        for (int i = 0; i < raw.length; i++) {
-            if (raw[i] == '\n' && i + 1 < raw.length && raw[i + 1] == '\n') {
+        for (int i = from; i < to; i++) {
+            if (raw[i] == '\n' && i + 1 < to && raw[i + 1] == '\n') {
                 split = i;
                 skip = 2;
                 break;
             }
-            if (raw[i] == '\r' && i + 3 < raw.length && raw[i + 1] == '\n' && raw[i + 2] == '\r'
+            if (raw[i] == '\r' && i + 3 < to && raw[i + 1] == '\n' && raw[i + 2] == '\r'
                     && raw[i + 3] == '\n') {
                 split = i;
                 skip = 4;
                 break;
             }
         }
-        if (raw.length > 0 && (raw[0] == '\n' || (raw[0] == '\r' && raw.length > 1 && raw[1] == '\n'))) {
-            split = 0; // no headers at all
-            skip = raw[0] == '\n' ? 1 : 2;
+        if (to > from && (raw[from] == '\n' || (raw[from] == '\r' && to > from + 1 && raw[from + 1] == '\n'))) {
+            split = from; // no headers at all
+            skip = raw[from] == '\n' ? 1 : 2;
         }
-        String head = new String(raw, 0, Math.min(MAX_HEADER, split < 0 ? raw.length : split),
+        String head = new String(raw, from, Math.min(MAX_HEADER, (split < 0 ? to : split) - from),
                 StandardCharsets.ISO_8859_1);
-        byte[] body = split < 0 ? new byte[0] : java.util.Arrays.copyOfRange(raw, split + skip, raw.length);
         Map<String, StringBuilder> lines = new LinkedHashMap<>();
         StringBuilder last = null;
         for (String line : head.split("\r?\n", -1)) {
@@ -382,17 +382,18 @@ public final class Mime {
         }
         Map<String, String> h = new LinkedHashMap<>();
         lines.forEach((k, v) -> h.put(k, v.toString()));
-        return new Part(h, body);
+        return new Part(h, raw, split < 0 ? to : split + skip, to);
     }
 
-    /** The parts between {@code --boundary} lines, without the preamble and epilogue. */
-    private static List<byte[]> split(byte[] body, String boundary) {
-        List<byte[]> parts = new ArrayList<>();
+    /** Where the parts between {@code --boundary} lines begin and end, without the preamble and epilogue. */
+    private static List<int[]> split(Part p, String boundary) {
+        byte[] body = p.raw();
+        List<int[]> parts = new ArrayList<>();
         byte[] delim = ("--" + boundary).getBytes(StandardCharsets.ISO_8859_1);
         int start = -1;
-        int i = 0;
-        while (i <= body.length - delim.length && parts.size() < MAX_PARTS) {
-            boolean lineStart = i == 0 || body[i - 1] == '\n';
+        int i = p.from();
+        while (i <= p.to() - delim.length && parts.size() < MAX_PARTS) {
+            boolean lineStart = i == p.from() || body[i - 1] == '\n';
             if (lineStart && matches(body, i, delim)) {
                 if (start >= 0) {
                     int end = i;
@@ -402,13 +403,13 @@ public final class Mime {
                     if (end > start && body[end - 1] == '\r') {
                         end--;
                     }
-                    parts.add(java.util.Arrays.copyOfRange(body, start, Math.max(start, end)));
+                    parts.add(new int[] {start, Math.max(start, end)});
                 }
                 int after = i + delim.length;
-                if (after + 1 < body.length && body[after] == '-' && body[after + 1] == '-') {
+                if (after + 1 < p.to() && body[after] == '-' && body[after + 1] == '-') {
                     return parts;
                 }
-                while (after < body.length && body[after] != '\n') {
+                while (after < p.to() && body[after] != '\n') {
                     after++;
                 }
                 start = after + 1;
@@ -417,8 +418,8 @@ public final class Mime {
             }
             i++;
         }
-        if (start >= 0 && start <= body.length) {
-            parts.add(java.util.Arrays.copyOfRange(body, start, body.length));
+        if (start >= 0 && start <= p.to()) {
+            parts.add(new int[] {start, p.to()});
         }
         return parts;
     }
