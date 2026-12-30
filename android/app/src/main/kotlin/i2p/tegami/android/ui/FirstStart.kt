@@ -376,6 +376,7 @@ fun NewIdentityScreen(model: MainViewModel, back: (() -> Unit)?) {
             stringResource(if (model.working) R.string.working else R.string.identity_make),
             !model.working && name.isNotBlank(),
         ) { model.createIdentity(name) }
+        TextButton({ model.openRecover() }, enabled = !model.working) { Text(stringResource(R.string.recover)) }
         if (back != null) {
             TextButton(back) { Text(stringResource(R.string.cancel)) }
         }

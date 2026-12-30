@@ -70,6 +70,10 @@ data class Mine(
     val work: Int = TegamiClient.USUAL_WORK,
     val reserveHere: Boolean = false,
     val reserveCopied: Long = 0,
+    /** When its signing key was replaced, 0 if never. */
+    val replaced: Long = 0,
+    /** Whether it was replaced on another device after that. */
+    val elsewhere: Boolean = false,
 ) {
     val mailAddress: String get() = "$address@tegami"
 
@@ -143,6 +147,13 @@ sealed interface Place {
     /** The reserve key of an address: writing it down, and checking the copy. */
     data object Reserve : Place
     data object ScanCopy : Place
+
+    /** Replacing the signing key of an address, and then telling others. */
+    data object Replace : Place
+    data class Tell(val people: List<TegamiClient.Correspondent>) : Place
+
+    /** Getting an address back from the copy of its reserve key; also while there is none. */
+    data object Recover : Place
     data object Password : Place
     data object Licences : Place
 
@@ -150,8 +161,11 @@ sealed interface Place {
     data class Scan(val forDraft: Boolean, val name: String = "", val kind: SentMail.Kind = SentMail.Kind.TO) : Place
 }
 
-/** @property text the copy of the reserve key as the QR code holds it, null while it is not shown */
-data class Reserve(val text: String? = null, val grouped: String = "", val typed: String = "", val result: Result = Result.NONE) {
+/**
+ * @property text the copy of the reserve key as the QR code holds it, null while it is not shown
+ * @property address whose copy was typed, for an address to get back
+ */
+data class Reserve(val text: String? = null, val grouped: String = "", val typed: String = "", val result: Result = Result.NONE, val address: String? = null) {
     enum class Result { NONE, RIGHT, FORGOTTEN }
 
     override fun toString() = "Reserve" // the copy must not get into a log
@@ -449,7 +463,8 @@ class MainViewModel(
             val r = withContext(io) {
                 val ids = client.identities().map {
                     val a = it.address().toString()
-                    Mine(it.name(), a, it.published() > 0, it.oldAddress()?.toString(), client.takesAnonymous(a), it.pow(), it.hasReserveKey(), it.copied())
+                    Mine(it.name(), a, it.published() > 0, it.oldAddress()?.toString(), client.takesAnonymous(a), it.pow(), it.hasReserveKey(), it.copied(),
+                        it.replaced(), client.replacedElsewhere(a))
                 }
                 val address = current.takeIf { c -> ids.any { it.address == c } } ?: ids.firstOrNull()?.address
                 val contacts = client.contacts()
@@ -755,7 +770,7 @@ class MainViewModel(
 
     fun typeCopy(text: String) {
         problem = null
-        reserve = reserve?.copy(typed = text.take(400), result = Reserve.Result.NONE)
+        reserve = reserve?.copy(typed = text.take(400), result = Reserve.Result.NONE, address = null)
     }
 
     /** What the camera read; back on the screen of the reserve key it is checked at once. */
@@ -765,7 +780,50 @@ class MainViewModel(
         }
         back()
         typeCopy(text)
-        checkCopy(false)
+        when (place) {
+            Place.Reserve -> checkCopy(false)
+            Place.Recover -> whoseCopy()
+            else -> {}
+        }
+    }
+
+    fun openReplace() {
+        reserve = Reserve()
+        go(Place.Replace)
+    }
+
+    /** Replaces the signing key of the address shown; asks then whom to tell. */
+    fun replaceKey(password: String) {
+        val address = current ?: return
+        val typed = reserve?.typed?.takeIf { currentIdentity?.reserveHere == false }
+        var people = emptyList<TegamiClient.Correspondent>()
+        act(after = { way = way - Place.Replace + Place.Tell(people); arrived() }) {
+            wiping(password) { client.replaceSigningKey(address, it, typed) }
+            people = client.correspondents(address)
+        }
+    }
+
+    fun tell(to: Collection<String>, subject: String, text: String) {
+        val address = current ?: return
+        act(after = { go(Place.Sent) }) { client.tell(address, to.toList(), subject, text) }
+    }
+
+    fun openRecover() {
+        reserve = Reserve()
+        go(Place.Recover)
+    }
+
+    fun whoseCopy() {
+        val typed = reserve?.typed ?: return
+        act {
+            val address = client.addressOf(typed)
+            reserve = reserve?.copy(address = address)
+        }
+    }
+
+    fun recover(name: String) {
+        val typed = reserve?.typed ?: return
+        act(after = { go(Place.Inbox) }) { current = client.recoverIdentity(name.trim(), typed).address().toString() }
     }
 
     /** Compares what was typed or scanned; with [forget], the reserve key is erased here if it is right. */
@@ -808,7 +866,7 @@ class MainViewModel(
 
     private fun arrived() {
         problem = null
-        if (way.none { it == Place.Reserve }) {
+        if (way.none { it == Place.Reserve || it == Place.Replace || it == Place.Recover }) {
             reserve = null
         }
         if (way.none { it is Place.Message }) {

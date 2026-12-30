@@ -100,6 +100,9 @@ fun AddressScreen(model: MainViewModel) {
                     }
                 }
             }
+            if (mine.elsewhere) {
+                Text(stringResource(R.string.replace_elsewhere), color = MaterialTheme.colorScheme.error)
+            }
             if (!mine.published) {
                 Text(stringResource(R.string.address_publishing), color = MaterialTheme.colorScheme.error)
             }
@@ -125,6 +128,7 @@ fun AddressScreen(model: MainViewModel) {
             }
             Quiet(stringResource(R.string.address_text), Modifier.fillMaxWidth())
             TextButton({ model.openReserve() }, Modifier.fillMaxWidth()) { Text(stringResource(R.string.reserve)) }
+            TextButton({ model.openReplace() }, Modifier.fillMaxWidth()) { Text(stringResource(R.string.replace)) }
             TextButton({ model.go(Place.Unwanted) }, Modifier.fillMaxWidth()) { Text(stringResource(R.string.unwanted)) }
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
                 TextButton({ model.go(Place.RenameAddress) }, Modifier.weight(1f)) {

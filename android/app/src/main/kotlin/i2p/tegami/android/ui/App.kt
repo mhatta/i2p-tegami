@@ -57,7 +57,8 @@ fun App(model: MainViewModel) {
             }
             !s.unlocked -> UnlockScreen(model, s)
             model.identities == null -> Waiting()
-            model.identities.orEmpty().isEmpty() -> NewIdentityScreen(model, back = null)
+            model.identities.orEmpty().isEmpty() && model.place != Place.Recover && model.place != Place.ScanCopy ->
+                NewIdentityScreen(model, back = null)
             else -> {
                 BackHandler(enabled = model.canGoBack) { model.back() }
                 when (val at = model.place) {
@@ -81,6 +82,9 @@ fun App(model: MainViewModel) {
                     Place.DeleteAddress -> DeleteAddressScreen(model, s)
                     Place.Reserve -> ReserveScreen(model, s)
                     Place.ScanCopy -> ScanCopyScreen(model)
+                    Place.Replace -> ReplaceScreen(model, s)
+                    is Place.Tell -> TellScreen(model, at.people)
+                    Place.Recover -> RecoverScreen(model)
                     Place.Password -> ChangePasswordScreen(model, s)
                     Place.Licences -> LicencesScreen(model)
                     is Place.Scan -> ScanScreen(model)
@@ -115,6 +119,7 @@ fun text(p: Problem): String = when (p) {
         Reason.BAD_COPY -> stringResource(R.string.error_copy_bad)
         Reason.OTHER_COPY -> stringResource(R.string.error_copy_other)
         Reason.NO_RESERVE_KEY -> stringResource(R.string.error_no_reserve)
+        Reason.ADDRESS_HERE -> stringResource(R.string.error_address_here)
         Reason.TOO_MANY_RECIPIENTS -> stringResource(R.string.error_recipients, p.detail)
         Reason.TOO_LARGE -> stringResource(R.string.error_large, p.detail)
         Reason.TOO_LARGE_FIRST_MAIL -> stringResource(R.string.error_large_first, p.detail)
