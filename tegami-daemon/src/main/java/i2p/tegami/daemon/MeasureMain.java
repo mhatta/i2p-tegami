@@ -23,12 +23,14 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import i2p.tegami.dht.DhtConfig;
 import i2p.tegami.transport.i2cp.I2cpConfig;
 
 /**
@@ -39,7 +41,8 @@ import i2p.tegami.transport.i2cp.I2cpConfig;
  * tegami-measure datagram --from HOST:PORT --to HOST:PORT [--sizes 4096,8192,16384]
  *                         [--count 1000] [--interval-ms 300] [--wait-s 120]
  * tegami-measure dht --i2cp HOST:PORT[,HOST:PORT...] [--nodes 8] [--items 20] [--kill 3]
- * common: [--zero-hop] (local testing only) [--out FILE] (append the report)
+ *                    [--find-timeout-s 10]
+ * common: [--raw FILE.csv] (every single result) [--zero-hop] (local testing only) [--out FILE] (append the report)
  * </pre>
  */
 public final class MeasureMain {
@@ -58,25 +61,28 @@ public final class MeasureMain {
         boolean zeroHop = o.containsKey("zero-hop");
         Report r = new Report();
         r.line("# I2P-Tegami measurement: " + args[0] + ", " + Instant.now());
-        switch (args[0]) {
-            case "pow" -> PowBenchmark.run(num(o, "min-bits", 8), num(o, "max-bits", 20), num(o, "samples", 20), r);
-            case "datagram" -> {
-                List<Integer> sizes = new ArrayList<>();
-                for (String s : o.getOrDefault("sizes", "4096,8192,16384").split(",")) {
-                    sizes.add(Integer.parseInt(s.strip()));
+        try (RawLog raw = RawLog.open(o.containsKey("raw") ? Path.of(o.get("raw")) : null, args[0])) {
+            switch (args[0]) {
+                case "pow" -> PowBenchmark.run(num(o, "min-bits", 8), num(o, "max-bits", 20), num(o, "samples", 20), r);
+                case "datagram" -> {
+                    List<Integer> sizes = new ArrayList<>();
+                    for (String s : o.getOrDefault("sizes", "4096,8192,16384").split(",")) {
+                        sizes.add(Integer.parseInt(s.strip()));
+                    }
+                    DatagramMeasurement.run(Sessions.config(need(o, "from"), zeroHop),
+                            Sessions.config(need(o, "to"), zeroHop), sizes, num(o, "count", 1000),
+                            num(o, "interval-ms", 300), num(o, "wait-s", 120) * 1000L, r, raw);
                 }
-                DatagramMeasurement.run(Sessions.config(need(o, "from"), zeroHop),
-                        Sessions.config(need(o, "to"), zeroHop), sizes, num(o, "count", 1000),
-                        num(o, "interval-ms", 300), num(o, "wait-s", 120) * 1000L, r);
-            }
-            case "dht" -> {
-                List<I2cpConfig> routers = new ArrayList<>();
-                for (String s : need(o, "i2cp").split(",")) {
-                    routers.add(Sessions.config(s.strip(), zeroHop));
+                case "dht" -> {
+                    List<I2cpConfig> routers = new ArrayList<>();
+                    for (String s : need(o, "i2cp").split(",")) {
+                        routers.add(Sessions.config(s.strip(), zeroHop));
+                    }
+                    DhtMeasurement.run(routers, num(o, "nodes", 8), num(o, "items", 20), num(o, "kill", 3),
+                            DhtConfig.DEFAULT.withFindTimeout(Duration.ofSeconds(num(o, "find-timeout-s", 10))), r, raw);
                 }
-                DhtMeasurement.run(routers, num(o, "nodes", 8), num(o, "items", 20), num(o, "kill", 3), r);
+                default -> usage();
             }
-            default -> usage();
         }
         System.out.println(r);
         if (o.containsKey("out")) {

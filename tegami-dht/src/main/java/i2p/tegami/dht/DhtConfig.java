@@ -111,4 +111,11 @@ public record DhtConfig(int k, int alpha, int siblings, Duration lookupTimeout, 
                 replicatePause, maxFailures, storeMinAck, floor, maxIndexEntries, maxEmails, maxBundles, maxDeletions,
                 retention, maxLookupQueries, findTimeout);
     }
+
+    /** For measurements: another {@link #findTimeout}. */
+    public DhtConfig withFindTimeout(Duration timeout) {
+        return new DhtConfig(k, alpha, siblings, lookupTimeout, bucketRefresh, replicateInterval, replicateJitter,
+                replicatePause, maxFailures, storeMinAck, powFloor, maxIndexEntries, maxEmails, maxBundles,
+                maxDeletions, retention, maxLookupQueries, timeout);
+    }
 }

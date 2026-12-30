@@ -1,0 +1,41 @@
+# Routers for tools/measure, on top of dev/docker-compose.yml:
+#
+#   docker compose -f dev/docker-compose.yml -f tools/measure/compose.measure.yml \
+#       --profile two-routers --profile i2pd up -d
+#
+# All four run at once, so that conditions can take turns within hours of each
+# other. Their I2NP ports are published: without that every router is firewalled.
+# Open the same ports, UDP and TCP, in the host's firewall and NAT.
+#
+# Pin the images in .env or the environment before a series, and do not change
+# them within it: I2P_IMAGE_TAG, I2PD_IMAGE_TAG.
+services:
+  i2p-a:
+    ports:
+      - "${I2P_A_EXT_PORT:-23451}:${I2P_A_EXT_PORT:-23451}/udp"
+      - "${I2P_A_EXT_PORT:-23451}:${I2P_A_EXT_PORT:-23451}/tcp"
+  i2p-b:
+    ports:
+      - "${I2P_B_EXT_PORT:-23452}:${I2P_B_EXT_PORT:-23452}/udp"
+      - "${I2P_B_EXT_PORT:-23452}:${I2P_B_EXT_PORT:-23452}/tcp"
+  i2pd: # bandwidth P, from dev/i2pd/i2pd.conf
+    command: ["--conf=/etc/tegami/i2pd.conf", "--port=23453"]
+    ports:
+      - "23453:23453/udp"
+      - "23453:23453/tcp"
+  i2pd-l: # class L, 32 KB/s: i2pd's default, and what Table 4 was measured with
+    image: purplei2p/i2pd:${I2PD_IMAGE_TAG:-latest}
+    restart: on-failure:3
+    profiles: ["i2pd"]
+    command: ["--conf=/etc/tegami/i2pd.conf", "--port=23454", "--bandwidth=L"]
+    volumes:
+      - ./i2pd/i2pd.conf:/etc/tegami/i2pd.conf:ro
+      - i2pd-l-data:/home/i2pd/data
+    ports:
+      - "127.0.0.1:37654:7654"
+      - "127.0.0.1:37070:7070"
+      - "23454:23454/udp"
+      - "23454:23454/tcp"
+
+volumes:
+  i2pd-l-data:

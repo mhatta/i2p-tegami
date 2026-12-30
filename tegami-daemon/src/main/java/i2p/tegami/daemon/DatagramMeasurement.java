@@ -23,6 +23,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.SecureRandom;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -51,17 +52,19 @@ final class DatagramMeasurement {
     private DatagramMeasurement() {
     }
 
-    private record Sent(int size, long time) {
+    private record Sent(int seq, int size, long unixMillis, long nanos, boolean failed) {
     }
 
     static void run(I2cpConfig from, I2cpConfig to, List<Integer> emailSizes, int count, long intervalMillis,
-            long waitMillis, Report out) throws Exception {
+            long waitMillis, Report out, RawLog raw) throws Exception {
         SecureRandom r = new SecureRandom();
         Path dir = Files.createTempDirectory("tegami-measure");
         Transport a = Sessions.open(from, dir, "sender");
         Transport b = Sessions.open(to, dir, "receiver");
         try {
+            long warmStart = System.currentTimeMillis();
             long warm = Sessions.warmUp(a, b, 15 * 60_000L);
+            raw.row("warmup", 0, 0, warmStart, warm, true, "");
             byte[] kem = XWing.generateKeyPair(r).publicKey();
             List<EmailPacket> packets = new ArrayList<>();
             List<Integer> lengths = new ArrayList<>();
@@ -79,7 +82,7 @@ final class DatagramMeasurement {
                 if (payload.length > CommPacket.HEADER_SIZE) {
                     int off = CommPacket.PREFIX.length + 2; // PFX, TYPE, VER
                     byte[] cid = java.util.Arrays.copyOfRange(payload, off, off + Bytes32.SIZE);
-                    arrived.putIfAbsent(Bytes32.of(cid), System.currentTimeMillis());
+                    arrived.putIfAbsent(Bytes32.of(cid), System.nanoTime());
                 }
             });
             int[] failedSends = new int[emailSizes.size()];
@@ -87,15 +90,29 @@ final class DatagramMeasurement {
                 int k = i % emailSizes.size();
                 Bytes32 cid = Bytes32.random(r);
                 byte[] dgram = new StoreRequest(cid, packets.get(k)).encode();
-                sent.put(cid, new Sent(k, System.currentTimeMillis()));
+                long unix = System.currentTimeMillis();
+                long nanos = System.nanoTime();
+                boolean failed = false;
                 try {
                     a.send(b.localDestination(), dgram);
                 } catch (Exception e) {
                     failedSends[k]++;
+                    failed = true;
                 }
+                sent.put(cid, new Sent(i, k, unix, nanos, failed));
                 Thread.sleep(intervalMillis);
             }
             Thread.sleep(waitMillis);
+
+            List<Map.Entry<Bytes32, Sent>> inOrder = new ArrayList<>(sent.entrySet());
+            inOrder.sort(Comparator.comparingInt(e -> e.getValue().seq()));
+            for (Map.Entry<Bytes32, Sent> e : inOrder) {
+                Sent s = e.getValue();
+                Long t = arrived.get(e.getKey());
+                raw.row("datagram", s.seq(), emailSizes.get(s.size()), s.unixMillis(),
+                        t == null ? null : (t - s.nanos()) / 1_000_000, t != null,
+                        s.failed() ? "send_error=1" : "");
+            }
 
             out.heading("Store requests over I2P by EMAIL_SIZE");
             out.line("From I2CP " + from.host() + ":" + from.port() + " to " + to.host() + ":" + to.port()
@@ -114,7 +131,7 @@ final class DatagramMeasurement {
                     n++;
                     Long t = arrived.get(e.getKey());
                     if (t != null) {
-                        delays.add(t - e.getValue().time());
+                        delays.add((t - e.getValue().nanos()) / 1_000_000);
                     }
                 }
                 rows.add(List.of(emailSizes.get(k), lengths.get(k), n, delays.size(),
