@@ -887,6 +887,7 @@ class TegamiClientTest {
         assertTrue(s.runUntil(() -> stored(a, id) >= 20, 3_600_000));
         SentMail.Progress p = a.sent(id).recipients().get(0).progress();
         assertTrue(p.of() > 70 && p.of() < 90, "" + p);
+        assertEquals(p.stored(), a.storedParts());
         // it goes on behind the lock, and so does the count
         a.lock();
         s.advance(20_000);
@@ -897,6 +898,7 @@ class TegamiClientTest {
         assertEquals(SentMail.State.FAILED, a.sent(id).state());
         assertEquals("cancelled", a.sent(id).error());
         assertFalse(a.sending());
+        assertEquals(0, a.storedParts());
         a.cancel(id); // does nothing
         s.advance(3_600_000);
         fetch(s, b);

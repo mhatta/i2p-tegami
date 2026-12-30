@@ -44,6 +44,7 @@ class StayService : Service() {
     private lateinit var handler: Handler
     private lateinit var wakeLock: PowerManager.WakeLock
     private var sending: Boolean? = null
+    private val awake = KeepAwake()
 
     override fun onCreate() {
         super.onCreate()
@@ -73,12 +74,13 @@ class StayService : Service() {
                 0
             }
             ServiceCompat.startForeground(this, Notices.STAY_ID, app.notices.stay(now), type)
-            if (now) {
-                wakeLock.acquire(SENDING_MS)
-            } else {
+            if (!now) {
                 wakeLock.release()
             }
             sending = now
+        }
+        if (awake.extend(if (now) app.host.client.storedParts() else null)) {
+            wakeLock.acquire(KeepAwake.PATIENCE_MS) // from now, also if it is held
         }
         if (needed(app.host)) {
             handler.postDelayed(::look, LOOK_MS)
@@ -100,9 +102,6 @@ class StayService : Service() {
     companion object {
         private val LOG = Logger.getLogger(StayService::class.java.name)
         private const val LOOK_MS = 10_000L
-
-        /** The longest a mail on its way keeps the device awake. */
-        private const val SENDING_MS = 25 * 60_000L // blind copies go out within 15 minutes
 
         @Volatile
         private var running = false

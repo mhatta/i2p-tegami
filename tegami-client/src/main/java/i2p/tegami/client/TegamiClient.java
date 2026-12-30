@@ -1602,6 +1602,18 @@ public final class TegamiClient implements AutoCloseable {
         return !outgoing.isEmpty();
     }
 
+    /**
+     * How many parts of the copies that are being sent were stored so far.
+     * While it changes, sending gets on; it drops when a copy is done with.
+     */
+    public synchronized int storedParts() {
+        int n = 0;
+        for (Sending s : sendings.values()) {
+            n += s.stored();
+        }
+        return n;
+    }
+
     public synchronized boolean checking() {
         return !checking.isDone();
     }
