@@ -382,7 +382,7 @@ public final class TegamiClient implements AutoCloseable {
                 node == null ? 0 : node.dht().routingTable().size(), initialized(), store != null && !screenLocked,
                 store != null && screenLocked, mail != null && nodeState == Status.NodeState.RUNNING && !screenLocked, hasPassword(),
                 !checking.isDone(), checkIncomplete, new Status.RelayStatus(relayMode, node == null ? 0 : node.relays().known(),
-                        Relays.Settings.DEFAULT.needed(), network != null && network.relayed(),
+                        Relays.Settings.DEFAULT.needed(), node != null && relayMode != RelayMode.OFF && node.relays().ready(),
                         node != null && node.dht().relaying()), movedAway);
     }
 

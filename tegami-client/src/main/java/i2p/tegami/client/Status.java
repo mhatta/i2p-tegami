@@ -55,7 +55,7 @@ public record Status(NodeState node, String nodeError, String destination, int p
      * @param mode the setting
      * @param known relays known
      * @param needed relays needed before mail goes through them
-     * @param inUse whether mail goes through relays now
+     * @param inUse whether mail goes through relays now, or would if there were any
      * @param relaying whether this node relays for others
      */
     public record RelayStatus(RelayMode mode, int known, int needed, boolean inUse, boolean relaying) {

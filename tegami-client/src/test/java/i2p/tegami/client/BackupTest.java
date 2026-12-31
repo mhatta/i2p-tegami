@@ -233,6 +233,18 @@ class BackupTest {
         return c.identities().stream().map(i -> i.newestKey().from()).filter(t -> t >= since).sorted().toList();
     }
 
+    /** An app waits for that before it looks for mail by itself, so it must not depend on a first look. */
+    @Test
+    void relaysAreInUseBeforeAnythingWasSentOrFetched() throws Exception {
+        TegamiClient c = client("c", null);
+        client("d", null);
+        assertTrue(s.runUntil(() -> c.status().relays().known() >= c.status().relays().needed(), 3_600_000));
+        assertTrue(c.status().relays().inUse());
+        c.setup(PW);
+        c.setRelays(RelayMode.OFF);
+        assertFalse(c.status().relays().inUse());
+    }
+
     @Test
     void waitingCopiesGoOutOnceOnly() throws Exception {
         Recipients to = new Recipients(List.of(bob), List.of(), List.of(alice));
