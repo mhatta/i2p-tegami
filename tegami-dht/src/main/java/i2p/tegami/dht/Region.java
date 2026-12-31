@@ -40,14 +40,17 @@ import i2p.tegami.protocol.I2PDestination;
  * is honest, takes hundreds.
  *
  * <p>The size of the network comes from lookups of random keys, which nobody
- * can prepare for: the median of the last {@value #SAMPLES}, so that
- * neither luck nor a few crowded places count for much.
+ * can prepare for: the lower quartile of the last {@value #SAMPLES}. More nodes can only
+ * make a place look denser, and whoever fills a region as large as a sixth of the key space
+ * does so for a quarter of all keys. The median then was too high once in some thirty times,
+ * and a region that is taken for smaller than it is holds only the attacker's nodes. If the
+ * estimate is too low, a few more nodes are asked than needed.
  */
 final class Region {
     static final int SAMPLES = 16;
     /** Fewer say too little. */
     static final int ENOUGH = 4;
-    /** A key is crowded if its {@code k} closest nodes are all within this part of its region: by chance once in 300 times. */
+    /** A key is crowded if its {@code k} closest nodes are all within this part of its region: by chance once in some 40 times, as the estimate is low. */
     private static final int CROWDED = 2;
     /** The most nodes of a crowded region that are used besides the closest, as multiples of {@code k}. */
     static final int MOST = 4;
@@ -92,7 +95,7 @@ final class Region {
         }
         List<Double> s = new ArrayList<>(samples);
         Collections.sort(s);
-        return s.get(s.size() / 2);
+        return s.get(s.size() / 4);
     }
 
     /** The distance within which {@code k} nodes are expected; {@code null} if that is not known, or everywhere. */

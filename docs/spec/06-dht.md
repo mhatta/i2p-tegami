@@ -158,11 +158,13 @@ enough. There are two defences.
     R = 2^256 K / N
 
 where `N` is the number of nodes in the network. A node estimates `N` from lookups of random keys, for which nobody can
-prepare: if the `K`-th closest node to a random key is at the distance `D`, then `N` is about `(K - 1) 2^256 / D`. The median of
-several such values counts. If fewer than `K` nodes answer, they are all there are, and there is no region.
+prepare: if the `K`-th closest node to a random key is at the distance `D`, then `N` is about `(K - 1) 2^256 / D`. Several such
+values are needed, and one near the lower end SHOULD count: an attacker's nodes can only make a place look denser. The reference
+implementation takes the lower quartile of 16. With the median, as in 0.6.0, somebody who filled the region of one key made the
+network look several times larger to one node in some thirty, which then took the region for too small. If fewer than `K` nodes answer, they are all there are, and there is no region.
 
-A key is *crowded* if its `K` closest nodes are all closer than `R/2`. Without an attacker that happens once in some 300
-keys. For a crowded key, whoever stores, retrieves, asks with `Y` or deletes SHOULD also use other nodes of the region, chosen at
+A key is *crowded* if its `K` closest nodes are all closer than `R/2`. Without an attacker that happens once in some 40
+keys, with an estimate that is rather low. For a crowded key, whoever stores, retrieves, asks with `Y` or deletes SHOULD also use other nodes of the region, chosen at
 random. It finds them by looking up a random key in each quarter of the region, since all that is known near the
 key itself may be the attacker's. A node that replicates does the same with the nodes in its routing table. An attacker who wants to
 hide something then has to fill the whole region, with so many nodes that hardly any of those picked at random is an honest one: some hundreds that
