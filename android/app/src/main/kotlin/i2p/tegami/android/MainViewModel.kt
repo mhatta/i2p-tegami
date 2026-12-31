@@ -46,6 +46,9 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.util.logging.Level
+import java.util.logging.Logger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -438,6 +441,7 @@ class MainViewModel(
         savedDraft = null
         waitingDraft = null
         reserve = null
+        next = null
         way = listOf(Place.Inbox)
     }
 
@@ -511,12 +515,24 @@ class MainViewModel(
             r.sent?.let { sent = it }
             r.choices?.let { choices = it }
         } catch (e: ClientException) {
-            if (e.reason() != ClientException.Reason.LOCKED) { // locked meanwhile: the next refresh shows it
-                throw e
+            // locked, or the address deleted, meanwhile: the next refresh shows it
+            if (e.reason() != ClientException.Reason.LOCKED && e.reason() != ClientException.Reason.NO_SUCH_IDENTITY) {
+                problem = Problem.Refused(e.reason(), e.detail())
             }
         } catch (e: IOException) {
             problem = Problem.Failed(e.message ?: e.toString())
+        } catch (e: RuntimeException) {
+            problem = failed(e) // such as a store that cannot be read
         }
+    }
+
+    /** Something nobody thought of. The app says so, and goes on. */
+    private fun failed(e: RuntimeException): Problem {
+        if (e is CancellationException) {
+            throw e
+        }
+        LOG.log(Level.SEVERE, "an error; going on", e)
+        return Problem.Failed(e.message ?: e.toString())
     }
 
     /** What a search found, and in which mail: looking through all of it again at every refresh would take too long. */
@@ -591,9 +607,31 @@ class MainViewModel(
                 problem = Problem.AttachmentsTooLarge
             } catch (e: IOException) {
                 problem = Problem.Failed(e.message ?: e.toString())
+            } catch (e: RuntimeException) {
+                problem = failed(e) // such as another app that does not let its file be read after all
             } finally {
                 working = false
+                next?.let {
+                    next = null
+                    it()
+                }
             }
+        }
+    }
+
+    /** What to read once [act] is done. */
+    private var next: (() -> Unit)? = null
+
+    /**
+     * Reads what the place shows to which the user went. Unlike a button, which
+     * does nothing meanwhile, it waits for what is being done: else the
+     * place would stay empty.
+     */
+    private fun load(after: () -> Unit = {}, block: suspend () -> Unit) {
+        if (working) {
+            next = { act(after, block) }
+        } else {
+            act(after, block)
         }
     }
 
@@ -867,6 +905,7 @@ class MainViewModel(
 
     private fun arrived() {
         problem = null
+        next = null // it was for the place before
         if (way.none { it == Place.Reserve || it == Place.Replace || it == Place.Recover }) {
             reserve = null
         }
@@ -883,7 +922,7 @@ class MainViewModel(
             is Place.Message -> if (open == null) read(to.id)
             is Place.SentMessage -> if (openSent == null) readSent(to.id)
             is Place.Attached -> readAttachment(to.index)
-            Place.Sent, Place.Settings, Place.Privacy -> act { } // read what they show
+            Place.Sent, Place.Settings, Place.Privacy -> load { } // read what they show
             else -> {}
         }
     }
@@ -891,7 +930,7 @@ class MainViewModel(
     private fun read(id: String) {
         val mail = (mails.orEmpty() + trash).find { it.summary.id() == id } ?: return
         val address = current ?: return
-        act {
+        load {
             val received = client.message(address, id)
             val p = Mime.parse(received.message())
             val unproven = if (received.signer() == null) HeaderFilter.unproven(received.message()) else null
@@ -903,7 +942,7 @@ class MainViewModel(
         }
     }
 
-    private fun readSent(id: String) = act {
+    private fun readSent(id: String) = load {
         val p = client.sentContent(id)?.let { Mime.parse(it) }
         openSent = OpenSent(id, p?.text(), p?.attachments().orEmpty())
     }
@@ -1151,7 +1190,7 @@ class MainViewModel(
         }
         val name = open?.attachments?.find { it.index == index }?.name.orEmpty()
         var read: Attachment? = null
-        act(after = { if (place == Place.Attached(index)) attachment = read }) { read = Attachment.of(name, attached(index)) }
+        load(after = { if (place == Place.Attached(index)) attachment = read }) { read = Attachment.of(name, attached(index)) }
     }
 
     /** Hands an attachment of the open mail to another app: [start] gets the intent that opens it. */
@@ -1171,6 +1210,7 @@ class MainViewModel(
     }
 
     companion object {
+        private val LOG = Logger.getLogger(MainViewModel::class.java.name)
         private const val REFRESH_MS = 2_000L
         private const val SHOWN_CHECK_MS = 120_000L
         private const val DRAFT = "draft"

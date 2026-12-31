@@ -56,7 +56,7 @@ fun App(model: MainViewModel) {
                 PasswordScreen(model)
             }
             !s.unlocked -> UnlockScreen(model, s)
-            model.identities == null -> Waiting()
+            model.identities == null -> model.problem?.let { Page { ProblemText(it) } } ?: Waiting()
             model.identities.orEmpty().isEmpty() && model.place != Place.Recover && model.place != Place.ScanCopy ->
                 NewIdentityScreen(model, back = null)
             else -> {
