@@ -50,7 +50,7 @@ import i2p.tegami.transport.sim.NetworkConditions;
 /** Attackers with many nodes, against the region around a key and the separate paths of a lookup (spec 6.1, 6.8). */
 class SybilTest {
     private static final int K = DhtConfig.DEFAULT.k();
-    private final SimDht sim = new SimDht(NetworkConditions.I2P_LIKE, 5, DhtConfig.DEFAULT);
+    private SimDht sim = new SimDht(NetworkConditions.I2P_LIKE, 5, DhtConfig.DEFAULT);
     private final List<I2PDestination> first = new ArrayList<>();
     private final Set<I2PDestination> hostile = new HashSet<>();
 
@@ -123,23 +123,25 @@ class SybilTest {
     /** Chance alone seldom makes a key look crowded, or every store would cost more. */
     @Test
     void aKeyIsSeldomCrowdedByChance() {
-        Region r = new Region(K);
         List<I2PDestination> all = new ArrayList<>();
         for (int i = 0; i < 400; i++) {
             all.add(TestPackets.destination(R));
         }
-        for (int i = 0; i < Region.SAMPLES; i++) {
-            Bytes32 key = Bytes32.random(R);
-            all.sort(Distance.byDistanceTo(key));
-            r.sample(key, all.subList(0, K));
-        }
         int crowded = 0;
-        for (int i = 0; i < 1000; i++) {
-            Bytes32 key = Bytes32.random(R);
-            all.sort(Distance.byDistanceTo(key));
-            crowded += r.crowded(key, all.subList(0, K)) == null ? 0 : 1;
+        for (int round = 0; round < 20; round++) { // a single estimate can be so low that a third of the keys look crowded
+            Region r = new Region(K);
+            for (int i = 0; i < Region.SAMPLES; i++) {
+                Bytes32 key = Bytes32.random(R);
+                all.sort(Distance.byDistanceTo(key));
+                r.sample(key, all.subList(0, K));
+            }
+            for (int i = 0; i < 100; i++) {
+                Bytes32 key = Bytes32.random(R);
+                all.sort(Distance.byDistanceTo(key));
+                crowded += r.crowded(key, all.subList(0, K)) == null ? 0 : 1;
+            }
         }
-        assertTrue(crowded < 300, crowded + " of 1000"); // some 27 on average; up to 180 if the estimate is very low
+        assertTrue(crowded < 240, crowded + " of 2000"); // some 54 on average
     }
 
     /** All of the closest nodes, and many more near them, belong to somebody who wants a key bundle to disappear. */
@@ -219,6 +221,9 @@ class SybilTest {
     /** Nodes that nobody else knows, named by a few hostile ones, do not hide those that are there. */
     @Test
     void aHostileNodeLeadsOnlyOnePathAstray() {
+        // no datagram gets lost here: a node whose answer does not come is left out, and with a loss of 5 % that is up
+        // to a third of them, with or without an attacker
+        sim = new SimDht(new NetworkConditions(500, 3000, 0), 5, DhtConfig.DEFAULT);
         network(80);
         Bytes32 key = Bytes32.random(R);
         List<I2PDestination> honest = sim.trueClosest(key, K);
@@ -239,7 +244,7 @@ class SybilTest {
         SimDht.Node asker = sim.nodes.stream().limit(80).filter(n -> !honest.contains(n.destination())).findFirst().orElseThrow();
         List<I2PDestination> found = sim.await(asker.dht().findClosest(key));
         long there = honest.stream().filter(d -> !d.equals(liar.destination())).filter(found::contains).count();
-        assertTrue(there >= K * 3 / 4, there + " of the honest ones, of " + found.size());
+        assertEquals(K - 1, there, "honest ones, of " + found.size());
     }
 
     @Test
