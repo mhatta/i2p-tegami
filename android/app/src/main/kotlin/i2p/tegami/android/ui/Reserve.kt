@@ -171,6 +171,7 @@ fun ReplaceScreen(model: MainViewModel, s: Status) {
         if (mine.replaced > 0) {
             val day = DateUtils.formatDateTime(context, mine.replaced, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_YEAR)
             Quiet(stringResource(R.string.replace_when, day))
+            OutlinedButton({ model.openTell() }, Modifier.fillMaxWidth(), !model.working) { Text(stringResource(R.string.replace_tell_open)) }
         }
         Text(stringResource(R.string.replace_text))
         Text(stringResource(R.string.replace_limits))

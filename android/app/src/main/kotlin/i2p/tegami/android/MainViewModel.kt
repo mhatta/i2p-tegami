@@ -842,6 +842,13 @@ class MainViewModel(
         }
     }
 
+    /** Asks again whom to tell: the question that follows the replacing is lost when the app is left or locks meanwhile. */
+    fun openTell() {
+        val address = current ?: return
+        var people = emptyList<TegamiClient.Correspondent>()
+        act(after = { go(Place.Tell(people)) }) { people = client.correspondents(address) }
+    }
+
     fun tell(to: Collection<String>, subject: String, text: String) {
         val address = current ?: return
         act(after = { go(Place.Sent) }) { client.tell(address, to.toList(), subject, text) }

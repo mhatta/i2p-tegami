@@ -351,6 +351,7 @@
     <string name="replace_copy_text">予備の鍵はこの端末にありません。控えを入力するか、読み取ってください。</string>
     <string name="replace_working">鍵を作っています…</string>
     <string name="replace_done">鍵を取り替え、公開しています。</string>
+    <string name="replace_tell_open">新しい鍵のことを知らせる</string>
     <string name="replace_tell_title">知らせますか</string>
     <string name="replace_tell_text">選んだ人に、署名したメールを1通ずつ送ります。誰と誰がつながっているかをネットワークに悟られないよう、24時間以内のばらばらの時刻に送ります。あなたからメールを受け取るか、1日たってからあなたに書くまで、相手は古い鍵で署名されたメールを本物と思うことがあります。</string>
     <string name="replace_tell">選んだ人に知らせる</string>

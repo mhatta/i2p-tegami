@@ -106,6 +106,12 @@ fun InboxScreen(model: MainViewModel, s: Status) {
     ) {
         if (s.movedAway) MovedAway(model) else StatusLine(model, s)
         model.search?.let { SearchField(model, it) }
+        if (model.currentIdentity?.elsewhere == true) {
+            Text(
+                stringResource(R.string.replace_elsewhere), Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium,
+            )
+        }
         if (model.addressesChanged) {
             AddressesChanged(model)
         }

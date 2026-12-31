@@ -361,6 +361,7 @@
     <string name="replace_copy_text">The reserve key is not on this phone. Type in your copy, or scan it.</string>
     <string name="replace_working">Making the keys…</string>
     <string name="replace_done">The key is replaced, and is being published.</string>
+    <string name="replace_tell_open">Tell others of the new key</string>
     <string name="replace_tell_title">Tell others?</string>
     <string name="replace_tell_text">Those you choose get a signed mail each, at random times within a day, so that the network does not see who belongs together. Until they have a mail from you, or write to you after a day, they may take mail signed with the old key for yours.</string>
     <string name="replace_tell">Tell those chosen</string>
