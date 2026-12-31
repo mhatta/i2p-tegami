@@ -27,10 +27,17 @@ common, but one program reads the mailboxes of all of them at the same times, an
 stops for all of them when it is closed. Someone who can watch several mailboxes,
 as the operator of storage nodes near them can, may conclude after a while that they
 belong together, with relays too. Without relays the same destination asks for
-all of them, which says so at once.
+all of them, which says so at once. The key bundles of all of them are stored again at the same times, too.
+
+Up to 0.5.3 no watching was needed: the reference implementation made the next encryption key of all addresses at the same
+moment, and their bundles then had the same `FROM` to the millisecond ([3.3](03-identities.md#33-rotation)). It came to that when a store was
+restored from a backup; the regular renewal would have begun in January 2027. Whoever kept such bundles can still tell. If
+the signing keys of several addresses are replaced one after the other, their certificates say so with `SINCE`.
 
 **Sizes and times.** All Email packets have one size, but the number of entries
-that arrive together shows how long a mail is. `SLEN` in `R` and `DLEN` in `K`
+that arrive together shows how long a mail is. The certificate of a sender who has replaced the signing key adds two or three
+packets to each mail until the recipient has answered. Who has replaced a key is public, and there may be few of
+them: a short mail of four packets is then likely to be from one of these. `SLEN` in `R` and `DLEN` in `K`
 differ from hop to hop, and can tell a relay its place in the path.
 
 **Several recipients.** Copies for those under `To` and `Cc` are sent together. Who
@@ -67,6 +74,10 @@ does not look for it. Storage nodes that never got the certificate, or say so, s
 Who has the reserve key, too, has the address for good, and nobody can tell the two apart. So it
 SHOULD be kept elsewhere ([3.5](03-identities.md#35-the-copy-of-a-reserve-key)). The reference implementation keeps it in the same store
 until the user has made a copy and asks for it to be erased.
+
+A thief of the files also has the node's own keys, which are not encrypted ([A](a-local-storage.md)): its destination, and those it relays
+with. The thief can see when that node is there, take its place, and open what is relayed through it. Replacing the
+signing key of an address does not change them. That takes a new node: without `node.key` and `relay.keys` the program makes new ones.
 
 **Telling others of a replaced key** shows the storage nodes as many mails as there are people to tell. The reference
 implementation asks its user whom to tell, and spreads the mails over a day. Whoever is told also gets to know that something happened.
