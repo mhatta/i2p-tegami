@@ -115,8 +115,11 @@ public final class TegamiClient implements AutoCloseable {
     private static final String NO_ANONYMOUS = "noAnonymous";
     private static final String NEW_ADDRESSES_SEEN = "newAddressesSeen";
     private static final String RESERVE_HINT_SEEN = "reserveHintSeen";
-    /** An address is this old before the user is told to write down its reserve key: first things first. */
-    static final long RESERVE_HINT_AFTER_MS = 86_400_000L;
+    /**
+     * An address is this old before the user is told to write down its reserve
+     * key: first things first. A day of it may only be said ({@code FROM} of the first key).
+     */
+    static final long RESERVE_HINT_AFTER_MS = 2 * 86_400_000L;
     /** The store was given up for its backup: nothing is fetched or sent. */
     private static final String MOVED_AWAY = "movedAway";
     /** The store was restored, and its identities need new encryption keys before anything else. */
@@ -1387,7 +1390,11 @@ public final class TegamiClient implements AutoCloseable {
     public List<Correspondent> correspondents(String address) throws IOException {
         Map<String, String> names = names();
         List<Correspondent> out = new ArrayList<>();
+        List<String> blocked = blocked();
         for (Address a : mail().correspondents(identity(address))) {
+            if (blocked.contains(a.toString())) {
+                continue; // whoever is blocked is not told that anybody is here
+            }
             out.add(new Correspondent(a.toString(), names.get(a.toString())));
         }
         out.sort(java.util.Comparator.comparing((Correspondent c) -> c.name() == null)
@@ -1757,9 +1764,16 @@ public final class TegamiClient implements AutoCloseable {
         return n;
     }
 
-    /** Whether a mail is being sent, or copies of it wait for it; also while the screen is locked. */
+    /**
+     * Whether a mail is being sent, or copies of it wait that go out within a
+     * quarter of an hour; also while the screen is locked. Copies that wait
+     * for longer ({@link #tell}) are no reason to keep a device awake.
+     */
     public synchronized boolean sending() {
-        return !outgoing.isEmpty();
+        long soon = scheduler.now() + BCC_SPREAD_MS;
+        return outgoing.values().stream().anyMatch(o -> o.running > 0 || Folders.recipients(o.rec).stream()
+                .anyMatch(r -> "waiting".equals(r.get("status"))
+                        && !(r.get("due") instanceof Number due && due.longValue() > soon)));
     }
 
     /**
@@ -1945,7 +1959,8 @@ public final class TegamiClient implements AutoCloseable {
     /** @param spread within which time all copies go out, in milliseconds; 0 for that of blind ones */
     private String send(Identity from, String via, Map<Address, SentMail.Kind> to, byte[] message, String subject,
             boolean signed, long spread) throws IOException {
-        if (signed && to.size() > 1 && HeaderFilter.header(message, "references") == null
+        // not for those who are told of a key one by one: it would tell each that there are others
+        if (signed && to.size() > 1 && spread == 0 && HeaderFilter.header(message, "references") == null
                 && HeaderFilter.header(message, "in-reply-to") == null) {
             // Each copy has its own Message-ID, so that a recipient cannot send another one a mail that would
             // be taken for theirs. What they have in common is this, and mail programs put the answers together.
@@ -2123,6 +2138,17 @@ public final class TegamiClient implements AutoCloseable {
             if ("waiting".equals(r.get("status")) && r.get("due") instanceof Number due && due.longValue() <= scheduler.now()) {
                 overdue.add(r);
             }
+        }
+        if (rec.get("spread") instanceof Number) {
+            // Those of tell() were to go out all day long, but a phone sleeps most of it, and a program may be open for half
+            // an hour a day. New times within a day would be missed again, for ever: now it is one each quarter of an hour.
+            java.util.Collections.shuffle(overdue, random);
+            long from = scheduler.now();
+            for (Map<String, Object> r : overdue) {
+                r.put("due", from + random.nextLong(60_000, BCC_SPREAD_MS));
+                from += BCC_SPREAD_MS;
+            }
+            return;
         }
         schedule(rec, overdue);
     }

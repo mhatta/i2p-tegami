@@ -254,7 +254,7 @@
   "replace.password": "Your password, to replace the key of {name}",
   "replace.working": "Making the keys. This takes some seconds…",
   "replace.done": "The key is replaced, and is being published. Mail that you send from now on shows it.",
-  "replace.tell-text": "Do you want to tell these people? Those you choose get a signed mail each, at random times within a day, so that the network does not see who belongs together. Keep Tegami running and unlocked for that time. Until somebody has a mail from you, or writes to you after a day, they may take mail signed with the old key for yours.",
+  "replace.tell-text": "Do you want to tell these people? Those you choose get a signed mail each, at random times within a day, so that the network does not see who belongs together. They go out only while Tegami is open and unlocked; what is due meanwhile follows when you open it again, one every quarter of an hour. Until somebody has a mail from you, or writes to you after a day, they may take mail signed with the old key for yours.",
   "replace.tell": "Tell those chosen",
   "replace.tell-nobody": "Tell nobody",
   "replace.tell-none": "Nobody is chosen.",

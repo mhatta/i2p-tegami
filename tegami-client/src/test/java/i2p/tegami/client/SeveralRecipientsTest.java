@@ -350,14 +350,16 @@ class SeveralRecipientsTest {
         assertEquals(java.util.Set.of(bob, carol, dave), new java.util.HashSet<>(people.stream()
                 .map(TegamiClient.Correspondent::address).toList()), "Erin must not learn who wrote to her");
 
+        a.setBlocked(carol, true);
+        assertEquals(2, a.correspondents(alice).size(), "one who is blocked is not told");
+
         String id = a.tell(alice, List.of(bob, dave), "New key", "It is me.");
         List<Long> due = a.sent(id).recipients().stream().map(SentMail.Recipient::due).toList();
         assertTrue(due.stream().allMatch(d -> d >= s.now() + 60_000 && d <= s.now() + TegamiClient.TELL_SPREAD_MS));
         assertNotEquals(due.get(0), due.get(1));
         s.advance(59_000);
         assertEquals(List.of(State.WAITING, State.WAITING), states(a, id));
-        assertTrue(s.runUntil(() -> !a.sending(), TegamiClient.TELL_SPREAD_MS + 3_600_000));
-        assertEquals(State.SENT, a.sent(id).state());
+        assertTrue(s.runUntil(() -> stateOf(a, id) == State.SENT, TegamiClient.TELL_SPREAD_MS + 3_600_000));
         assertEquals(1, got(carol).size());
         List<MessageSummary> bobs = got(bob); // both at once, in any order
         assertEquals(2, bobs.size());
@@ -366,6 +368,34 @@ class SeveralRecipientsTest {
         assertEquals(alice, b.message(bob, m.id()).signer().toString());
         assertNull(HeaderFilter.unproven(raw));
         assertFalse(new String(raw, StandardCharsets.ISO_8859_1).contains(dave));
+        assertNull(HeaderFilter.header(raw, "references"), "nothing says that there are others");
+    }
+
+    private static State stateOf(TegamiClient c, String id) {
+        try {
+            return c.sent(id).state();
+        } catch (java.io.IOException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    /** A phone sleeps, and a program is open for half an hour a day: they are told all the same, and never together. */
+    @Test
+    void tellingGoesOnInAProgramThatIsSeldomOpen() throws Exception {
+        String id = a.tell(alice, List.of(bob, carol, dave, erin), "New key", "It is me.");
+        for (int day = 0; day < 5 && stateOf(a, id) != State.SENT; day++) {
+            s.advance(1_800_000);
+            boolean soon = a.sent(id).recipients().stream().anyMatch(r -> r.state() == State.SENDING
+                    || r.state() == State.WAITING && r.due() <= s.now() + TegamiClient.BCC_SPREAD_MS);
+            assertEquals(soon, a.sending(), "copies that wait for hours keep no device awake");
+            a.lock();
+            s.advance(23 * 3_600_000L + 1_800_000);
+            a.unlock(utf8("correct horse"));
+        }
+        assertEquals(State.SENT, stateOf(a, id));
+        for (String who : List.of(bob, carol, dave, erin)) {
+            assertEquals(1, got(who).size());
+        }
     }
 
     /** With nothing but the paper, on another device. */

@@ -35,6 +35,7 @@ import i2p.tegami.protocol.relay.ReturnData;
  * apart from them.
  */
 public final class Probe {
+    private static final java.security.SecureRandom RANDOM = new java.security.SecureRandom();
     private final DhtNode dht;
     private final Relays relays;
 
@@ -63,7 +64,7 @@ public final class Probe {
      * one took it. Whether it arrives, {@link #isHere} and {@link #isElsewhere} tell.
      */
     public CompletableFuture<Void> store(DataPacket p, int hops) {
-        return through(hops).send(new StoreRequest(Bytes32.ZERO, p));
+        return through(hops).send(new StoreRequest(Bytes32.random(RANDOM), p));
     }
 
     /** Fetches an Email packet through {@code hops} relays there and as many back, once; whether it came. */
