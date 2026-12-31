@@ -63,7 +63,8 @@ Every node run by someone else makes the network better.
 
 **The Android app** (from 0.3.0), for Android 8.0 or later: install
 `tegami-android-VERSION.apk`. It needs I2P or i2pd on the same device, with I2CP
-enabled; the app says how.
+enabled; the app says how. On Android 11 and before, take 0.6.1 or later: 0.5.0 to
+0.6.0 do not work there.
 
 **Before you update** from 0.4.0, copy the data directory if you may want to go
 back: 0.4.0 cannot read what 0.5.0 has opened

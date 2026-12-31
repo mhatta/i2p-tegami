@@ -72,7 +72,8 @@ this package was unpacked (for example C:\Program Files\tegami-node).
        windows\tegami-node-service.exe status
 
    The log is in %ProgramData%\tegami-node\logs, the node's destination
-   in %ProgramData%\tegami-node\data\destination.txt, and the status on
+   in %ProgramData%\tegami-node\data\destination.txt, its line for a
+   list of built-in nodes in builtin-line.txt beside it, and the status on
    http://127.0.0.1:7673/status.
 
 To update: stop the service, replace this package's files (keep the
@@ -89,8 +90,9 @@ and "/" instead of "\":
 and delete the old %ProgramData%\tegami-node\builtin-nodes.txt, if any.
 
 To remove: windows\tegami-node-service.exe stop, then uninstall. Delete
-%ProgramData%\tegami-node only if the node's key (data\node.key) is no
-longer needed: a built-in node's destination is lost with it.
+%ProgramData%\tegami-node only if the node's keys (data\node.key and
+data\relay.keys) are no longer needed: a built-in node's destination is
+lost with them.
 
-The key file node.key is protected by the directory's permissions
-above; Windows has no file modes like the 0600 used on Linux.
+The key files are protected by the directory's permissions above; Windows
+has no file modes like the 0600 used on Linux.

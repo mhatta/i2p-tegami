@@ -44,7 +44,9 @@ older version is not noticed.
 
 The destination's private key and the relay keys are not encrypted, because the
 node has to run before anyone enters a password. They MUST be readable by their
-owner only.
+owner only. The peers and relays the node has met, and the keys these are known by
+([4.2](04-nodes.md#42-node-ids-and-records)), are not encrypted either: whoever reads the files sees in which network the node was, but not
+whose mail it fetched.
 
 ## A.3. The reserve key
 

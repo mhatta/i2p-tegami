@@ -38,8 +38,15 @@ admin port and send rate, each explained in the file.
 .I /var/lib/tegami-node/node.key
 The node's I2P keys. They decide its destination: keep a copy.
 .TP
+.I /var/lib/tegami-node/relay.keys
+The keys it relays with. Others know the node by them: keep a copy, too.
+.TP
 .I /var/lib/tegami-node/destination.txt
 The node's destination in I2P Base64.
+.TP
+.I /var/lib/tegami-node/builtin-line.txt
+The same with the hash of the node's ML-DSA key: its line for a list of
+built-in nodes.
 .TP
 .I /usr/share/tegami-node/builtin-nodes.txt
 The built-in nodes that come with the package.

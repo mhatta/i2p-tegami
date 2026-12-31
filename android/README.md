@@ -23,6 +23,8 @@ directly. Android 8.0 (API 26) or later.
   many are unread
 
 - a search in the inbox, and a trash
+- writing down the reserve key of an address, replacing its keys, and getting an
+  address back from the copy
 - a backup in one encrypted file, which the plugin and tegami-mail can read
   too; restoring one at the first start; moving to another device
 
@@ -67,6 +69,10 @@ sent. If the process ends all the same, a notification asks once to open
 Tegami. Without a password the job opens the store itself, and no service
 runs.
 
+A notification tells of mail that has come since anybody last looked. The job asks
+for that before and after it looks, and the service every ten seconds, since the rest of a
+long mail comes after the check that found its beginning.
+
 ## The router
 
 The app needs an I2P router on the same device, with I2CP open to other apps
@@ -91,6 +97,13 @@ needs no Android SDK. Set `ANDROID_HOME`, or `sdk.dir` in
 The tests run the whole app on Robolectric, with its node on the simulated
 network, on Android 8.0 and 16; they leave pictures of the screens in
 `android/app/build/screens`.
+
+They run on the JDK, though, and lint looks only at the code of the app itself. Neither notices when one of
+the modules calls a Java method that came to Android later than 8.0. This does, on the
+finished APK, and CI runs it:
+
+    ./gradlew -p android :app:assembleRelease
+    python3 tools/android/check-api.py android/app/build/outputs/apk/release/app-release-unsigned.apk
 
 The debug build is a separate app (`org.mhatta.tegami.debug`). The app
 refuses screenshots, as do the pictures in the list of recent apps.

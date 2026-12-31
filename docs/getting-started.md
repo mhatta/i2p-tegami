@@ -7,7 +7,7 @@ recipient can read what you wrote.
 - [What am I walking into?](#what-am-i-walking-into)
 - [Before you start](#before-you-start): what not to rely on yet
 - [Which one do I want?](#which-one-do-i-want) and how to install it:
-  [the plugin](#the-plugin), [tegami-mail](#tegami-mail)
+  [the plugin](#the-plugin), [tegami-mail](#tegami-mail), [the Android app](#android)
 - [Your first mail](#your-first-mail), with pictures, and [an address that answers it](#nobody-to-write-to)
 - [Questions](#questions): fake senders, anonymous mail and abuse, ordinary e-mail
 - [Running a node](#running-a-node), to help the network
@@ -69,7 +69,7 @@ without a mailbox. Few people need both: see
 [tegami-mail and tegami-node together](#tegami-mail-and-tegami-node-together).
 The plugin runs inside Java I2P and does not work with i2pd.
 
-For Android there is an app (from 0.3.0), which needs I2P or i2pd on the same
+For Android there is [an app](#android) (from 0.3.0), which needs I2P or i2pd on the same
 device.
 
 The files are on the [releases page](https://github.com/mhatta/i2p-tegami/releases),
@@ -160,6 +160,25 @@ make `~/.config/tegami-mail.conf`, or `%LOCALAPPDATA%\Tegami\tegami-mail.conf` o
 Windows; [the example](../tegami-mail/src/dist/tegami-mail.conf.example) lists
 the settings.
 
+## Android
+
+For Android 8.0 or later. **On Android 11 and before, take 0.6.1 or later**: from 0.5.0 to 0.6.0 the app ended there as soon as it
+showed the inbox.
+
+1. Install one of the two routers, and start it: [I2P](https://i2p.net/) or [i2pd](https://i2pd.website/).
+2. Let other apps in, which both routers forbid at first. In I2P, open **Settings → Advanced**, turn on "I2CP interface" and
+   restart the router. In i2pd, turn on I2CP in its settings and restart it.
+3. Install `tegami-android-VERSION.apk`. Android asks whether you allow apps from where you downloaded it.
+4. Open Tegami. It looks for the router, lets you choose a password or go without one, and then makes your address.
+
+The names differ a little from those below: your identities are in the list at the top of the inbox, and
+**Your address** there has the QR code, the reserve key and **Replace the key**.
+
+- The app looks for mail every hour, and every two minutes while you look at it. **Settings** changes that. Android decides when exactly,
+  and waits longer while the phone lies unused.
+- With a password, nothing arrives after a restart of the phone until you have opened Tegami once. A notification says so.
+- To go on with another phone, or from a phone to a computer, see "Move to another device" [below](#good-to-know).
+
 ## Your first mail
 
 The pictures show `tegami-mail`. The plugin's page is the same, inside the router
@@ -174,7 +193,7 @@ console and without the **Quit** button.
 **Copy address** copies it, to give to the people who should write to you. "Key bundle
 published" means that others can write to you now; it takes a minute or so.
 
-![The page Identities, with an identity called Alice and her address](images/identity.png)
+![The page Identities, with an identity called Alice, her address, and buttons for the reserve key and for replacing the key](images/identity.png)
 
 **3. Write.** Press **Write**, paste the other person's address under **To**, and send.
 If you keep them under **Contacts**, you can choose them by name.
@@ -318,10 +337,14 @@ Locked pieces of other people's mail, which neither you nor Tegami can open, for
 
 ### What if I forget my password or lose my computer?
 
-Then your mail and your addresses are gone, unless you have a [backup](#good-to-know) and
-know its password: there is nobody who could give them back. With a backup, install Tegami on
-the new computer and choose the file on its first page (from 0.5.0). You have the same
-addresses again, and all mail but what came after the backup.
+There is nobody who could give them back to you. What helps is what you made before:
+
+- **A [backup](#good-to-know), and its password.** Install Tegami on the new computer and choose the file on its first page (from
+  0.5.0). You have the same addresses again, and all mail but what came after the backup.
+- **The copy of the [reserve key](#good-to-know)** (from 0.6.0). It brings back the address it belongs to, with new keys, but
+  neither your mail nor your contacts.
+
+With neither of them, your mail and your addresses are gone.
 
 ## Running a node
 
@@ -392,7 +415,7 @@ without trouble, and the will to keep it updated while the protocol is young.
 1. Back up `node.key` and `relay.keys`. They decide the node's destination and the key it is known by, and lost ones cannot
    be replaced. **Never send them to anyone.** On Debian they are in
    `/var/lib/tegami-node/`.
-2. Send the content of `builtin-line.txt`, from the same directory, in an
+2. Send the content of `builtin-line.txt` (from 0.6.1), from the same directory, in an
    [issue](https://github.com/mhatta/i2p-tegami/issues), with the name to list
    you under. A pseudonym is fine.
 
@@ -410,6 +433,8 @@ A later release can then carry your node. The list is public.
 - **`I2P: not connected`:** the node cannot reach the router. Hold the pointer
   over the message to see the reason. With i2pd, I2CP is probably still off:
   see [Setting up i2pd](#setting-up-i2pd), and restart i2pd after the change.
+- **Android: mail comes only while the app is open.** With a password, open Tegami once after each restart of the phone. If that is not it,
+  Android may have put the *router* to sleep: exempt I2P or i2pd from battery optimization in the settings of Android.
 - **The test address does not answer:** look under **Sent** whether your mail says `sent`, and whether it
   was signed: the test address takes no anonymous mail. If both are right, wait for another hour, for the test
   address may be down, and then open an issue.
