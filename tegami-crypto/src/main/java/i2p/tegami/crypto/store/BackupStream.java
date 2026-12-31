@@ -92,6 +92,32 @@ public final class BackupStream {
         return new Encrypting(out, key(password, kdf, fsalt), header);
     }
 
+    /** The next {@code n} bytes, or those up to the end if there are fewer; {@code readNBytes}, which Android before 13 lacks. */
+    public static byte[] read(InputStream in, int n) throws IOException {
+        byte[] out = new byte[Math.min(n, 64 * 1024)]; // n may be a lie
+        int have = 0;
+        while (true) {
+            have += fill(in, out, have);
+            if (have < out.length || have == n) {
+                return have == out.length ? out : Arrays.copyOf(out, have);
+            }
+            out = Arrays.copyOf(out, (int) Math.min(n, 2L * out.length));
+        }
+    }
+
+    /** Reads until {@code b} is full or nothing is left, and says how much that was. */
+    private static int fill(InputStream in, byte[] b, int from) throws IOException {
+        int at = from;
+        while (at < b.length) {
+            int n = in.read(b, at, b.length - at);
+            if (n < 0) {
+                break;
+            }
+            at += n;
+        }
+        return at - from;
+    }
+
     /**
      * The content of a backup.
      *
@@ -99,7 +125,7 @@ public final class BackupStream {
      * @throws PasswordIncorrectException if the password is wrong, or the beginning is damaged
      */
     public static InputStream decrypt(InputStream in, byte[] password) throws IOException, PasswordIncorrectException {
-        byte[] header = in.readNBytes(HEADER);
+        byte[] header = read(in, HEADER);
         if (header.length < 5 || !Arrays.equals(Bytes.slice(header, 0, 4), SOB)) {
             throw new BackupException("this is not a backup of Tegami");
         }
@@ -207,7 +233,7 @@ public final class BackupStream {
         }
 
         void next() throws IOException {
-            int n = ahead + in.readNBytes(sealed, ahead, sealed.length - ahead);
+            int n = ahead + fill(in, sealed, ahead);
             last = n < sealed.length;
             int size = last ? n : n - 1;
             try {

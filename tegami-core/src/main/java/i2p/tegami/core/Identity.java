@@ -135,7 +135,7 @@ public final class Identity {
         Identity id = new Identity(name, CompositeSignature.generate(random), ReserveKey.generate(random), null,
                 pow, List.of(), 0);
         // not when it was made: two made one after the other would show that they belong together
-        id.keys.add(newKey(config, now - random.nextLong(MADE_SPREAD_MILLIS), random));
+        id.keys.add(newKey(config, now - Randoms.between(random, 0, MADE_SPREAD_MILLIS), random));
         return id;
     }
 
@@ -439,7 +439,7 @@ public final class Identity {
             KemKey next = newKey(config, Math.max(due, last.from() + 1), random);
             if (now >= nextDue(next, config)) { // it was away for weeks
                 next.erase();
-                next = newKey(config, now - random.nextLong(MADE_SPREAD_MILLIS), random);
+                next = newKey(config, now - Randoms.between(random, 0, MADE_SPREAD_MILLIS), random);
             }
             keys.add(next);
             made = true;

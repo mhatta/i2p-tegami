@@ -33,6 +33,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import java.util.stream.Collectors;
 
 import i2p.tegami.crypto.Address;
 import i2p.tegami.crypto.DecryptionException;
@@ -366,7 +367,7 @@ public final class MailClient implements AutoCloseable {
      * have written to them anonymously.
      */
     public synchronized List<Address> correspondents(Identity id) {
-        return account(id).contacts.values().stream().filter(Contact::hasOurMail).map(Contact::address).toList();
+        return account(id).contacts.values().stream().filter(Contact::hasOurMail).map(Contact::address).collect(Collectors.toList());
     }
 
     private void checkNotHere(Address a) {
@@ -1022,7 +1023,7 @@ public final class MailClient implements AutoCloseable {
                     boxes.add(new Box(x.pair(), false, acc.lastEpoch.getOrDefault(x.pair(), x.from() - 1)));
                 }
             }
-            acc.lastEpoch.keySet().retainAll(boxes.stream().map(Box::base).toList());
+            acc.lastEpoch.keySet().retainAll(boxes.stream().map(Box::base).collect(Collectors.toList()));
             boolean nearMidnight = Protocol.epoch(now - OTHER_DAYS_MILLIS) != current
                     || Protocol.epoch(now + OTHER_DAYS_MILLIS) != current;
             for (Box b : boxes) {
@@ -1899,7 +1900,7 @@ public final class MailClient implements AutoCloseable {
     public synchronized void dropIncoming(Identity id, Bytes32 msid) throws IOException {
         arriving.remove(msid);
         String prefix = "pending/" + owner(id) + "_" + msid.toHex() + "_";
-        List<String> names = store.list("pending").stream().filter(n -> n.startsWith(prefix)).toList();
+        List<String> names = store.list("pending").stream().filter(n -> n.startsWith(prefix)).collect(Collectors.toList());
         if (names.isEmpty()) {
             return;
         }

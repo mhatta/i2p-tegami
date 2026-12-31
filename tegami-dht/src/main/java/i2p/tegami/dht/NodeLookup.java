@@ -29,6 +29,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
+import java.util.stream.Collectors;
 
 import i2p.tegami.protocol.Bytes32;
 import i2p.tegami.protocol.I2PDestination;
@@ -203,7 +204,7 @@ final class NodeLookup {
      */
     private List<I2PDestination> locked() {
         lockedTried = true;
-        return table.peers().stream().map(Peer::destination).filter(d -> !askedFor.containsKey(d)).toList();
+        return table.peers().stream().map(Peer::destination).filter(d -> !askedFor.containsKey(d)).collect(Collectors.toList());
     }
 
     private void step() {

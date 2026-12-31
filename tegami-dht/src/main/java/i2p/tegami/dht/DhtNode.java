@@ -36,6 +36,7 @@ import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import java.util.stream.Collectors;
 
 import i2p.tegami.protocol.Bytes32;
 import i2p.tegami.protocol.I2PDestination;
@@ -661,7 +662,7 @@ public final class DhtNode implements AutoCloseable, MailNetwork {
 
     /** Whether another node has the Email packet {@code key}; for measurements, which must not count the copy here. */
     CompletableFuture<Boolean> isElsewhere(Bytes32 key) {
-        return nodesFor(key).thenCompose(nodes -> firstValid(nodes.stream().filter(n -> !n.equals(self)).toList(),
+        return nodesFor(key).thenCompose(nodes -> firstValid(nodes.stream().filter(n -> !n.equals(self)).collect(Collectors.toList()),
                 cid -> new RetrieveRequest(cid, DataPacket.TYPE_EMAIL, key), r -> {
                     EmailPacket e = as(r, EmailPacket.class);
                     return e != null && e.key().equals(key) ? e : null;

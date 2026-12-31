@@ -124,4 +124,29 @@ class BackupStreamTest {
         System.arraycopy(Bytes.u32(BackupStream.MAX_MEMORY_KIB + 1), 0, greedy, 5 + 6, 4);
         assertThrows(BackupException.class, () -> decrypt(greedy));
     }
+
+    /** It stands for {@code readNBytes}, which Android before 13 lacks. */
+    @Test
+    void readsWhatIsThereAndNoMore() throws Exception {
+        byte[] content = new byte[300_000];
+        R.nextBytes(content);
+        for (int n : new int[] {0, 1, 65_535, 65_536, 65_537, 131_072, 299_999, 300_000}) {
+            InputStream in = dripping(content);
+            assertArrayEquals(Arrays.copyOf(content, n), BackupStream.read(in, n));
+            assertEquals(n == content.length ? -1 : content[n] & 0xff, in.read(), "nothing after them is taken");
+        }
+        // a size out of a damaged file: what is there, without the memory for what is not
+        assertArrayEquals(content, BackupStream.read(dripping(content), Integer.MAX_VALUE));
+        assertEquals(0, BackupStream.read(dripping(new byte[0]), 10).length);
+    }
+
+    /** Gives at most 1,000 bytes at a time, as files of other apps may. */
+    private static InputStream dripping(byte[] content) {
+        return new java.io.FilterInputStream(new ByteArrayInputStream(content)) {
+            @Override
+            public int read(byte[] b, int at, int n) throws IOException {
+                return super.read(b, at, Math.min(n, 1000));
+            }
+        };
+    }
 }

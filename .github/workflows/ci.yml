@@ -118,6 +118,9 @@ jobs:
           cp .github/robolectric-mirror.gradle.kts ~/.gradle/init.d/
       - name: Build, test and lint
         run: ./gradlew --no-daemon -p android :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease
+      - name: Look for calls that Android 8.0 does not know
+        # The modules are compiled against JDK 17, and the tests run on a JDK: neither tells.
+        run: python3 tools/android/check-api.py android/app/build/outputs/apk/release/app-release-unsigned.apk
       - name: Upload reports and screens
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

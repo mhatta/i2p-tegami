@@ -22,6 +22,7 @@ package i2p.tegami.dht;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.stream.Collectors;
 
 import i2p.tegami.protocol.Bytes32;
 import i2p.tegami.protocol.InvalidPacketException;
@@ -297,7 +298,7 @@ public final class LocalStorage {
         if (i == null) {
             // one proof of work does for any number of made-up certificates of an address: they push out each other only
             List<Bytes32> same = incomplete.entrySet().stream().filter(e -> e.getValue().bkey.equals(p.bkey()))
-                    .map(java.util.Map.Entry::getKey).toList();
+                    .map(java.util.Map.Entry::getKey).collect(Collectors.toList());
             if (same.size() >= MAX_INCOMPLETE_EACH) {
                 incomplete.remove(same.get(0));
             }
@@ -342,7 +343,7 @@ public final class LocalStorage {
     /** All parts of the certificate for {@code bkey}, with their work; none if there is no certificate. */
     synchronized List<SuccessionPart> successionParts(Bytes32 bkey) {
         PacketStore.SuccessionMeta m = store.successionMeta(bkey);
-        return m == null ? List.of() : store.succession(bkey).parts().stream().map(p -> p.withWork(m.work())).toList();
+        return m == null ? List.of() : store.succession(bkey).parts().stream().map(p -> p.withWork(m.work())).collect(Collectors.toList());
     }
 
     synchronized List<Bytes32> successionKeys() {

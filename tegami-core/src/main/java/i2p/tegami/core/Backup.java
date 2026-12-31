@@ -117,13 +117,13 @@ public final class Backup {
             if (n == 0 || n > StoreCipher.MAX_NAME) {
                 throw new BackupException("the backup is damaged: bad name");
             }
-            String name = new String(whole(() -> in.readNBytes(n)), StandardCharsets.UTF_8);
+            String name = new String(BackupStream.read(in, n), StandardCharsets.UTF_8);
             long time = whole(in::readLong);
             int size = whole(in::readInt);
             if (size < 0 || size > MAX_FILE) {
                 throw new BackupException("the backup is damaged: bad size");
             }
-            byte[] data = in.readNBytes(size);
+            byte[] data = BackupStream.read(in, size);
             if (data.length != size) {
                 throw new BackupException("the backup is damaged: a file is cut off");
             }

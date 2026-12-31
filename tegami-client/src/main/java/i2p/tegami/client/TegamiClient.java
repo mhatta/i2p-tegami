@@ -45,6 +45,7 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 import i2p.tegami.client.ClientException.Reason;
 import i2p.tegami.client.MessageSummary.Place;
@@ -56,6 +57,7 @@ import i2p.tegami.core.MailClient;
 import i2p.tegami.core.MailConfig;
 import i2p.tegami.core.MailException;
 import i2p.tegami.core.MessageTooLargeException;
+import i2p.tegami.core.Randoms;
 import i2p.tegami.core.ReceivedMessage;
 import i2p.tegami.core.Sending;
 import i2p.tegami.crypto.Address;
@@ -73,6 +75,7 @@ import i2p.tegami.dht.RelayedNetwork;
 import i2p.tegami.dht.Relays;
 import i2p.tegami.protocol.Bytes32;
 import i2p.tegami.protocol.Protocol;
+import i2p.tegami.transport.Futures;
 import i2p.tegami.transport.RealScheduler;
 import i2p.tegami.transport.Scheduler;
 import i2p.tegami.transport.Transport;
@@ -661,7 +664,7 @@ public final class TegamiClient implements AutoCloseable {
         java.util.Collections.shuffle(due, random);
         long time = now;
         for (Identity id : due.subList(Math.min(1, due.size()), due.size())) {
-            time += random.nextLong(RENEW_APART_LEAST_MS, RENEW_APART_MOST_MS);
+            time += Randoms.between(random, RENEW_APART_LEAST_MS, RENEW_APART_MOST_MS);
             waiting.put(id.address().toString(), time);
         }
         if (!due.isEmpty()) {
@@ -1583,12 +1586,12 @@ public final class TegamiClient implements AutoCloseable {
 
     /** The messages of an identity, newest first. */
     public List<MessageSummary> messages(String address) throws IOException {
-        return allMessages(address).stream().filter(m -> m.place() == Place.INBOX).toList();
+        return allMessages(address).stream().filter(m -> m.place() == Place.INBOX).collect(Collectors.toList());
     }
 
     /** The messages of an identity that were deleted, but not for good; newest first. */
     public List<MessageSummary> trash(String address) throws IOException {
-        return allMessages(address).stream().filter(m -> m.place() != Place.INBOX).toList();
+        return allMessages(address).stream().filter(m -> m.place() != Place.INBOX).collect(Collectors.toList());
     }
 
     /** The messages of an identity wherever they are, newest first. */
@@ -2187,12 +2190,12 @@ public final class TegamiClient implements AutoCloseable {
     private void schedule(Map<String, Object> rec, List<Map<String, Object>> to) {
         long now = scheduler.now();
         if (rec.get("spread") instanceof Number n && n.longValue() > 60_000) {
-            to.forEach(r -> r.put("due", now + random.nextLong(60_000, n.longValue())));
+            to.forEach(r -> r.put("due", now + Randoms.between(random, 60_000, n.longValue())));
             return;
         }
         boolean first = true;
         for (Map<String, Object> r : to) {
-            r.put("due", first || !"bcc".equals(r.get("kind")) ? now : now + random.nextLong(60_000, BCC_SPREAD_MS));
+            r.put("due", first || !"bcc".equals(r.get("kind")) ? now : now + Randoms.between(random, 60_000, BCC_SPREAD_MS));
             first = false;
         }
     }
@@ -2211,7 +2214,7 @@ public final class TegamiClient implements AutoCloseable {
             java.util.Collections.shuffle(overdue, random);
             long from = scheduler.now();
             for (Map<String, Object> r : overdue) {
-                r.put("due", from + random.nextLong(60_000, BCC_SPREAD_MS));
+                r.put("due", from + Randoms.between(random, 60_000, BCC_SPREAD_MS));
                 from += BCC_SPREAD_MS;
             }
             return;
@@ -2411,7 +2414,7 @@ public final class TegamiClient implements AutoCloseable {
             try {
                 sending = m.send(o.from, recorded(r), o.message, o.signed(), s);
             } catch (IOException | RuntimeException e) {
-                sending = CompletableFuture.failedFuture(e);
+                sending = Futures.failed(e);
             }
             // not o itself: it has the text of the mail, which must not stay in memory when the store is locked
             String id = o.id;
