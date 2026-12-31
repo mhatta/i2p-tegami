@@ -351,6 +351,7 @@ class MainViewModel(
     /** Keeps the state fresh for as long as a screen is shown. */
     suspend fun watch() {
         try {
+            withContext(io) { host.shown = true } // not in refresh: what the user began may end when they have left
             while (viewModelScope.isActive) {
                 refresh()
                 delay(REFRESH_MS)
@@ -367,7 +368,6 @@ class MainViewModel(
         val s = withContext(io) {
             routerDone = host.routerDone
             routerAddress = host.routerAddress
-            host.shown = true
             var s = client.status()
             if (s.initialized && !s.password && !s.unlocked && problem != Problem.KeyFailed) {
                 try {
@@ -392,6 +392,7 @@ class MainViewModel(
                 if (place == Place.Inbox) {
                     notices.mailSeen()
                 }
+                notices.newMail(host)
                 host.scheduleChecks()
                 checkNowAndThen(s)
             }

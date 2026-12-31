@@ -104,6 +104,8 @@ class ClientHost(
         get() = prefs.getBoolean(TOLD_LOCKED, false)
         set(value) = prefs.edit { putBoolean(TOLD_LOCKED, value) }
 
+    val newMail = NewMail()
+
     /** Whether the app is on the screen. */
     @Volatile
     var shown = false

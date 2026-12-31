@@ -61,6 +61,9 @@ class Checker(private val host: ClientHost, private val notices: Notices, privat
     } catch (e: IOException) {
         LOG.log(Level.WARNING, "the check failed", e)
         Outcome.UNFINISHED
+    } catch (e: RuntimeException) { // nobody is there to see the app go down, and it would do so every hour
+        LOG.log(Level.SEVERE, "the check failed", e)
+        Outcome.UNFINISHED
     }
 
     private fun check(): Outcome {
@@ -94,13 +97,10 @@ class Checker(private val host: ClientHost, private val notices: Notices, privat
         if (!until { client.status().let { it.node == Status.NodeState.RUNNING && it.peers > 0 } }) {
             return Outcome.UNFINISHED
         }
-        val before = client.unseen()
+        notices.newMail(host) // what came since the last time
         client.check()
         val finished = until { !client.checking() }
-        val after = client.unseen()
-        if (after > before && !host.shown) {
-            notices.newMail(after)
-        }
+        notices.newMail(host)
         // copies that waited when the process ended go out now
         val sent = until { !client.sending() }
         return if (finished && sent) Outcome.DONE else Outcome.UNFINISHED

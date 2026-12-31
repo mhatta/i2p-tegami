@@ -43,6 +43,7 @@ class StayService : Service() {
     private val thread = HandlerThread("Tegami stays")
     private lateinit var handler: Handler
     private lateinit var wakeLock: PowerManager.WakeLock
+    @Volatile
     private var sending: Boolean? = null
     private val awake = KeepAwake()
 
@@ -56,11 +57,19 @@ class StayService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        handler.post {
-            sending = null // Android wants startForeground after each start
-            look()
-        }
+        // Android wants it within seconds after each start, or ends the app; the client may be busy with a password for longer
+        show(sending == true)
+        handler.post(::look)
         return START_NOT_STICKY // a new process would not have the key
+    }
+
+    private fun show(sending: Boolean) {
+        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+        } else {
+            0
+        }
+        ServiceCompat.startForeground(this, Notices.STAY_ID, (application as TegamiApplication).notices.stay(sending), type)
     }
 
     private fun look() {
@@ -68,12 +77,7 @@ class StayService : Service() {
         val app = application as TegamiApplication
         val now = app.host.client.sending()
         if (now != sending) {
-            val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            } else {
-                0
-            }
-            ServiceCompat.startForeground(this, Notices.STAY_ID, app.notices.stay(now), type)
+            show(now)
             if (!now) {
                 wakeLock.release()
             }
@@ -82,6 +86,7 @@ class StayService : Service() {
         if (awake.extend(if (now) app.host.client.storedParts() else null)) {
             wakeLock.acquire(KeepAwake.PATIENCE_MS) // from now, also if it is held
         }
+        app.notices.newMail(app.host) // the rest of a long mail comes after the check that found its beginning
         if (needed(app.host)) {
             handler.postDelayed(::look, LOOK_MS)
         } else {
@@ -109,7 +114,7 @@ class StayService : Service() {
         fun needed(host: ClientHost): Boolean {
             val s = host.client.status()
             val open = s.unlocked || s.screenLocked
-            return host.client.sending() || (open && s.password && host.stay && host.checkMinutes > 0)
+            return host.client.sending() || (open && s.password && !s.movedAway && host.stay && host.checkMinutes > 0)
         }
 
         /**

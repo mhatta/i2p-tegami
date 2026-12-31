@@ -30,6 +30,10 @@ import android.os.Build
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import i2p.tegami.client.ClientException
+import java.io.IOException
+import java.util.logging.Level
+import java.util.logging.Logger
 
 /** The notifications. None says who wrote or about what: they show on the lock screen, and other apps can read them. */
 class Notices(private val context: Context) {
@@ -50,7 +54,25 @@ class Notices(private val context: Context) {
     val allowed: Boolean
         get() = manager.areNotificationsEnabled()
 
-    fun newMail(unseen: Int) = show(
+    /** Tells of mail that came since anybody last asked, unless the user is looking; to be asked again and again. */
+    fun newMail(host: ClientHost) {
+        val unseen = try {
+            host.client.unseen()
+        } catch (_: ClientException) { // locked
+            return
+        } catch (e: IOException) {
+            LOG.log(Level.WARNING, "cannot count the mail", e)
+            return
+        } catch (e: RuntimeException) { // such as a store that cannot be read, which the screens tell of
+            LOG.log(Level.WARNING, "cannot count the mail", e)
+            return
+        }
+        if (host.newMail.came(unseen, host.shown)) {
+            newMail(unseen)
+        }
+    }
+
+    private fun newMail(unseen: Int) = show(
         MAIL_ID,
         builder(MAIL, context.resources.getQuantityString(R.plurals.notice_mail, unseen, unseen))
             .setCategory(Notification.CATEGORY_EMAIL),
@@ -93,6 +115,7 @@ class Notices(private val context: Context) {
     }
 
     companion object {
+        private val LOG = Logger.getLogger(Notices::class.java.name)
         private const val MAIL = "mail"
         private const val STAY = "stay"
         private const val MAIL_ID = 1
