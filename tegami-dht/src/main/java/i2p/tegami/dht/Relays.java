@@ -131,6 +131,8 @@ public final class Relays {
     private final Map<I2PDestination, Asked> asked;
     /** Requests in a row that a relay did not take. */
     private final Map<I2PDestination, Integer> misses;
+    /** The ML-DSA keys that nodes are known by. */
+    private final NodeKeyPins pins;
 
     private record Asked(int times, long again) {
     }
@@ -143,7 +145,7 @@ public final class Relays {
     private boolean changed;
 
     public Relays(DhtNode dht, Settings settings, SecureRandom random) {
-        this(dht, settings, random, null);
+        this(dht, settings, random, null, null);
     }
 
     /**
@@ -151,8 +153,10 @@ public final class Relays {
      *     from the start: they are asked for one by one, and until then mail
      *     would be looked for without relays each time the program starts;
      *     {@code null} to keep them in memory only
+     * @param keys  where the keys of relays are kept, which stay when the records
+     *     have run out; {@code null} to keep them in memory only
      */
-    public Relays(DhtNode dht, Settings settings, SecureRandom random, Path file) {
+    public Relays(DhtNode dht, Settings settings, SecureRandom random, Path file, Path keys) {
         this.dht = dht;
         this.settings = settings;
         this.random = random;
@@ -160,7 +164,18 @@ public final class Relays {
         this.records = new ConcurrentHashMap<>();
         this.asked = new ConcurrentHashMap<>();
         this.misses = new ConcurrentHashMap<>();
+        this.pins = new NodeKeyPins(keys);
         load();
+    }
+
+    /**
+     * Sets the ML-DSA keys that are known beforehand, {@code NKH} by node ID,
+     * and forgets the records of these nodes that have others.
+     */
+    void setKnownKeys(Map<Bytes32, Bytes32> keys) {
+        pins.setBuiltin(keys);
+        long now = dht.scheduler().now();
+        records.values().removeIf(r -> keys.containsKey(r.nodeId()) && !pins.accept(r, now));
     }
 
     private void load() {
@@ -181,7 +196,7 @@ public final class Relays {
                 NodeRecord r = NodeRecord.decode(b);
                 try {
                     r.verify(now);
-                    if (!r.destination().equals(dht.localDestination())) {
+                    if (!r.destination().equals(dht.localDestination()) && pins.accept(r, now)) {
                         records.put(r.destination(), r);
                     }
                 } catch (InvalidPacketException e) {
@@ -220,6 +235,9 @@ public final class Relays {
     }
 
     private synchronized void learnt(NodeRecord r) {
+        if (!pins.accept(r, dht.scheduler().now())) {
+            return; // asked again, less and less often: the true one may answer next time
+        }
         records.put(r.destination(), r);
         asked.remove(r.destination());
         changed = true;
@@ -247,6 +265,7 @@ public final class Relays {
         this.records = r.records;
         this.asked = r.asked;
         this.misses = r.misses;
+        this.pins = r.pins;
     }
 
     /**
@@ -281,7 +300,10 @@ public final class Relays {
                     - ASK_AGAIN_MILLIS / 4));
             fs.add(dht.nodeRecordOf(d).thenAccept(o -> o.ifPresent(this::learnt)));
         }
-        return CompletableFuture.allOf(fs.toArray(new CompletableFuture<?>[0])).thenRun(this::save);
+        return CompletableFuture.allOf(fs.toArray(new CompletableFuture<?>[0])).thenRun(() -> {
+            save();
+            pins.save();
+        });
     }
 
     /** Known relays now. */

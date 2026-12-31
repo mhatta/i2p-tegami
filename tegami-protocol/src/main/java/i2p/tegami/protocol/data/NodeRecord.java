@@ -23,6 +23,7 @@ import java.security.SecureRandom;
 
 import i2p.tegami.crypto.Bytes;
 import i2p.tegami.crypto.CompositeSignature;
+import i2p.tegami.crypto.Hashes;
 import i2p.tegami.crypto.Labels;
 import i2p.tegami.crypto.XWing;
 import i2p.tegami.protocol.ByteReader;
@@ -142,7 +143,9 @@ public final class NodeRecord implements DataPacket {
     /**
      * Receiver checks (spec 6.2, MUST): the signature verifies with the
      * destination's Ed25519 key and {@code NSIGPK}, and {@code now} lies in
-     * {@code [FROM, UNTIL)}.
+     * {@code [FROM, UNTIL)}. That {@code NSIGPK} is the node's own rests on the
+     * Ed25519 half alone; whoever uses the record compares
+     * {@link #relaySigningKeyHash} with what is known of the node.
      */
     public void verify(long nowMillis) throws InvalidPacketException {
         if (from >= until) {
@@ -175,6 +178,16 @@ public final class NodeRecord implements DataPacket {
     /** {@code NSIGPK}. */
     public byte[] relaySigningKey() {
         return relaySigningKey.clone();
+    }
+
+    /** {@code NKH = H("tegami/node-key/v1", NSIGPK)}: what a node's ML-DSA key is known by. */
+    public Bytes32 relaySigningKeyHash() {
+        return keyHash(relaySigningKey);
+    }
+
+    /** {@code NKH} of an ML-DSA-65 public key. */
+    public static Bytes32 keyHash(byte[] mldsaPublicKey) {
+        return Bytes32.of(Hashes.h(Labels.NODE_KEY, mldsaPublicKey));
     }
 
     /** {@code PVER}: highest protocol version supported. */

@@ -60,7 +60,7 @@ shows as a failure of the tag.
 | `tegami/succession/v1`, `tegami/cert/v1`, `tegami/cert-part/v1` | certificates ([3.4](03-identities.md#34-replaced-signing-keys)) |
 | `tegami/bundle/v1`, `tegami/kemid/v1` | key bundle ([3.2](03-identities.md#32-key-bundles)) |
 | `tegami/sig/v1` | composite signatures (2.2) |
-| `tegami/node/v1` | node IDs ([4.2](04-nodes.md#42-node-ids-and-records)) |
+| `tegami/node/v1`, `tegami/node-key/v1` | node IDs, and hashes of nodes' ML-DSA keys ([4.2](04-nodes.md#42-node-ids-and-records)) |
 | `tegami/mail/v1`, `tegami/email-key/v1`, `tegami/dv/v1` | Email packets ([5.1](05-data-packets.md#51-email-packets-e)) |
 | `tegami/msg/v1` | hash of a whole message ([5.2](05-data-packets.md#52-fragments-u)) |
 | `tegami/mbx/pub/v1`, `tegami/mbx/pair/v1` | mailboxes ([5.3](05-data-packets.md#53-mailboxes)) |

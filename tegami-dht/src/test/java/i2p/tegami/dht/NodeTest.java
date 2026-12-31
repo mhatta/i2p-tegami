@@ -138,6 +138,10 @@ class NodeTest {
         a.run();
         s.advance(5_000);
         assertEquals(4, a.relays().known(), "right after joining");
+        List<BuiltinNodes.Entry> line = BuiltinNodes.entries(new StringReader(
+                Files.readString(tmp.resolve("o0").resolve("builtin-line.txt"))));
+        assertEquals(others.get(0).destination(), line.get(0).destination());
+        assertEquals(others.get(0).dht().relayService().keys().signingKeyHash(), line.get(0).key());
         // not closed: Android ends a process without a word
 
         Path file = tmp.resolve("a").resolve("relays.dat");

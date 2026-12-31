@@ -29,7 +29,7 @@ many requests at once nearly all peers can be left alone: a lookup that has fewe
 than `ALPHA` others, or in which nobody else answers, MUST ask them all the same. Buckets are refreshed every hour.
 
 A new node sends `A` to the built-in nodes, whose destinations come with the
-program, and then looks up its own ID.
+program, and SHOULD come with their `NKH` ([4.2](04-nodes.md#42-node-ids-and-records)), and then looks up its own ID.
 
 ## 6.2. Storing
 

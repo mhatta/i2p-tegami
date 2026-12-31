@@ -35,6 +35,22 @@ which it returns to anyone who asks (`O`):
 Whoever uses it MUST check that `DEST` is the node asked, both halves of `SIG`,
 and that the current time is in [`FROM`, `UNTIL`).
 
+That is not enough to know that `NSIGPK` is the node's. The record names it itself, and
+the destination vouches for it with Ed25519 only: whoever can forge that can make a record with an `NSIGPK` and
+`NKEMPK` of their own, and both halves of `SIG` are valid. A node's key is therefore known by
+
+    NKH = H("tegami/node-key/v1", NSIGPK)
+
+and whoever uses records
+
+- MUST refuse a record whose `NKH` is not the one that the program's list of built-in nodes gives for `DEST`, if it gives one;
+- MUST otherwise remember the `NKH` that a node was first seen with, SHOULD keep it when the record has expired and
+  over restarts, and MUST refuse records of that node with another. The number of nodes
+  remembered MAY be limited; those not seen for longest go first.
+
+A refused record does not replace one that is still valid. A node keeps `NSIGPK` as long as its destination: one that lost it is no
+longer used as a relay by those who knew it, and has to make a new destination, too.
+
 Relay keys SHOULD be replaced every 30 days, and old ones erased 7 days after
 `UNTIL`.
 

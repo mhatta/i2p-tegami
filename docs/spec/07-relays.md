@@ -3,7 +3,8 @@
 A node can store and fetch through others, so that storage nodes do not see who
 stores or reads, and no single relay sees both who asks and what for.
 
-The path is chosen by the one who asks, from nodes whose record it has checked.
+The path is chosen by the one who asks, from nodes whose record it has checked,
+and whose key is the one they are known by ([4.2](04-nodes.md#42-node-ids-and-records)).
 No relay may occur twice in a path. The reference implementation uses two relays
 each way, and needs to know three. It keeps the records it has, so that it knows
 relays again as soon as it is started, and what it has to do before then waits for up to

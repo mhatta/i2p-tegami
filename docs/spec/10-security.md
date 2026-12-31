@@ -58,9 +58,16 @@ restarted, what it opened, but keeps its key for up to 37 days. Someone who
 recorded an `R` or `K` can then send it once more and see where the next packet
 goes; in the case of `K` two answers are encrypted with one key and nonce.
 
-**Quantum computers.** The contents of mail, and signatures on mail, bundles
-and node records, do not rest on classical cryptography alone. The authentication
-of I2P datagrams and destinations does.
+**Quantum computers, and other ways to break elliptic curves.** The contents of mail, and signatures on mail and
+bundles, do not rest on classical cryptography alone: the address commits to both signing keys. The authentication of I2P
+datagrams and destinations rests on Ed25519 alone. Whoever can forge that can pose as any node, a built-in one, too:
+answer for it, say that there is no mail, and see what it would have been asked. Mail that is left with such a node stays closed.
+
+Node records are in between. Their signature has both halves, but only Ed25519 ties the ML-DSA key to the destination
+([4.2](04-nodes.md#42-node-ids-and-records)). A forger can therefore not become a relay in the place of a node whose key is in the list of
+built-in nodes, or was seen before, and cannot open what is sealed to its true relay key. But they can in the place of a node at first
+sight, and then open the layers meant for it; with all relays of a path they learn who asks for what. A node that others have
+met only in its forged form is refused by them later, when it answers itself. The reference implementation did not compare the keys at all up to 0.6.0.
 
 **Changed addresses.** Nothing tells the recipient that a new address belongs to someone
 they know, not even when an identity moved from an address of version 0x01 to one of
@@ -79,7 +86,8 @@ until the user has made a copy and asks for it to be erased.
 
 A thief of the files also has the node's own keys, which are not encrypted ([A](a-local-storage.md)): its destination, and those it relays
 with. The thief can see when that node is there, take its place, and open what is relayed through it. Replacing the
-signing key of an address does not change them. That takes a new node: without `node.key` and `relay.keys` the program makes new ones.
+signing key of an address does not change them. That takes a new node: without `node.key` and `relay.keys` the program makes new ones. Both have to go: with a new `relay.keys` alone,
+others refuse the node as a relay.
 
 **Telling others of a replaced key** shows the storage nodes as many mails as there are people to tell. The reference
 implementation asks its user whom to tell, and spreads the mails over a day. Whoever is told also gets to know that something happened.

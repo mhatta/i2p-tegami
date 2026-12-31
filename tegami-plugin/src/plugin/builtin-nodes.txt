@@ -1,5 +1,7 @@
 # I2P-Tegami built-in nodes (spec 6.4): one I2P destination per line, in
-# I2P's Base64. The plugin and tegami-node join the DHT through these and
+# I2P's Base64, and after a space, if known, the hash of the node's ML-DSA
+# key (NKH, docs/spec/04-nodes.md, 4.2): the line in the node's
+# builtin-line.txt. The plugin and tegami-node join the DHT through these and
 # through the peers they saved last time (peers.txt). Lines starting with #
 # are comments. A release brings the current list; operators, see
 # docs/milestones/m5.md.

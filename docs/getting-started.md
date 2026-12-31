@@ -389,10 +389,10 @@ be one. The more people run them, the less depends on any one of them.
 You need a machine that stays up, `tegami-node` running for a week or so
 without trouble, and the will to keep it updated while the protocol is young.
 
-1. Back up `node.key`. It decides the node's destination, and a lost one cannot
-   be replaced. **Never send it to anyone.** On Debian it is in
+1. Back up `node.key` and `relay.keys`. They decide the node's destination and the key it is known by, and lost ones cannot
+   be replaced. **Never send them to anyone.** On Debian they are in
    `/var/lib/tegami-node/`.
-2. Send the content of `destination.txt`, from the same directory, in an
+2. Send the content of `builtin-line.txt`, from the same directory, in an
    [issue](https://github.com/mhatta/i2p-tegami/issues), with the name to list
    you under. A pseudonym is fine.
 

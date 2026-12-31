@@ -111,6 +111,10 @@ public final class NodeDaemon implements AutoCloseable {
         return node.destination();
     }
 
+    String builtinLine() {
+        return node.builtinLine();
+    }
+
     int adminPort() {
         return admin == null ? 0 : admin.port();
     }

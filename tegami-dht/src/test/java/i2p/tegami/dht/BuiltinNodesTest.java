@@ -30,6 +30,7 @@ import java.util.Random;
 
 import org.junit.jupiter.api.Test;
 
+import i2p.tegami.protocol.Bytes32;
 import i2p.tegami.protocol.I2PDestination;
 
 /** Spec 6.4: one Base64 destination per line, # for comments. */
@@ -43,6 +44,22 @@ class BuiltinNodesTest {
         String file = "# built-in nodes\n\n" + BuiltinNodes.encode(a) + "\n  " + BuiltinNodes.encode(b) + "  \n"
                 + BuiltinNodes.encode(a) + "\n";
         assertEquals(List.of(a, b), BuiltinNodes.read(new StringReader(file)));
+    }
+
+    @Test
+    void readsTheKeysOfNodes() throws Exception {
+        I2PDestination a = TestPackets.destination(rnd);
+        I2PDestination b = TestPackets.destination(rnd);
+        Bytes32 key = Bytes32.random(TestPackets.R);
+        String withKey = new BuiltinNodes.Entry(a, key).line();
+        String file = BuiltinNodes.encode(a) + "\n" + withKey + "\n" + new BuiltinNodes.Entry(b, null).line() + "\n";
+        assertEquals(List.of(new BuiltinNodes.Entry(a, key), new BuiltinNodes.Entry(b, null)),
+                BuiltinNodes.entries(new StringReader(file)));
+        assertEquals(List.of(a, b), BuiltinNodes.read(new StringReader(file)));
+        for (String bad : List.of(withKey.substring(0, withKey.length() - 2), withKey + " x",
+                withKey + "\n" + new BuiltinNodes.Entry(a, Bytes32.random(TestPackets.R)).line())) {
+            assertThrows(IOException.class, () -> BuiltinNodes.read(new StringReader(bad)));
+        }
     }
 
     @Test

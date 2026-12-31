@@ -32,6 +32,7 @@ import java.util.List;
 import i2p.tegami.crypto.Bytes;
 import i2p.tegami.crypto.CompositeSignature;
 import i2p.tegami.crypto.XWing;
+import i2p.tegami.protocol.Bytes32;
 import i2p.tegami.protocol.I2PDestination;
 import i2p.tegami.protocol.Protocol;
 import i2p.tegami.protocol.data.NodeRecord;
@@ -105,6 +106,11 @@ public final class RelayKeys {
         RelayKeys k = new RelayKeys(file, destination, destinationSeed, ml, random);
         k.save();
         return k;
+    }
+
+    /** {@code NKH} of this node, by which others know it: the same as long as the file is. */
+    public Bytes32 signingKeyHash() {
+        return NodeRecord.keyHash(CompositeSignature.PrivateKey.fromSeeds(destinationSeed, mldsaSeed).publicKey().mldsa());
     }
 
     /** This node's record, signed, valid now; makes a new relay key when the current one is near its end. */

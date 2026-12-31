@@ -22,7 +22,6 @@ package i2p.tegami.daemon;
 import java.nio.file.Path;
 import java.util.concurrent.CountDownLatch;
 
-import i2p.tegami.dht.BuiltinNodes;
 
 /**
  * {@code tegami-node [--config FILE]}: runs a headless node until stopped.
@@ -53,8 +52,8 @@ public final class NodeMain {
         }
         NodeDaemon node = NodeDaemon.start(config);
         System.out.println("tegami-node " + NodeDaemon.VERSION + " running as " + node.destination().b32());
-        System.out.println("destination for a built-in nodes list:");
-        System.out.println(BuiltinNodes.encode(node.destination()));
+        System.out.println("line for a built-in nodes list:");
+        System.out.println(node.builtinLine());
         CountDownLatch stop = new CountDownLatch(1);
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             node.close();

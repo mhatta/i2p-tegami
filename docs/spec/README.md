@@ -30,6 +30,7 @@ Appendices, which do not concern interoperation:
 
 | Date | Release | Change |
 |---|---|---|
+| 2026-12-31 | next | Nothing on the wire changed. The ML-DSA key of a node is compared with the one it is known by, `NKH` (4.2); before, its record rested on Ed25519 alone, other than section 10 said. |
 | 2026-12-31 | 0.6.0 | Nothing on the wire changed. Signing keys are replaced now, and addresses recovered from the copy of the reserve key (3.4); what becomes of private mailboxes then (8.4), and how long the certificate goes along (8.2). Lookups along separate paths (6.1), and storing in the region of a crowded key (6.8). Signed mail need not offer a private mailbox (8.4). There was no 0.5.4. |
 | 2026-12-30 | 0.5.3 | Signing keys that were replaced can be read: certificates (3.4, 5.7), key bundles of VER 0x03 (3.2), REPLACED and CERTIFICATE in mail (5.2, 8.2, 8.3), storing and fetching them (6.4, 6.5). No program makes them yet; those up to 0.5.2 refuse them. The copy of a reserve key (3.5). How often to read a mailbox while a long mail arrives (8.3). |
 | 2026-12-29 | 0.5.2 | Nothing on the wire changed. A sender who stops sending a mail must not delete the fragments that are stored (8.2). |

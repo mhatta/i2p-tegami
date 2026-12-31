@@ -69,6 +69,7 @@ public final class Labels {
 
     // 6, 8.3, 9.3 Nodes and relays
     public static final String NODE = "tegami/node/v1";
+    public static final String NODE_KEY = "tegami/node-key/v1";
     public static final String RELAY = "tegami/relay/v1";
     public static final String RET = "tegami/ret/v1";
     public static final String RET_LAYER = "tegami/ret-layer/v1";

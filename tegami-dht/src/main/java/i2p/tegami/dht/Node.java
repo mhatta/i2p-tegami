@@ -28,13 +28,16 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.security.SecureRandom;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
+import i2p.tegami.protocol.Bytes32;
 import i2p.tegami.protocol.I2PDestination;
 import i2p.tegami.protocol.ProtocolParams;
 import i2p.tegami.transport.Messenger;
@@ -53,6 +56,8 @@ import i2p.tegami.transport.Transport;
  * dataDir/peers.txt         peers seen, to rejoin after a restart
  * dataDir/relay.keys        the keys it relays with
  * dataDir/relays.dat        node records of other relays ({@link Relays})
+ * dataDir/relay-pins.dat    the keys these are known by ({@link NodeKeyPins})
+ * dataDir/builtin-line.txt  this node's line for a list of built-in nodes
  * </pre>
  *
  * On start the node joins through the built-in nodes and the peers it saved
@@ -75,6 +80,7 @@ public final class Node implements AutoCloseable {
     private final Messenger messenger;
     private final DhtNode dht;
     private final Relays relays;
+    private final String builtinLine;
     private final Scheduler.Cancellable[] saver = new Scheduler.Cancellable[1];
     private final Scheduler.Cancellable[] rejoiner = new Scheduler.Cancellable[1];
     private final Scheduler.Cancellable[] stats = new Scheduler.Cancellable[1];
@@ -111,11 +117,16 @@ public final class Node implements AutoCloseable {
         // every node relays for others (M7): the more relays, the less any one of them sees
         byte[] seed = relaying ? transport.signingSeed() : null;
         if (seed != null) {
-            dht.enableRelaying(RelayKeys.load(dataDir.resolve("relay.keys"), transport.localDestination(),
-                    seed, new SecureRandom()));
+            RelayKeys keys = RelayKeys.load(dataDir.resolve("relay.keys"), transport.localDestination(),
+                    seed, new SecureRandom());
+            dht.enableRelaying(keys);
+            this.builtinLine = new BuiltinNodes.Entry(transport.localDestination(), keys.signingKeyHash()).line();
+        } else {
+            this.builtinLine = new BuiltinNodes.Entry(transport.localDestination(), null).line();
         }
         this.relays = new Relays(dht, Relays.Settings.DEFAULT, new SecureRandom(),
-                dataDir.resolve("relays.dat"));
+                dataDir.resolve("relays.dat"), dataDir.resolve("relay-pins.dat"));
+        Files.write(dataDir.resolve("builtin-line.txt"), (builtinLine + "\n").getBytes(StandardCharsets.US_ASCII));
     }
 
     /**
@@ -171,7 +182,11 @@ public final class Node implements AutoCloseable {
     }
 
     private void join() throws IOException {
-        dht.setAnchors(builtins());
+        List<BuiltinNodes.Entry> known = builtins();
+        Map<Bytes32, Bytes32> keys = new HashMap<>();
+        known.stream().filter(b -> b.key() != null).forEach(b -> keys.put(b.destination().nodeId(), b.key()));
+        relays.setKnownKeys(keys);
+        dht.setAnchors(destinations(known));
         List<I2PDestination> seeds = seeds();
         LOG.log(Level.INFO, "joining through " + seeds.size() + " known nodes");
         dht.bootstrap(seeds).whenComplete((n, e) -> {
@@ -198,19 +213,25 @@ public final class Node implements AutoCloseable {
         });
     }
 
-    private List<I2PDestination> builtins() throws IOException {
+    private static List<I2PDestination> destinations(List<BuiltinNodes.Entry> known) {
+        List<I2PDestination> out = new ArrayList<>();
+        known.forEach(b -> out.add(b.destination()));
+        return out;
+    }
+
+    private List<BuiltinNodes.Entry> builtins() throws IOException {
         if (!Files.exists(builtinNodes)) {
             LOG.log(Level.WARNING, "no built-in nodes file at " + builtinNodes);
             return List.of();
         }
         try (Reader r = Files.newBufferedReader(builtinNodes, StandardCharsets.US_ASCII)) {
-            return List.copyOf(BuiltinNodes.read(r));
+            return BuiltinNodes.entries(r);
         }
     }
 
     /** The built-in nodes, the peers saved last time and the relays known then, without this node. */
     public List<I2PDestination> seeds() throws IOException {
-        Set<I2PDestination> out = new LinkedHashSet<>(builtins());
+        Set<I2PDestination> out = new LinkedHashSet<>(destinations(builtins()));
         Path peers = dataDir.resolve("peers.txt");
         if (Files.exists(peers)) {
             try {
@@ -281,6 +302,11 @@ public final class Node implements AutoCloseable {
 
     public Messenger messenger() {
         return messenger;
+    }
+
+    /** This node's line for a list of built-in nodes: its destination, and what its ML-DSA key is known by. */
+    public String builtinLine() {
+        return builtinLine;
     }
 
     public I2PDestination destination() {
