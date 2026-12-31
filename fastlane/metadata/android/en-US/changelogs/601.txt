@@ -1,0 +1,5 @@
+- Works on Android 11 and before again: since 0.5.0 the app ended when it showed the inbox or read a backup, and in 0.6.0 when it made an address
+- After a restart it looks for mail again when you open it, and no longer says that it goes without relays
+- Tells of long mail that arrives after the hourly check
+- A screen no longer stays at "One moment…"
+- After replacing a key you can still tell others later
