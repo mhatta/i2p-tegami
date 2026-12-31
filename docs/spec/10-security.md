@@ -31,7 +31,9 @@ all of them, which says so at once. The key bundles of all of them are stored ag
 
 Up to 0.5.3 no watching was needed: the reference implementation made the next encryption key of all addresses at the same
 moment, and their bundles then had the same `FROM` to the millisecond ([3.3](03-identities.md#33-rotation)). It came to that when a store was
-restored from a backup; the regular renewal would have begun in January 2027. Whoever kept such bundles can still tell. If
+restored from a backup; the regular renewal would have begun in January 2027. Whoever kept such bundles can still tell.
+After a restore the new keys now come 20 to 60 minutes apart ([A](a-local-storage.md)). That is no proof any more, but still a hint: few addresses
+renew their keys long before they have to, and these do so within hours of each other. If
 the signing keys of several addresses are replaced one after the other, their certificates say so with `SINCE`.
 
 **Sizes and times.** All Email packets have one size, but the number of entries

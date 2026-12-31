@@ -103,6 +103,10 @@ passwords for mail programs, which open only the store they were made for.
 
 Whoever restores a store MUST give each identity a new encryption key, with a FROM later than any it has, and publish
 its bundle: the bundle on the network may be of a key made after the backup. Without that, mail would be encrypted
-to a lost key until that bundle expires. Two copies of one store MUST NOT use the network at the same time, since
+to a lost key until that bundle expires. FROM SHOULD be the time at which the key is made, since the lost one may be only minutes old. And
+since everybody can read it, several identities MUST NOT get their keys at the same time: the reference
+implementation renews one at once, and the others one after the other, 20 to 60 minutes apart.
+
+Two copies of one store MUST NOT use the network at the same time, since
 each deletes mail that the other has not seen. If MOVED is 0, copies of mail that were waiting to be sent are not sent
 again, because the other store has probably sent them.

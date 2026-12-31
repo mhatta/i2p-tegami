@@ -300,7 +300,7 @@ class SuccessionMailTest {
 
         // Bob goes back to a backup: he has a new key, and may know nothing of it
         net.run(1000);
-        bob.renewKeys();
+        bob.renewKey(b);
         net.await(bob.publishBundle(b));
         net.run(86_400_001L);
         net.await(alice.send(a, b.address(), mail("with it, the next day"), true));
@@ -395,7 +395,7 @@ class SuccessionMailTest {
         KeyBundle lost = a.bundle(MailNet.R);
         alice.close();
         net.run(60_000);
-        r.renewFrom(lost.from() - 1000, net.config, MailNet.R); // what renewKeys() can come to
+        r.renewFrom(lost.from() - 1000, net.config, MailNet.R); // as if the clock of the one that is lost had been ahead
         net.await(restored.publishBundle(r));
         net.run(600_000);
         assertTrue(r.newestKey().from() > lost.from());

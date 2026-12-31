@@ -47,7 +47,7 @@ import i2p.tegami.crypto.DecryptionException;
  * settings      keepSentContent, autoLockMinutes, relays, delayDeletions, confirmDelivery,
  *               newAddressesSeen, blocked (addresses whose mail is dropped),
  *               noAnonymous (own addresses that take no anonymous mail),
- *               movedAway, renewKeys (see TegamiClient.backup and restore)
+ *               movedAway, renewKeys, renewLater (see TegamiClient.backup and restore)
  * </pre>
  */
 final class Folders {

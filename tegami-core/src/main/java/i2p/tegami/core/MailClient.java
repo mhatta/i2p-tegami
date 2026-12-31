@@ -506,15 +506,16 @@ public final class MailClient implements AutoCloseable {
     }
 
     /**
-     * Gives every identity a new encryption key, whose bundle is published by
-     * the next {@link #maintain}: to be called once after the store was
+     * Gives {@code id} a new encryption key, whose bundle is published by the
+     * next {@link #maintain}, or {@link #publishBundle}: once after the store was
      * restored from a backup, or left alone while another copy of it was in
-     * use. The keys that senders have now may be known to that one only.
+     * use. The key that senders have now may be known to that one only.
+     *
+     * <p>Its {@code FROM} is now, and everybody can read it. So this is not to be
+     * done for several identities at the same time.
      */
-    public synchronized void renewKeys() {
-        for (MailState.Account a : state.accounts) {
-            a.identity.renew(config, scheduler.now(), random);
-        }
+    public synchronized void renewKey(Identity id) {
+        account(id).identity.renew(config, scheduler.now(), random);
         save();
     }
 

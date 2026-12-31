@@ -202,11 +202,43 @@ class BackupTest {
         assertTrue(subjects(c, bob).contains("after"), subjects(c, bob).toString());
     }
 
+    /** The new keys of a store that comes back must not show which addresses belong together: their bundles are public. */
+    @Test
+    void addressesOfARestoredStoreGetTheirKeysOneAfterTheOther() throws Exception {
+        String carol = b.createIdentity("Carol").address().toString();
+        String dave = b.createIdentity("Dave").address().toString();
+        published(b, dave);
+        byte[] file = backup(b, true);
+        TegamiClient c = client("c", null);
+        long start = s.now();
+        c.restore(PW, in(file));
+        assertEquals(1, renewed(c, start).size(), "one at once");
+        c.lock(); // until both of the others are due
+        s.advance(86_400_000L);
+        c.unlock(PW);
+        assertEquals(2, renewed(c, start).size(), "still one at a time");
+        assertTrue(s.runUntil(() -> renewed(c, start).size() == 3, TegamiClient.RENEW_APART_MOST_MS));
+        List<Long> from = renewed(c, start);
+        assertTrue(from.get(1) - from.get(0) >= TegamiClient.RENEW_APART_LEAST_MS, "" + from);
+        assertTrue(from.get(2) - from.get(1) >= TegamiClient.RENEW_APART_LEAST_MS, "" + from);
+        for (String x : List.of(bob, carol, dave)) {
+            published(c, x);
+        }
+        s.advance(5 * TegamiClient.RENEW_APART_MOST_MS);
+        assertEquals(from, renewed(c, start), "once each");
+    }
+
+    /** When the new keys were made, in order. */
+    private static List<Long> renewed(TegamiClient c, long since) {
+        return c.identities().stream().map(i -> i.newestKey().from()).filter(t -> t >= since).sorted().toList();
+    }
+
     @Test
     void waitingCopiesGoOutOnceOnly() throws Exception {
         Recipients to = new Recipients(List.of(bob), List.of(), List.of(alice));
         String[] last = {null};
         do { // the blind copy is due after a minute at the earliest; if the first one had to be sent again, that may be too soon
+            assertTrue(s.runUntil(() -> !a.sending(), 7_200_000)); // nor may an earlier one still be on its way below
             last[0] = a.send(alice, to, "x", "x", List.of(), true, null);
             assertTrue(s.runUntil(() -> state(a, last[0], 0) == SentMail.State.SENT, 7_200_000));
         } while (a.sent(last[0]).recipients().get(1).state() != SentMail.State.WAITING);

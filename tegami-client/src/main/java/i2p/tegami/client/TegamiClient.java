@@ -124,6 +124,11 @@ public final class TegamiClient implements AutoCloseable {
     private static final String MOVED_AWAY = "movedAway";
     /** The store was restored, and its identities need new encryption keys before anything else. */
     private static final String RENEW_KEYS = "renewKeys";
+    /** Those that still wait for theirs: address → when. */
+    private static final String RENEW_LATER = "renewLater";
+    /** So far apart the addresses of a restored store get their new keys: the bundles say when, and everybody can read them. */
+    static final long RENEW_APART_LEAST_MS = 20 * 60_000L;
+    static final long RENEW_APART_MOST_MS = 60 * 60_000L;
     private static final Pattern MESSAGE_ID = Pattern.compile("<[!-;=?-~]{1,200}>");
     static final long RETRY_START_MS = 60_000;
     /** How often to look for peers before the upkeep starts. */
@@ -607,8 +612,10 @@ public final class TegamiClient implements AutoCloseable {
             mail.setUnwanted(this::unwanted);
             readUnwanted();
             if (Boolean.TRUE.equals(folders.setting(RENEW_KEYS, false))) {
-                mail.renewKeys();
+                renewAll();
                 folders.setSetting(RENEW_KEYS, false);
+            } else {
+                renewWaiting();
             }
             movedAway = Boolean.TRUE.equals(folders.setting(MOVED_AWAY, false));
             startUpkeep();
@@ -616,6 +623,65 @@ public final class TegamiClient implements AutoCloseable {
             LOG.log(Level.SEVERE, "cannot start the mail client", e);
             mail = null;
         }
+    }
+
+    /**
+     * Sees to it that every address gets a new encryption key, one now and the
+     * others later on. Until then mail to those may be sealed to a key that is
+     * lost; but made together, the keys would show that the addresses
+     * belong to one person. Called under this object's lock.
+     */
+    private void renewAll() throws IOException {
+        Map<String, Object> waiting = new LinkedHashMap<>();
+        mail.identities().forEach(id -> waiting.put(id.address().toString(), 0L));
+        folders.setSetting(RENEW_LATER, waiting);
+        renewWaiting();
+    }
+
+    /**
+     * Renews the key of one of those that are due, whichever, and gives the
+     * others that are due new times. Called under this object's lock.
+     */
+    private void renewWaiting() throws IOException {
+        if (!(folders.setting(RENEW_LATER, null) instanceof Map<?, ?> kept) || kept.isEmpty()
+                || Boolean.TRUE.equals(folders.setting(MOVED_AWAY, false))) {
+            return;
+        }
+        long now = scheduler.now();
+        List<Identity> due = new ArrayList<>();
+        Map<String, Object> waiting = new LinkedHashMap<>();
+        for (Identity id : mail.identities()) { // one that was deleted meanwhile is forgotten
+            Object when = kept.get(id.address().toString());
+            if (when instanceof Number n && n.longValue() > now) {
+                waiting.put(id.address().toString(), n.longValue());
+            } else if (when != null) {
+                due.add(id);
+            }
+        }
+        java.util.Collections.shuffle(due, random);
+        long time = now;
+        for (Identity id : due.subList(Math.min(1, due.size()), due.size())) {
+            time += random.nextLong(RENEW_APART_LEAST_MS, RENEW_APART_MOST_MS);
+            waiting.put(id.address().toString(), time);
+        }
+        if (!due.isEmpty()) {
+            mail.renewKey(due.get(0));
+            publish(mail, due.get(0));
+        }
+        folders.setSetting(RENEW_LATER, waiting);
+        MailClient m = mail;
+        waiting.values().stream().mapToLong(v -> ((Number) v).longValue()).min().ifPresent(next ->
+                scheduler.schedule(next - now, () -> {
+                    synchronized (this) {
+                        if (!closed && mail == m) {
+                            try {
+                                renewWaiting();
+                            } catch (IOException e) {
+                                LOG.log(Level.WARNING, "cannot renew a key; trying again when the store is opened", e);
+                            }
+                        }
+                    }
+                }));
     }
 
     /**
@@ -890,9 +956,9 @@ public final class TegamiClient implements AutoCloseable {
     public synchronized void useHereAgain() throws IOException {
         openStore();
         if (movedAway && mail != null) {
-            mail.renewKeys(); // the bundles that are published may be of keys that only the other copy has
             folders.setSetting(MOVED_AWAY, false);
             movedAway = false;
+            renewAll(); // the bundles that are published may be of keys that only the other copy has
             startUpkeep();
         }
     }
@@ -902,7 +968,7 @@ public final class TegamiClient implements AutoCloseable {
      * backup. There must be no store yet; if this throws, there is none.
      *
      * <p>Every identity gets a new encryption key, since what was published last
-     * may be of a key that was made after the backup. Mail that was
+     * may be of a key that was made after the backup; not all at once, see {@link #renewAll}. Mail that was
      * waiting to be sent goes out if the store was moved here; otherwise it
      * has probably gone out from there, and is shown as interrupted.
      *

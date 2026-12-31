@@ -97,6 +97,7 @@ From then on nobody can open that mail, whatever keys leak later.
 The owner stores the bundle again every 24 hours and after each rotation. When a store comes back from a backup, the network may
 have a bundle for a key that was made later and is lost. Its `FROM` can be larger, and storage nodes answer status 7 to both. So
 the owner SHOULD look at what is there, and make another key with a larger `FROM` if it is for one that is not at hand.
+More on that is in [A](a-local-storage.md).
 
 To ask for more or less work (`POW`), the owner makes a new encryption key, too:
 storage nodes and senders keep the bundle with the larger `FROM`, so one that differs

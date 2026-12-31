@@ -141,8 +141,6 @@ public final class Identity {
 
     /** The first key of an address says that it is valid since some time within this before it was made. */
     static final long MADE_SPREAD_MILLIS = 86_400_000L;
-    /** The same for a key that is made for all addresses at once ({@link #renew(MailConfig, long, SecureRandom)}). */
-    static final long RENEW_SPREAD_MILLIS = 3_600_000L;
 
     /**
      * When the key after {@code k} is due: {@code rotateBefore} before the end
@@ -332,10 +330,10 @@ public final class Identity {
      * Makes a new encryption key, to be published at once. For a store that
      * comes from a backup: the published bundle may be of a key that was made
      * after it and is lost, and nodes give up a bundle only for one with a later
-     * {@code FROM}. All addresses of a store get one then, so it is not that of now.
+     * {@code FROM}. So it is that of now, and nothing earlier: the lost key may be a few minutes old.
      */
     void renew(MailConfig config, long now, SecureRandom random) {
-        renewFrom(now - random.nextLong(RENEW_SPREAD_MILLIS), config, random);
+        renewFrom(now, config, random);
     }
 
     /** Makes a new encryption key valid from {@code from}, or from just after the newest one if that is later. */

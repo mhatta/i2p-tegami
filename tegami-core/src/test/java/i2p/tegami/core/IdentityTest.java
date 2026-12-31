@@ -76,14 +76,13 @@ class IdentityTest {
         }
         assertTrue(gaps.size() > 5 && !gaps.contains(0L), "" + gaps);
 
-        // away for months, and from a backup
+        // away for months
         assertTrue(a.rotate(c, T0 + 400 * DAY, R) & b.rotate(c, T0 + 400 * DAY, R));
         assertTrue(Math.abs(a.newestKey().from() - b.newestKey().from()) > 1000);
         assertTrue(a.newestKey().until() > T0 + 428 * DAY);
+        // from a backup: later than any key that is lost
         a.renew(c, T0 + 401 * DAY, R);
-        b.renew(c, T0 + 401 * DAY, R);
-        assertTrue(Math.abs(a.newestKey().from() - b.newestKey().from()) > 1000);
-        assertTrue(a.newestKey().from() <= T0 + 401 * DAY);
+        assertEquals(T0 + 401 * DAY, a.newestKey().from());
     }
 
     @Test
