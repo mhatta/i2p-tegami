@@ -87,11 +87,16 @@ time. The reference implementation refuses more than 20 bits.
 ## 3.3. Rotation
 
 An encryption key SHOULD be valid for 30 days, and its successor be made and
-published at least 7 days before it ends. The secret key MUST be erased
+published at least 7 days before it ends. Everybody can read `FROM` and `UNTIL`, and a program that
+makes new keys for all its addresses at the same moment would show whose they are. So the time for the next key MUST be chosen at random for
+each address, and `FROM` MUST be that time, not the one at which the program came to it. The reference implementation takes 7 to
+10.5 days before `UNTIL`. The first key of an address is valid since a random time in the day before it was made. The secret key MUST be erased
 `RETENTION` (100 days) after `UNTIL`: no mail for it can still be in the DHT.
 From then on nobody can open that mail, whatever keys leak later.
 
-The owner stores the bundle again every 24 hours and after each rotation.
+The owner stores the bundle again every 24 hours and after each rotation. When a store comes back from a backup, the network may
+have a bundle for a key that was made later and is lost. Its `FROM` can be larger, and storage nodes answer status 7 to both. So
+the owner SHOULD look at what is there, and make another key with a larger `FROM` if it is for one that is not at hand.
 
 To ask for more or less work (`POW`), the owner makes a new encryption key, too:
 storage nodes and senders keep the bundle with the larger `FROM`, so one that differs

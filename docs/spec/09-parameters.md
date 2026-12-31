@@ -42,7 +42,7 @@ Choices of the reference implementation:
 | `BETTER_TIME` | 1 | days that a second TIME must be later to count |
 | `REQUEST_TIMEOUT` | 30 | seconds |
 | `KEM_LIFETIME` | 30 | days that an encryption key is valid |
-| `KEM_ROTATE_BEFORE` | 7 | days before the end that the next is made |
+| `KEM_ROTATE_BEFORE` | 7 | days before the end that the next is made at the latest; half as many more at random |
 | `BUNDLE_REPUBLISH` | 24 | hours |
 | `PAIR_VALID` | 90 | days that a private mailbox is written to |
 | `PAIR_REST` | 3 | days that one given up is read after the first mail in the new one |

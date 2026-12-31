@@ -384,6 +384,40 @@ class SuccessionMailTest {
         assertTrue(phone.replacedElsewhere(again));
     }
 
+    /** The way back to a backup: the bundle in the network may be for a key that was made later, and is lost. */
+    @Test
+    void aKeyThatIsLostDoesNotStandInTheWay() throws Exception {
+        MailClient restored = thief(); // a copy from before what follows
+        Identity r = restored.identities().get(0);
+        net.run(60_000);
+        alice.changePow(a, 13);
+        net.await(alice.publishBundle(a));
+        KeyBundle lost = a.bundle(MailNet.R);
+        alice.close();
+        net.run(60_000);
+        r.renewFrom(lost.from() - 1000, net.config, MailNet.R); // what renewKeys() can come to
+        net.await(restored.publishBundle(r));
+        net.run(600_000);
+        assertTrue(r.newestKey().from() > lost.from());
+        assertTrue(r.published() > 0);
+        net.await(bob.send(b, a.address(), mail("can you read this"), true));
+        assertTrue(net.await(restored.poll(r)).stream().anyMatch(m -> m.text().endsWith("can you read this")));
+    }
+
+    /** An address that was deleted here, and got back, is not said to be replaced elsewhere. */
+    @Test
+    void nothingIsLeftOfADeletedAddress() throws Exception {
+        ReserveCopy copy = alice.reserveCopy(a);
+        net.run(1000);
+        MailClient phone = net.client(tmp.resolve("phone"), 4);
+        net.await(phone.publishBundle(phone.recoverIdentity("Alice", copy)));
+        net.failure(alice.publishBundle(a));
+        assertTrue(alice.replacedElsewhere(a));
+        alice.deleteIdentity(a);
+        net.run(1000);
+        assertFalse(alice.replacedElsewhere(alice.recoverIdentity("Alice", copy)));
+    }
+
     /** One who was given a mailbox by many certificates in a row does not make us read ever more. */
     @Test
     void retiredMailboxesAreFew() throws Exception {

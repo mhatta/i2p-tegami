@@ -28,8 +28,8 @@ import i2p.tegami.protocol.Protocol;
  * pending there are proposals for M5.
  *
  * @param kemLifetime validity of an encryption key (spec 4.1: 30 days, pending)
- * @param rotateBefore a new encryption key is made this long before the
- *        current one expires (spec 4.3: 7 days, pending)
+ * @param rotateBefore a new encryption key is made at least this long before the
+ *        current one expires, and up to half as long again (spec 3.3: 7 days)
  * @param pairValid how long a private mailbox is used after its secret was
  *        last received (spec 9.1: 90 days, pending)
  * @param bundleRepublish key bundle republication period (spec 9.7: 24 hours, pending)

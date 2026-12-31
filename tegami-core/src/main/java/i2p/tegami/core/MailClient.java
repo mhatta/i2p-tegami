@@ -225,6 +225,7 @@ public final class MailClient implements AutoCloseable {
     public synchronized void deleteIdentity(Identity id) throws IOException {
         MailState.Account a = account(id);
         state.accounts.remove(a);
+        elsewhere.remove(id.address());
         save();
         String owner = owner(id);
         for (String dir : List.of("mail", "pending")) {
@@ -392,10 +393,31 @@ public final class MailClient implements AutoCloseable {
         return other != null ? other : i.succession();
     }
 
-    /** Looks for a later certificate; see {@link #replacedElsewhere}. */
-    private void lookElsewhere(Identity id) {
+    /**
+     * Looks at what is there for the address of {@code id}: perhaps a later
+     * certificate, see {@link #replacedElsewhere}.
+     *
+     * @param first whether the key of now was not published yet: then a bundle
+     *     for a key that is lost, made after the backup that this store comes from, may
+     *     stand in its way, and another key is made. Later on that is left alone, or
+     *     two devices with the same store would go on for ever
+     */
+    private void lookElsewhere(Identity id, boolean first) {
         Bytes32 bkey = KeyBundle.bkey(id.address().hash());
         dht.retrieveBundle(bkey).thenCompose(o -> {
+            if (first && o.isPresent()) {
+                boolean again;
+                synchronized (this) {
+                    again = state.account(id.address()) != null && id.isHiddenBy(o.get());
+                    if (again) {
+                        id.renewFrom(o.get().from() + 1, config, random);
+                        save();
+                    }
+                }
+                if (again) {
+                    publishAgain(id);
+                }
+            }
             Succession mine = id.succession();
             return !o.isPresent() || !o.get().isReplaced() || mine != null && mine.hash().equals(o.get().succession())
                     ? CompletableFuture.completedFuture(Optional.<Succession>empty())
@@ -414,6 +436,13 @@ public final class MailClient implements AutoCloseable {
                 }
             }
         })).exceptionally(e -> null); // the next publication looks again
+    }
+
+    private void publishAgain(Identity id) {
+        publishBundle(id).exceptionally(e -> {
+            LOG.log(Level.WARNING, "could not publish a key bundle", e);
+            return null; // the next maintenance does
+        });
     }
 
     /** The certificate that a signed mail of {@code from} has to bring along to {@code c}, or {@code null}. */
@@ -447,7 +476,7 @@ public final class MailClient implements AutoCloseable {
             b = id.bundle(random);
             s = id.succession();
         }
-        lookElsewhere(id);
+        lookElsewhere(id, id.published() == 0);
         return publishSuccession(s).thenCompose(x -> storeWithRetry(b.withWork(config.powFloor() == 0 ? 0 : Protocol.BUNDLE_POW), 0, () -> { }, () -> { },
                 new Sending())).thenRun(() -> {
             synchronized (this) {
@@ -626,15 +655,10 @@ public final class MailClient implements AutoCloseable {
         boolean p = priv;
         List<Bytes32[]> sent = new ArrayList<>();
         return bundleFor(from, to).thenCompose(bundle -> {
-            if (p) {
-                synchronized (this) {
-                    Contact c = closed ? null : account(from).contacts.get(to);
-                    if (c != null && !java.util.Objects.equals(replaced, c.successor)) {
-                        // their key was replaced: whoever has the one before may read that private mailbox, and
-                        // if all they had left was the copy of the reserve key, they do not read it themselves
-                        return send(from, to, message, signed, sending);
-                    }
-                }
+            if (p && replacedSince(from, to, replaced)) {
+                // whoever has the key before may read that private mailbox, and if all they had left was the copy
+                // of the reserve key, they do not read it themselves
+                return send(from, to, message, signed, sending);
             }
             int pow = p ? config.powFloor() : Math.max(bundle.pow(), config.powFloor());
             if (pow > Math.max(MAX_POW, config.powFloor())) {
@@ -687,6 +711,11 @@ public final class MailClient implements AutoCloseable {
                 return new SendResult(msid, n, p, keys, dvs);
             });
         });
+    }
+
+    private synchronized boolean replacedSince(Identity from, Address to, Contact.Successor before) {
+        Contact c = closed ? null : account(from).contacts.get(to);
+        return c != null && !java.util.Objects.equals(before, c.successor);
     }
 
     /** @param later run when a try fails, and the next one is a while away: another fragment can go meanwhile */

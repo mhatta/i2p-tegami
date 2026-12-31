@@ -28,6 +28,8 @@ import java.util.List;
 import i2p.tegami.crypto.Address;
 import i2p.tegami.crypto.CompositeSignature;
 import i2p.tegami.crypto.DecryptionException;
+import i2p.tegami.crypto.Hashes;
+import i2p.tegami.crypto.Labels;
 import i2p.tegami.crypto.ReserveCopy;
 import i2p.tegami.crypto.ReserveKey;
 import i2p.tegami.crypto.XWing;
@@ -45,8 +47,11 @@ import i2p.tegami.protocol.data.Succession;
  * A mail identity (spec 4.1): the long-term signing key and the reserve key,
  * which give the address, and the encryption keys, which are rotated.
  *
- * <p>Rotation (spec 4.1, 4.3): a new X-Wing key is made when the newest one
- * expires within {@code rotateBefore}; it is valid for {@code kemLifetime}.
+ * <p>Rotation (spec 3.3): a new X-Wing key is made some time before the newest one
+ * expires, at least {@code rotateBefore}; it is valid for {@code kemLifetime}.
+ * The time is another for each key, and stands in the bundle as {@code FROM}
+ * whenever the program gets to it: everybody can read the bundles, and two
+ * addresses whose keys were made at the same moment belong to the same person.
  * Old secret keys are kept until {@code UNTIL + RETENTION}, so mail sealed
  * with them can still be opened, and then erased. The bundle published is
  * always the one for the newest key; the DHT keeps only the bundle with the
@@ -129,8 +134,30 @@ public final class Identity {
     public static Identity create(String name, int pow, MailConfig config, long now, SecureRandom random) {
         Identity id = new Identity(name, CompositeSignature.generate(random), ReserveKey.generate(random), null,
                 pow, List.of(), 0);
-        id.keys.add(newKey(config, now, random));
+        // not when it was made: two made one after the other would show that they belong together
+        id.keys.add(newKey(config, now - random.nextLong(MADE_SPREAD_MILLIS), random));
         return id;
+    }
+
+    /** The first key of an address says that it is valid since some time within this before it was made. */
+    static final long MADE_SPREAD_MILLIS = 86_400_000L;
+    /** The same for a key that is made for all addresses at once ({@link #renew(MailConfig, long, SecureRandom)}). */
+    static final long RENEW_SPREAD_MILLIS = 3_600_000L;
+
+    /**
+     * When the key after {@code k} is due: {@code rotateBefore} before the end
+     * of {@code k} and up to half as long again, by chance. The chance comes
+     * from the key itself, so that nothing has to be kept.
+     */
+    static long nextDue(KemKey k, MailConfig config) {
+        long most = config.rotateBefore().toMillis() / 2;
+        byte[] seed = k.seed();
+        try {
+            long chance = java.nio.ByteBuffer.wrap(Hashes.h(Labels.ROTATE, seed)).getLong();
+            return k.until() - config.rotateBefore().toMillis() - Long.remainderUnsigned(chance, most + 1);
+        } finally {
+            Arrays.fill(seed, (byte) 0);
+        }
     }
 
     private static KemKey newKey(MailConfig config, long now, SecureRandom random) {
@@ -266,7 +293,7 @@ public final class Identity {
         succession = k.certificate();
         signingKey.destroy();
         signingKey = k.key();
-        renew(config, Math.max(now, succession.since()), random);
+        renewFrom(Math.max(now, succession.since()), config, random);
     }
 
     /** Whether {@code k} was made with the signing key of now, or later: who seals to it has seen the certificate. */
@@ -305,11 +332,26 @@ public final class Identity {
      * Makes a new encryption key, to be published at once. For a store that
      * comes from a backup: the published bundle may be of a key that was made
      * after it and is lost, and nodes give up a bundle only for one with a later
-     * {@code FROM}.
+     * {@code FROM}. All addresses of a store get one then, so it is not that of now.
      */
     void renew(MailConfig config, long now, SecureRandom random) {
-        keys.add(newKey(config, Math.max(now, newestKey().from() + 1), random));
+        renewFrom(now - random.nextLong(RENEW_SPREAD_MILLIS), config, random);
+    }
+
+    /** Makes a new encryption key valid from {@code from}, or from just after the newest one if that is later. */
+    void renewFrom(long from, MailConfig config, SecureRandom random) {
+        keys.add(newKey(config, Math.max(from, newestKey().from() + 1), random));
         published = 0;
+    }
+
+    /**
+     * Whether {@code b}, found where the bundle of this address is, stands in
+     * the way of the one of now: it is signed with the same key, but for an encryption key that is
+     * not here, and it is not older. Mail would be sealed to that one.
+     */
+    boolean isHiddenBy(KeyBundle b) {
+        return b.signingKey().equals(signingKey.publicKey()) && b.from() >= newestKey().from()
+                && keys.stream().noneMatch(k -> Arrays.equals(k.publicKey(), b.kemPublicKey()));
     }
 
     int powBefore() {
@@ -330,8 +372,11 @@ public final class Identity {
         return powEpoch == 0 && powBefore != pow;
     }
 
-    /** Notes that {@code b} was published. */
+    /** Notes that {@code b} was published; if there is a newer key meanwhile, that one still has to be. */
     void published(KeyBundle b, long now) {
+        if (b.from() != newestKey().from()) {
+            return;
+        }
         published = now;
         if (powEpoch == 0 && b.pow() == pow && b.from() == newestKey().from()) {
             powEpoch = Protocol.epoch(now);
@@ -383,15 +428,22 @@ public final class Identity {
     }
 
     /**
-     * Makes a new encryption key if the newest one expires within
-     * {@code rotateBefore}, and erases keys past {@code UNTIL + RETENTION}.
+     * Makes a new encryption key if one is {@link #nextDue due}, and erases keys past {@code UNTIL + RETENTION}.
      *
      * @return whether a new key was made (the bundle must be published again)
      */
     boolean rotate(MailConfig config, long now, SecureRandom random) {
         boolean made = false;
-        if (newestKey().until() - now <= config.rotateBefore().toMillis()) {
-            keys.add(newKey(config, now, random));
+        KemKey last = newestKey();
+        long due = nextDue(last, config);
+        if (now >= due) {
+            // as if the program had been there at that moment: all addresses come to it at the same time
+            KemKey next = newKey(config, Math.max(due, last.from() + 1), random);
+            if (now >= nextDue(next, config)) { // it was away for weeks
+                next.erase();
+                next = newKey(config, now - random.nextLong(MADE_SPREAD_MILLIS), random);
+            }
+            keys.add(next);
             made = true;
         }
         long retention = config.retention().toMillis();

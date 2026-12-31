@@ -51,6 +51,9 @@ public final class Labels {
     public static final String BUNDLE = "tegami/bundle/v1";
     public static final String KEMID = "tegami/kemid/v1";
 
+    // 3.3 When the next encryption key is due; never leaves the program
+    public static final String ROTATE = "tegami/rotate/v1";
+
     // 5.3 Composite signature prefix
     public static final String SIG = "tegami/sig/v1";
 

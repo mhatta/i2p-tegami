@@ -49,8 +49,52 @@ class IdentityTest {
         KeyBundle b = id.bundle(R);
         b.verifyFor(id.address());
         assertEquals(12, b.pow());
-        assertEquals(T0, b.from());
-        assertEquals(T0 + 30 * DAY, b.until());
+        assertTrue(b.from() <= T0 && b.from() > T0 - DAY, "senders whose clock is slow can use it at once");
+        assertEquals(b.from() + 30 * DAY, b.until());
+    }
+
+    /**
+     * Everybody can read the key bundles. The addresses of one program are looked after at the same moment, and it must not
+     * stand in their bundles: until 0.5.3 the same FROM, to the millisecond, showed that they belong together.
+     */
+    @Test
+    void addressesOfOneProgramHaveNoTimesInCommon() {
+        Identity a = Identity.create("work", 0, c, T0, R);
+        Identity b = Identity.create("private", 0, c, T0, R);
+        assertTrue(Math.abs(a.newestKey().from() - b.newestKey().from()) > 1000);
+        java.util.Set<Long> gaps = new java.util.HashSet<>();
+        for (long day = 1; day < 200; day++) { // opened once a day
+            boolean x = a.rotate(c, T0 + day * DAY, R);
+            boolean y = b.rotate(c, T0 + day * DAY, R);
+            for (Identity i : new Identity[] {a, b}) {
+                Identity.KemKey k = i.newestKey();
+                assertTrue(k.from() <= T0 + day * DAY && k.until() >= T0 + day * DAY + 7 * DAY - DAY, "valid now, and for a while");
+            }
+            if (x || y) {
+                gaps.add(Math.abs(a.newestKey().from() - b.newestKey().from()));
+            }
+        }
+        assertTrue(gaps.size() > 5 && !gaps.contains(0L), "" + gaps);
+
+        // away for months, and from a backup
+        assertTrue(a.rotate(c, T0 + 400 * DAY, R) & b.rotate(c, T0 + 400 * DAY, R));
+        assertTrue(Math.abs(a.newestKey().from() - b.newestKey().from()) > 1000);
+        assertTrue(a.newestKey().until() > T0 + 428 * DAY);
+        a.renew(c, T0 + 401 * DAY, R);
+        b.renew(c, T0 + 401 * DAY, R);
+        assertTrue(Math.abs(a.newestKey().from() - b.newestKey().from()) > 1000);
+        assertTrue(a.newestKey().from() <= T0 + 401 * DAY);
+    }
+
+    @Test
+    void aKeyThatWasReplacedMeanwhileDoesNotCountAsPublished() {
+        Identity id = Identity.create("alice", 0, c, T0, R);
+        KeyBundle b = id.bundle(R);
+        id.renew(c, T0 + DAY, R);
+        id.published(b, T0 + DAY);
+        assertEquals(0, id.published());
+        id.published(id.bundle(R), T0 + DAY);
+        assertEquals(T0 + DAY, id.published());
     }
 
     @Test
@@ -60,12 +104,15 @@ class IdentityTest {
                 Bytes32.random(R), 1, 2, null, 0, new byte[1]);
         EmailPacket first = EmailPacket.seal(f,
                 id.newestKey().publicKey(), ProtocolParams.DEFAULT, R);
-        assertFalse(id.rotate(c, T0 + 22 * DAY, R));
-        assertTrue(id.rotate(c, T0 + 23 * DAY, R), "seven days before UNTIL");
+        long end = id.newestKey().until();
+        long due = Identity.nextDue(id.newestKey(), c);
+        assertTrue(due <= end - 7 * DAY && due >= end - 7 * DAY * 3 / 2, "seven days before UNTIL, or up to half as long again");
+        assertFalse(id.rotate(c, due - 1, R));
+        assertTrue(id.rotate(c, due + 3_600_000, R));
         assertEquals(2, id.keys().size());
-        assertEquals(T0 + 23 * DAY, id.newestKey().from());
+        assertEquals(due, id.newestKey().from(), "not when the program came to it");
         assertNotNull(id.open(first, ProtocolParams.DEFAULT), "the old key still opens mail");
-        assertEquals(T0 + 23 * DAY, id.bundle(R).from(), "the bundle carries the new key");
+        assertEquals(due, id.bundle(R).from(), "the bundle carries the new key");
         assertTrue(id.rotate(c, T0 + 46 * DAY, R));
         assertNotNull(id.open(first, ProtocolParams.DEFAULT));
         id.rotate(c, T0 + 130 * DAY, R);
