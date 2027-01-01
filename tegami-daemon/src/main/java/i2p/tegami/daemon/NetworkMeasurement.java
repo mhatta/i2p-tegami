@@ -113,6 +113,17 @@ final class NetworkMeasurement {
         return joined;
     }
 
+    /** Does without these nodes, by their {@code .b32.i2p} names; before {@link #join}. */
+    NetworkMeasurement leaveOut(List<String> names) {
+        probe.leaveOut(names);
+        return this;
+    }
+
+    /** Whether one of them was come across, or the name may be wrong. */
+    boolean metLeftOut() {
+        return probe.metLeftOut();
+    }
+
     private void took(String what, Object variant, boolean ok, long since) throws IOException {
         long ms = clock.now() - since;
         out.add(clock.now(), what, variant, ok, ms);

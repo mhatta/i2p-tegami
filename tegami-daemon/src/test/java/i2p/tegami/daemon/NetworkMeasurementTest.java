@@ -21,6 +21,7 @@ package i2p.tegami.daemon;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
@@ -28,6 +29,8 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.function.BooleanSupplier;
 
 import org.junit.jupiter.api.Test;
@@ -119,6 +122,44 @@ class NetworkMeasurementTest {
         assertEquals(direct.toString(), read.toString());
         assertTrue(read.toString().contains("| relay-store | 3 | 2 |"), read.toString());
         close(nodes);
+    }
+
+    /** As a node on the same router, which is a built-in one besides. */
+    @Test
+    void aNodeThatIsLeftOutIsNotAsked() throws Exception {
+        network();
+        Node near = nodes.get(0);
+        Files.writeString(tmp.resolve("builtin-nodes.txt"), Files.readString(tmp.resolve("n0/destination.txt"))
+                + Files.readString(tmp.resolve("n1/destination.txt")));
+        Node mine = node("mine", false);
+        List<String> asked = new ArrayList<>();
+        near.messenger().setRequestHandler((from, r) -> {
+            if (from.equals(mine.destination())) {
+                asked.add(r.toString());
+            }
+            return null; // nor would it answer
+        });
+        Samples out = new Samples(null);
+        NetworkMeasurement m = new NetworkMeasurement(mine, clock, out).leaveOut(List.of(near.destination().b32()));
+        assertTrue(m.join(2));
+        m.round(List.of(1, 2));
+        assertEquals(List.of(), asked);
+        assertTrue(m.metLeftOut());
+        assertEquals(7, out.of("#peers", "").get(0).value());
+        for (String what : List.of("store", "fetch", "lookup")) {
+            assertTrue(out.of(what, "direct").get(0).ok(), what);
+        }
+        close(nodes);
+    }
+
+    @Test
+    void namesToLeaveOut() {
+        String name = "a".repeat(52) + ".b32.i2p";
+        assertEquals(List.of(), MeasureMain.leftOut(Map.of()));
+        assertEquals(List.of(name, name), MeasureMain.leftOut(Map.of("leave-out", name + ", " + name.toUpperCase(Locale.ROOT))));
+        for (String bad : List.of("", "tegami.i2p", "a".repeat(51) + ".b32.i2p")) {
+            assertThrows(IllegalArgumentException.class, () -> MeasureMain.leftOut(Map.of("leave-out", bad)), bad);
+        }
     }
 
     @Test

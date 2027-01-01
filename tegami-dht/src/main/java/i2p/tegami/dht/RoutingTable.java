@@ -74,6 +74,27 @@ public final class RoutingTable {
         siblings = new SiblingList(localId, config.siblings(), config.k(), now);
     }
 
+    private volatile java.util.Set<String> leftOut = java.util.Set.of();
+    private volatile boolean metLeftOut;
+
+    /** Never takes in the nodes with these {@code .b32.i2p} names; for measurements only ({@link Probe}). */
+    void leaveOut(java.util.Collection<String> names) {
+        leftOut = java.util.Set.copyOf(names);
+    }
+
+    boolean isLeftOut(I2PDestination d) {
+        if (leftOut.isEmpty() || !leftOut.contains(d.b32())) {
+            return false;
+        }
+        metLeftOut = true;
+        return true;
+    }
+
+    /** Whether {@link #isLeftOut} was ever true. */
+    boolean metLeftOut() {
+        return metLeftOut;
+    }
+
     public I2PDestination local() {
         return local;
     }
@@ -84,7 +105,7 @@ public final class RoutingTable {
         if (p != null) {
             p.seen(now);
             touch(p);
-        } else if (!d.equals(local)) {
+        } else if (!d.equals(local) && !isLeftOut(d)) {
             insert(new Peer(d, now));
         }
     }

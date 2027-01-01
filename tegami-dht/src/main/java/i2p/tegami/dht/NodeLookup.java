@@ -157,6 +157,9 @@ final class NodeLookup {
         }
 
         void learn(I2PDestination d) {
+            if (table.isLeftOut(d)) {
+                return;
+            }
             known.add(d);
             if (!responded.contains(d) && !pending.contains(d) && !failed.contains(d) && !slow.contains(d)) {
                 candidates.add(d);

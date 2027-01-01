@@ -30,8 +30,26 @@ fetch.
 | `--rounds 10` | how many rounds |
 | `--hops 1,2,3,4` | through how many relays. N of them each way need N + 1 that are known |
 | `--dir DIR` | keeps the node's destination, peers and relays for the next run, which starts faster then; without it, each run is a new node |
+| `--leave-out NAME` | does without this node; several names with commas. See below |
 | `--csv FILE` | writes each measurement to this file at once, and adds to it if it is there |
 | `--out FILE` | adds the report to this file, too |
+
+### On a server that runs a node
+
+Programs on one router reach each other without any tunnel, so that the node there answers much faster than all others, and
+nearly always. Leave it out, and the measurement never asks it or stores with it:
+
+    curl -s http://127.0.0.1:7673/status | grep -o '"destination":"[^"]*"' | head -1
+    tegami-measure network --i2cp 127.0.0.1:7654 --builtin /usr/share/tegami-node/builtin-nodes.txt \
+        --leave-out NAME.b32.i2p --csv network.csv
+
+The first line shows the name. At least one other built-in node has to be there. If the node is not seen in the network at all, the program says so: the
+name may be wrong then. Name every Tegami program on that router: `tegami-echo` and the others are nodes, too. For one without `/status`, this makes
+the name from the file `destination.txt` in its data directory:
+
+    tr -- '~-' '/+' < destination.txt | base64 -d | openssl dgst -sha256 -binary | base32 -w0 | tr -d = | tr A-Z a-z; echo .b32.i2p
+
+They still share the bandwidth of the router, and other relays may still use that node, which then is as far away as any other. A router elsewhere says more.
 
 What to look at:
 

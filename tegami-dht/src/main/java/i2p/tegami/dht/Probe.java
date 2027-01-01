@@ -44,6 +44,21 @@ public final class Probe {
         this.relays = relays;
     }
 
+    /**
+     * Has the node do without the nodes with these {@code .b32.i2p} names: it
+     * neither asks them nor stores with them, as if they were not there. For
+     * nodes on the same router, which are reached without any tunnel. To be
+     * called before the node runs.
+     */
+    public void leaveOut(java.util.Collection<String> names) {
+        dht.routingTable().leaveOut(names);
+    }
+
+    /** Whether a node that is left out was come across. */
+    public boolean metLeftOut() {
+        return dht.routingTable().metLeftOut();
+    }
+
     /** Asks a peer for its node record; whether it answered. */
     public CompletableFuture<Boolean> ask(I2PDestination peer) {
         return dht.askQuietly(peer, i2p.tegami.protocol.comm.NodeRecordRequest::new).thenApply(r -> r != null);

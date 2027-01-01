@@ -421,7 +421,9 @@ public final class DhtNode implements AutoCloseable, MailNetwork {
      * all of the closest, and could make what is stored there disappear.
      */
     public void setAnchors(Collection<I2PDestination> nodes) {
-        anchors = List.copyOf(new LinkedHashSet<>(nodes));
+        Set<I2PDestination> out = new LinkedHashSet<>(nodes);
+        out.removeIf(table::isLeftOut);
+        anchors = List.copyOf(out);
     }
 
     /** The nodes for an item: the {@code k} closest, those of a crowded region, and the anchors. */
@@ -456,7 +458,7 @@ public final class DhtNode implements AutoCloseable, MailNetwork {
         Set<I2PDestination> seeds = new LinkedHashSet<>();
         List<CompletableFuture<Void>> fs = new ArrayList<>();
         for (I2PDestination b : builtins) {
-            if (b.equals(self)) {
+            if (b.equals(self) || table.isLeftOut(b)) {
                 continue;
             }
             seeds.add(b);

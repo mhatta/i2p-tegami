@@ -49,6 +49,7 @@ import i2p.tegami.transport.i2cp.I2cpConfig;
  * tegami-measure network --i2cp HOST:PORT --builtin FILE [--rounds 10] [--hops 1,2,3,4] [--dir DIR] [--csv FILE]
  * tegami-measure mail --i2cp HOST:PORT [--to HOST:PORT] --builtin FILE [--kb 0,100,1000] [--rounds 1] [--dir DIR] [--csv FILE]
  * tegami-measure report --in FILE[,FILE...]    one report from the --csv files of several runs
+ * network, mail: [--leave-out NAME.b32.i2p[,...]] (nodes on the same router)
  * datagram, dht: [--raw FILE.csv] (every single result)
  * common: [--zero-hop] (local testing only) [--out FILE] (append the report)
  * </pre>
@@ -71,6 +72,12 @@ public final class MeasureMain {
             System.setProperty("i2p.dir.base", base.toString());
         }
         boolean zeroHop = o.containsKey("zero-hop");
+        try {
+            leftOut(o);
+        } catch (IllegalArgumentException e) {
+            System.err.println(e.getMessage());
+            System.exit(2);
+        }
         Report r = new Report();
         r.line("# I2P-Tegami measurement: " + args[0] + ", " + Instant.now());
         try (RawLog raw = RawLog.open(o.containsKey("raw") ? Path.of(o.get("raw")) : null, args[0])) {
@@ -118,6 +125,29 @@ public final class MeasureMain {
                 ProtocolParams.DEFAULT, false);
     }
 
+    /** The names after {@code --leave-out}. */
+    static List<String> leftOut(Map<String, String> o) {
+        List<String> names = new ArrayList<>();
+        for (String s : o.getOrDefault("leave-out", "").split(",")) {
+            String name = s.strip().toLowerCase(java.util.Locale.ROOT);
+            if (name.isEmpty() && !o.containsKey("leave-out")) {
+                continue;
+            }
+            if (!name.matches("[a-z2-7]{52}\\.b32\\.i2p")) {
+                throw new IllegalArgumentException("--leave-out takes names such as /status of tegami-node shows as \"destination\""
+                        + " (52 letters and digits, then .b32.i2p), not \"" + s + "\"");
+            }
+            names.add(name);
+        }
+        return names;
+    }
+
+    private static void checkLeftOut(List<String> names, NetworkMeasurement m) {
+        if (!names.isEmpty() && !m.metLeftOut()) {
+            System.err.println("None of the nodes to leave out has been seen in the network. Is the name right?");
+        }
+    }
+
     private static Path dir(Map<String, String> o) throws Exception {
         return o.containsKey("dir") ? Files.createDirectories(Path.of(o.get("dir"))) : Files.createTempDirectory("tegami-measure");
     }
@@ -144,13 +174,15 @@ public final class MeasureMain {
 
     private static void network(Map<String, String> o, boolean zeroHop, Report r) throws Exception {
         List<Integer> hops = numbers(o, "hops", "1,2,3,4");
+        List<String> leftOut = leftOut(o);
         String i2cp = need(o, "i2cp");
         Path builtin = builtin(o);
         Samples out = new Samples(o.containsKey("csv") ? Path.of(o.get("csv")) : null);
         Thread stopped = whenStopped(out);
         try (Node n = node(i2cp, zeroHop, dir(o), builtin, new RealScheduler(4))) {
-            NetworkMeasurement m = new NetworkMeasurement(n, Clock.REAL, out);
+            NetworkMeasurement m = new NetworkMeasurement(n, Clock.REAL, out).leaveOut(leftOut);
             if (m.join(java.util.Collections.max(hops))) {
+                checkLeftOut(leftOut, m);
                 int rounds = num(o, "rounds", 10);
                 for (int i = 0; i < rounds; i++) {
                     m.round(hops);
@@ -163,6 +195,7 @@ public final class MeasureMain {
     }
 
     private static void mail(Map<String, String> o, boolean zeroHop, Report r) throws Exception {
+        List<String> leftOut = leftOut(o);
         String i2cp = need(o, "i2cp");
         Path builtin = builtin(o);
         Path dir = dir(o);
@@ -176,7 +209,12 @@ public final class MeasureMain {
                 MailMeasurement m = new MailMeasurement(a, b, stores, shared, Clock.REAL, out)) {
             boolean joined = true;
             for (Node n : List.of(a, b)) {
-                joined &= new NetworkMeasurement(n, Clock.REAL, out).join(n.relays().settings().sendHops());
+                NetworkMeasurement m1 = new NetworkMeasurement(n, Clock.REAL, out).leaveOut(leftOut);
+                boolean here = m1.join(n.relays().settings().sendHops());
+                if (here) {
+                    checkLeftOut(leftOut, m1);
+                }
+                joined &= here;
             }
             if (joined && m.prepare()) {
                 int rounds = num(o, "rounds", 1);
