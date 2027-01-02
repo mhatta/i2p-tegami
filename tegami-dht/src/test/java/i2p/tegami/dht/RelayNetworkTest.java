@@ -22,10 +22,12 @@ package i2p.tegami.dht;
 import static i2p.tegami.dht.TestPackets.R;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.security.SecureRandom;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -152,6 +154,57 @@ class RelayNetworkTest {
                     ? i2p.tegami.transport.Reply.of(Status.SUCCESS) : x.dht().handle(from, p));
         }
         assertFalse(sim.await(a.store(TestPackets.mail().packet())).ok(), "taken, but never stored");
+    }
+
+    /** One bad path must not cost the minutes until all looks have come back; the second goes through other relays. */
+    @Test
+    void aLateStoreIsSentAgainThroughOthers() throws Exception {
+        List<SimDht.Node> ns = relayingNetwork(9);
+        RelayedNetwork a = client(ns.get(0), false);
+        sim.await(a.relays().refresh());
+        List<I2PDestination> last = new ArrayList<>();
+        for (SimDht.Node x : ns.subList(1, 9)) {
+            x.messenger().setRequestHandler((from, p) -> {
+                if (p instanceof RelayRequest r && carriesStore(x, r)) {
+                    last.add(x.destination());
+                    if (last.size() == 1) {
+                        return i2p.tegami.transport.Reply.of(Status.SUCCESS); // taken, and dropped
+                    }
+                }
+                return x.dht().handle(from, p);
+            });
+        }
+        for (int i = 0; i < 20; i++) {
+            last.clear();
+            TestPackets.Mail m = TestPackets.mail();
+            long start = sim.scheduler.now();
+            assertTrue(sim.await(a.store(i % 2 == 0 ? m.packet() : m.entry(Bytes32.random(R)))).ok());
+            long took = sim.scheduler.now() - start;
+            assertEquals(2, last.size(), "sent twice");
+            assertNotEquals(last.get(0), last.get(1));
+            assertTrue(took < 60_000, "took " + took);
+            sim.run(120_000);
+        }
+    }
+
+    /** What arrives in the usual time is sent once. */
+    @Test
+    void aStoreThatArrivesIsNotSentAgain() throws Exception {
+        List<SimDht.Node> ns = relayingNetwork(9);
+        RelayedNetwork a = client(ns.get(0), false);
+        sim.await(a.relays().refresh());
+        int[] stores = {0};
+        for (SimDht.Node x : ns.subList(1, 9)) {
+            x.messenger().setRequestHandler((from, p) -> {
+                stores[0] += p instanceof RelayRequest r && carriesStore(x, r) ? 1 : 0;
+                return x.dht().handle(from, p);
+            });
+        }
+        for (int i = 0; i < 20; i++) {
+            assertTrue(sim.await(a.store(TestPackets.mail().packet())).ok());
+            sim.run(200_000);
+        }
+        assertEquals(20, stores[0]);
     }
 
     @Test

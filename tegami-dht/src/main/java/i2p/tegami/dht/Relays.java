@@ -350,6 +350,11 @@ public final class Relays {
      * first those that took the last request.
      */
     private List<NodeRecord> pick(int n, int most) {
+        return pick(n, most, Set.of());
+    }
+
+    /** @param last relays to take only if there are too few others */
+    private List<NodeRecord> pick(int n, int most, Set<I2PDestination> last) {
         long now = dht.scheduler().now();
         List<NodeRecord> all = new ArrayList<>();
         for (NodeRecord r : records.values()) {
@@ -361,7 +366,8 @@ public final class Relays {
             throw new NoRelaysException("only " + all.size() + " relays known, " + n + " needed");
         }
         Collections.shuffle(all, random);
-        all.sort(Comparator.comparing(r -> misses.containsKey(r.destination())));
+        all.sort(Comparator.comparing((NodeRecord r) -> last.contains(r.destination()))
+                .thenComparing(r -> misses.containsKey(r.destination())));
         return new ArrayList<>(all.subList(0, Math.min(most, all.size())));
     }
 
@@ -416,6 +422,18 @@ public final class Relays {
     /** Sends a store or a deletion through relays. */
     public CompletableFuture<Void> send(CommPacket action) {
         return send(action, settings.sendHops(), settings.sendDelay());
+    }
+
+    /** As {@link #send(CommPacket)}, but through others than those in {@code used}, if there are enough; adds those it takes. */
+    CompletableFuture<Void> send(CommPacket action, Set<I2PDestination> used) {
+        List<NodeRecord> path;
+        try {
+            path = pick(settings.sendHops(), settings.sendHops(), used);
+        } catch (NoRelaysException e) {
+            return Futures.failed(e);
+        }
+        path.forEach(r -> used.add(r.destination()));
+        return send(action, path, settings.sendDelay());
     }
 
     /**

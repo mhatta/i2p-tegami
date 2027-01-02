@@ -188,7 +188,12 @@ public final class RelayedNetwork implements MailNetwork {
     }
 
     private CompletableFuture<Void> send(i2p.tegami.protocol.comm.CommPacket p) {
-        return twice(() -> relays.send(p));
+        return send(p, java.util.concurrent.ConcurrentHashMap.newKeySet());
+    }
+
+    /** @param used the relays that had {@code p} already: others are taken, if there are, and added */
+    private CompletableFuture<Void> send(i2p.tegami.protocol.comm.CommPacket p, java.util.Set<I2PDestination> used) {
+        return twice(() -> relays.send(p, used));
     }
 
     private static Optional<DataPacket> packet(Object[] r) {
@@ -223,26 +228,129 @@ public final class RelayedNetwork implements MailNetwork {
             }), () -> {
             Bytes32 key = DhtNode.keyOf(packet);
             // the last relay stores it in its own name; this node only sees the first one take it
-            return send(new StoreRequest(cid(), packet)).thenCompose(v -> {
+            java.util.Set<I2PDestination> used = java.util.concurrent.ConcurrentHashMap.newKeySet();
+            return send(new StoreRequest(cid(), packet), used).thenCompose(v -> {
                 taken.run();
-                return confirm(packet, key, 0);
+                return new Arrival(packet, key, used).watch();
             });
         });
     }
 
     /** When to look whether a store has arrived, after the last look: the relays wait up to 10 s together. */
     private static final long[] CONFIRM_AFTER_MILLIS = {8_000, 8_000, 15_000};
+    /** As above, after it was sent again. */
+    private static final long[] CONFIRM_AGAIN_AFTER_MILLIS = {8_000, 15_000};
+    /** After so many looks in vain it is sent again, however early that is. */
+    private static final int LOOKS_BEFORE_RESEND = 2;
+    /** A store that was not found yet is sent again after this time at the earliest, and at the latest. */
+    static final long RESEND_MIN_MILLIS = 35_000;
+    static final long RESEND_MAX_MILLIS = 90_000;
+    /** How long it took lately until a store was found. */
+    private double usual = RESEND_MIN_MILLIS / 2.0;
 
-    private CompletableFuture<DhtNode.StoreResult> confirm(DataPacket packet, Bytes32 key, int look) {
-        if (look == CONFIRM_AFTER_MILLIS.length) {
-            return CompletableFuture.completedFuture(new DhtNode.StoreResult(key, 0, 1, 1,
+    /**
+     * When a store counts as late: after twice the usual time. Were it a fixed
+     * one, a long mail on a slow connection would be sent twice as a whole, and
+     * make it slower still.
+     */
+    private synchronized long late() {
+        return (long) Math.max(RESEND_MIN_MILLIS, Math.min(RESEND_MAX_MILLIS, 2 * usual));
+    }
+
+    private synchronized void found(long millis) {
+        usual += (millis - usual) / 8;
+    }
+
+    /**
+     * Looks whether a store has arrived. If it is late, it is sent once more
+     * through other relays. Before, all looks had to come back first, and to
+     * learn that something is not there takes long: every storage node has to
+     * say so, or not to answer for half a minute. That took four minutes.
+     */
+    private final class Arrival {
+        private final DataPacket packet;
+        private final Bytes32 key;
+        private final java.util.Set<I2PDestination> used;
+        private final CompletableFuture<DhtNode.StoreResult> result = new CompletableFuture<>();
+        private final long start = dht.scheduler().now();
+        /** Sent again, or about to be. */
+        private boolean again;
+        /** The second one was taken: the looks for the first need not go on. */
+        private boolean second;
+        /** Rows of looks that go on. */
+        private int rows = 1;
+
+        Arrival(DataPacket packet, Bytes32 key, java.util.Set<I2PDestination> used) {
+            this.packet = packet;
+            this.key = key;
+            this.used = used;
+        }
+
+        CompletableFuture<DhtNode.StoreResult> watch() {
+            i2p.tegami.transport.Scheduler.Cancellable t = dht.scheduler().schedule(late(), this::resend);
+            result.whenComplete((v, e) -> t.cancel());
+            look(CONFIRM_AFTER_MILLIS, 0);
+            return result;
+        }
+
+        private void look(long[] after, int n) {
+            dht.scheduler().schedule(after[n], () -> {
+                if (!result.isDone()) {
+                    stored(packet).exceptionally(e -> false).thenAccept(ok -> looked(after, n + 1, ok));
+                }
+            });
+        }
+
+        private void looked(long[] after, int looks, boolean ok) {
+            if (ok) {
+                if (result.complete(new DhtNode.StoreResult(key, 1, 1, 1))) {
+                    found(dht.scheduler().now() - start);
+                }
+                return;
+            }
+            if (after == CONFIRM_AFTER_MILLIS && looks >= LOOKS_BEFORE_RESEND) {
+                resend();
+            }
+            boolean on;
+            synchronized (this) {
+                on = looks < after.length && !(second && after == CONFIRM_AFTER_MILLIS);
+            }
+            if (on) {
+                look(after, looks);
+            } else {
+                rowOver();
+            }
+        }
+
+        private void resend() {
+            synchronized (this) {
+                if (again || result.isDone()) {
+                    return;
+                }
+                again = true;
+                rows++;
+            }
+            send(new StoreRequest(cid(), packet), used).whenComplete((v, e) -> {
+                if (e != null) {
+                    rowOver();
+                    return;
+                }
+                synchronized (this) {
+                    second = true;
+                }
+                look(CONFIRM_AGAIN_AFTER_MILLIS, 0);
+            });
+        }
+
+        private void rowOver() {
+            synchronized (this) {
+                if (--rows > 0) {
+                    return;
+                }
+            }
+            result.complete(new DhtNode.StoreResult(key, 0, 1, 1,
                     java.util.Map.of("not found after a store through relays", 1)));
         }
-        CompletableFuture<Void> wait = new CompletableFuture<>();
-        dht.scheduler().schedule(CONFIRM_AFTER_MILLIS[look], () -> wait.complete(null));
-        return wait.thenCompose(v -> stored(packet)).exceptionally(e -> false)
-                .thenCompose(ok -> ok ? CompletableFuture.completedFuture(new DhtNode.StoreResult(key, 1, 1, 1))
-                        : confirm(packet, key, look + 1));
     }
 
     /** Whether {@code packet} can be read from the DHT, or was already read and deleted. */
