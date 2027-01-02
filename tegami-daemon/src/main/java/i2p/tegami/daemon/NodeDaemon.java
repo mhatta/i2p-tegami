@@ -20,6 +20,9 @@
 package i2p.tegami.daemon;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -29,6 +32,7 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 import i2p.tegami.crypto.DataLock;
+import i2p.tegami.dht.BuiltinNodes;
 import i2p.tegami.dht.DhtNode;
 import i2p.tegami.dht.Node;
 import i2p.tegami.dht.Peer;
@@ -61,6 +65,8 @@ public final class NodeDaemon implements AutoCloseable {
     private final AdminServer admin;
     private final long started;
     private DataLock lock;
+    /** The list of built-in nodes, as it was at the start. */
+    private final List<I2PDestination> builtin;
 
     /**
      * A node on an open transport; {@link #run} starts it. {@link #close}
@@ -72,7 +78,27 @@ public final class NodeDaemon implements AutoCloseable {
         this.started = scheduler.now();
         this.node = new Node(config.dataDir(), config.builtinNodes(), config.sendRateKiB() * 1024L, scheduler,
                 transport, params);
+        this.builtin = builtin(config.builtinNodes());
         this.admin = config.adminPort() == 0 ? null : new AdminServer(config.adminPort(), routes());
+    }
+
+    private static List<I2PDestination> builtin(Path list) throws IOException {
+        if (!Files.exists(list)) {
+            return List.of();
+        }
+        try (java.io.Reader r = Files.newBufferedReader(list, StandardCharsets.US_ASCII)) {
+            return BuiltinNodes.read(r);
+        }
+    }
+
+    /**
+     * What to tell about a node that just made its keys: it is nobody's node
+     * yet. A built-in node once went on as another one after an update, and
+     * nobody noticed.
+     */
+    static String madeKeys(Path dataDir, I2PDestination made) {
+        return "made new keys in " + dataDir.toAbsolutePath() + ": this is a new node, " + made.b32() + ". If it ran before, perhaps"
+                + " from another directory, stop it and bring node.key and relay.keys from there, or others will not know it again";
     }
 
     /** Opens the I2CP session and starts the node. */
@@ -80,10 +106,12 @@ public final class NodeDaemon implements AutoCloseable {
         DataLock lock = DataLock.take(config.dataDir());
         Transport t = null;
         NodeDaemon d;
+        boolean known;
         try {
             if (config.adminPort() != 0) {
                 AdminServer.checkFree(config.adminPort());
             }
+            known = Files.exists(config.dataDir().resolve("node.key"));
             t = I2cpTransport.open(config.i2cp(), config.dataDir().resolve("node.key"));
             d = new NodeDaemon(config, new RealScheduler(4), t, ProtocolParams.DEFAULT);
         } catch (IOException | RuntimeException e) {
@@ -94,6 +122,9 @@ public final class NodeDaemon implements AutoCloseable {
             throw e;
         }
         d.lock = lock;
+        if (!known) {
+            LOG.log(Level.WARNING, madeKeys(config.dataDir(), d.destination()));
+        }
         d.run();
         return d;
     }
@@ -152,7 +183,27 @@ public final class NodeDaemon implements AutoCloseable {
         ms.put("rateLimited", m.rateLimited());
         ms.put("pending", m.pending());
         s.put("messages", ms);
+        int self = builtin.indexOf(node.destination());
+        s.put("builtinNumber", self < 0 ? null : self + 1);
+        s.put("builtinNodes", builtinNodes());
         return s;
+    }
+
+    /** Each node of the list, and whether it answered when it was last asked; of this node itself it is {@code null}. */
+    private List<Object> builtinNodes() {
+        Map<I2PDestination, Peer> peers = new java.util.HashMap<>();
+        node.dht().routingTable().peers().forEach(p -> peers.put(p.destination(), p));
+        List<Object> out = new ArrayList<>();
+        for (I2PDestination b : builtin) {
+            Peer p = peers.get(b);
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("number", out.size() + 1);
+            m.put("destination", b.b32());
+            m.put("answers", b.equals(node.destination()) ? null : p != null && p.failures() == 0);
+            m.put("lastSeenSecondsAgo", p == null ? null : (scheduler.now() - p.lastSeen()) / 1000);
+            out.add(m);
+        }
+        return out;
     }
 
     List<Object> peers() {

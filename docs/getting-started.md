@@ -415,6 +415,8 @@ without trouble, and the will to keep it updated while the protocol is young.
 1. Back up `node.key` and `relay.keys`. They decide the node's destination and the key it is known by, and lost ones cannot
    be replaced. **Never send them to anyone.** On Debian they are in
    `/var/lib/tegami-node/`.
+   When you update or move the node, take its data directory along. With an empty one it becomes another node, and the one in the
+   list is gone. From 0.6.2 the log warns of new keys, and `/status` has the node's number in the list as `builtinNumber`.
 2. Send the content of `builtin-line.txt` (from 0.6.1), from the same directory, in an
    [issue](https://github.com/mhatta/i2p-tegami/issues), with the name to list
    you under. A pseudonym is fine.

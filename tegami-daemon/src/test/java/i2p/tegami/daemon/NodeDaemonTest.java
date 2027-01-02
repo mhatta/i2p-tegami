@@ -101,8 +101,27 @@ class NodeDaemonTest {
         assertTrue(n2.dht().routingTable().contains(n1.destination()));
         assertEquals(1, n2.status().get("routingTable"));
         assertEquals(1, n2.peers().size());
-        n2.close();
+        assertEquals(null, n2.status().get("builtinNumber"));
+        Map<?, ?> first = (Map<?, ?>) ((java.util.List<?>) n2.status().get("builtinNodes")).get(0);
+        assertEquals(n1.destination().b32(), first.get("destination"));
+        assertEquals(true, first.get("answers"));
         n1.close();
+        for (int i = 0; i < 40 && !Boolean.FALSE.equals(first.get("answers")); i++) {
+            s.advance(600_000);
+            first = (Map<?, ?>) ((java.util.List<?>) n2.status().get("builtinNodes")).get(0);
+        }
+        assertEquals(false, first.get("answers"), "gone, and noticed");
+
+        // the list names another node than this one has become
+        NodeDaemon n3 = new NodeDaemon(config("admin.port = 0\ndata.dir = n3\n", tmp), s, net.addNode(), ProtocolParams.DEFAULT);
+        Files.writeString(tmp.resolve("builtin-nodes.txt"), dest1 + "\n" + BuiltinNodes.encode(n3.destination()) + "\n");
+        NodeDaemon n4 = new NodeDaemon(config("admin.port = 0\ndata.dir = n4\n", tmp), s, net.addNode(), ProtocolParams.DEFAULT);
+        assertEquals(2, ((java.util.List<?>) n4.status().get("builtinNodes")).size());
+        assertTrue(Json.of(n4.status()).contains("\"builtinNumber\":null"));
+        assertTrue(NodeDaemon.madeKeys(tmp, n4.destination()).contains(n4.destination().b32()));
+        n3.close();
+        n4.close();
+        n2.close();
     }
 
     @Test
