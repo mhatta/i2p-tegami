@@ -54,8 +54,8 @@ public final class Probe {
         dht.routingTable().leaveOut(names);
     }
 
-    /** Whether a node that is left out was come across. */
-    public boolean metLeftOut() {
+    /** The names of the nodes left out that were come across. */
+    public java.util.Set<String> metLeftOut() {
         return dht.routingTable().metLeftOut();
     }
 

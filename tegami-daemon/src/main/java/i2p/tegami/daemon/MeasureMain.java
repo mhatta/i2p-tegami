@@ -125,6 +125,9 @@ public final class MeasureMain {
                 ProtocolParams.DEFAULT, false);
     }
 
+    /** The name made from an empty file: right in form, but no node has it. */
+    static final String NAME_OF_NOTHING = "4oymiquy7qobjgx36tejs35zeqt24qpemsnzgtfeswmrw6csxbkq.b32.i2p";
+
     /** The names after {@code --leave-out}. */
     static List<String> leftOut(Map<String, String> o) {
         List<String> names = new ArrayList<>();
@@ -137,14 +140,19 @@ public final class MeasureMain {
                 throw new IllegalArgumentException("--leave-out takes names such as /status of tegami-node shows as \"destination\""
                         + " (52 letters and digits, then .b32.i2p), not \"" + s + "\"");
             }
+            if (name.equals(NAME_OF_NOTHING)) {
+                throw new IllegalArgumentException(name + " is what comes out when destination.txt could not be read."
+                        + " Make the name again, as root");
+            }
             names.add(name);
         }
         return names;
     }
 
     private static void checkLeftOut(List<String> names, NetworkMeasurement m) {
-        if (!names.isEmpty() && !m.metLeftOut()) {
-            System.err.println("None of the nodes to leave out has been seen in the network. Is the name right?");
+        for (String name : names) {
+            System.err.println(m.metLeftOut().contains(name) ? "left out: " + name
+                    : "NOT SEEN in the network, so nothing was left out for it: " + name + " (is the name right?)");
         }
     }
 
@@ -187,6 +195,7 @@ public final class MeasureMain {
                 for (int i = 0; i < rounds; i++) {
                     m.round(hops);
                 }
+                checkLeftOut(leftOut, m); // once more, where it is seen: a run takes an hour
             }
         }
         Runtime.getRuntime().removeShutdownHook(stopped);
@@ -230,19 +239,41 @@ public final class MeasureMain {
         out.report(r);
     }
 
+    private static final java.util.Set<String> OPTIONS = java.util.Set.of("min-bits", "max-bits", "samples", "from", "to", "sizes",
+            "count", "interval-ms", "wait-s", "i2cp", "nodes", "items", "kill", "find-timeout-s", "builtin", "rounds", "hops", "dir",
+            "csv", "kb", "in", "leave-out", "raw", "zero-hop", "out");
+
+    /** What is wrong with the options, or {@code null}: one that is ignored would only show in the results, if at all. */
+    static String wrong(String[] args) {
+        java.util.Set<String> had = new java.util.HashSet<>();
+        for (int i = 1; i < args.length; i++) {
+            String k = args[i].startsWith("--") ? args[i].substring(2) : "";
+            if (!OPTIONS.contains(k)) {
+                return "unknown option: " + args[i];
+            }
+            if (!had.add(k)) {
+                return "twice: " + args[i] + " (put several values into one, with commas)";
+            }
+            if (!k.equals("zero-hop") && ++i == args.length) {
+                return "no value after --" + k;
+            }
+        }
+        return null;
+    }
+
     private static Map<String, String> options(String[] args) {
+        String wrong = wrong(args);
+        if (wrong != null) {
+            System.err.println(wrong);
+            usage();
+        }
         Map<String, String> o = new HashMap<>();
         for (int i = 1; i < args.length; i++) {
-            if (!args[i].startsWith("--")) {
-                usage();
-            }
             String k = args[i].substring(2);
             if (k.equals("zero-hop")) {
                 o.put(k, "");
-            } else if (i + 1 < args.length) {
-                o.put(k, args[++i]);
             } else {
-                usage();
+                o.put(k, args[++i]);
             }
         }
         return o;

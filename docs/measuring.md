@@ -43,11 +43,13 @@ nearly always. Leave it out, and the measurement never asks it or stores with it
     tegami-measure network --i2cp 127.0.0.1:7654 --builtin /usr/share/tegami-node/builtin-nodes.txt \
         --leave-out NAME.b32.i2p --csv network.csv
 
-The first line shows the name. At least one other built-in node has to be there. If the node is not seen in the network at all, the program says so: the
-name may be wrong then. Name every Tegami program on that router: `tegami-echo` and the others are nodes, too. For one without `/status`, this makes
+The first line shows the name. At least one other built-in node has to be there. Name every Tegami program on that router: `tegami-echo` and the others are nodes, too. For one without `/status`, this makes
 the name from the file `destination.txt` in its data directory:
 
-    tr -- '~-' '/+' < destination.txt | base64 -d | openssl dgst -sha256 -binary | base32 -w0 | tr -d = | tr A-Z a-z; echo .b32.i2p
+    sudo cat /var/lib/tegami-echo/destination.txt | tr -- '~-' '/+' | base64 -d | openssl dgst -sha256 -binary | base32 -w0 | tr -d = | tr A-Z a-z; echo .b32.i2p
+
+If that says `4oymiquy7q...`, it could not read the file. `tegami-measure` tells for each name whether it has seen the node, and it names any node
+that answers too soon to be on another router.
 
 They still share the bandwidth of the router, and other relays may still use that node, which then is as far away as any other. A router elsewhere says more.
 

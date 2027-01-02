@@ -119,9 +119,26 @@ final class NetworkMeasurement {
         return this;
     }
 
-    /** Whether one of them was come across, or the name may be wrong. */
-    boolean metLeftOut() {
+    /** Those that were come across; the other names may be wrong. */
+    java.util.Set<String> metLeftOut() {
         return probe.metLeftOut();
+    }
+
+    /** No answer comes through tunnels so soon: the nearest other router is further away. */
+    static final long SAME_ROUTER_MILLIS = 30;
+    private final java.util.Set<String> near = new java.util.LinkedHashSet<>();
+
+    /** Notes a node that answered too soon to be elsewhere. */
+    void answered(String name, long ms) {
+        if (ms < SAME_ROUTER_MILLIS && near.add(name)) {
+            System.err.println(name + " answered after " + ms + " ms, so it is on the same router, and makes the results"
+                    + " too good. Leave it out with --leave-out.");
+        }
+    }
+
+    /** The nodes that are on the same router, by what they took. */
+    java.util.Set<String> near() {
+        return near;
     }
 
     private void took(String what, Object variant, boolean ok, long since) throws IOException {
@@ -148,7 +165,12 @@ final class NetworkMeasurement {
         Collections.shuffle(peers, random);
         for (Peer p : peers.subList(0, Math.min(ASKED, peers.size()))) {
             long t = clock.now();
-            took("ask", "direct", Boolean.TRUE.equals(clock.await(probe.ask(p.destination()), 2 * MINUTE)), t);
+            boolean answer = Boolean.TRUE.equals(clock.await(probe.ask(p.destination()), 2 * MINUTE));
+            long ms = clock.now() - t;
+            took("ask", "direct", answer, t);
+            if (answer) {
+                answered(p.destination().b32(), ms);
+            }
         }
         long t = clock.now();
         List<I2PDestination> found = clock.await(dht.findClosest(Bytes32.random(random)), 6 * MINUTE);

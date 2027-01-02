@@ -31,6 +31,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.BooleanSupplier;
 
 import org.junit.jupiter.api.Test;
@@ -129,23 +130,31 @@ class NetworkMeasurementTest {
     void aNodeThatIsLeftOutIsNotAsked() throws Exception {
         network();
         Node near = nodes.get(0);
+        Node learnt = nodes.get(5); // no built-in one: others tell of it
         Files.writeString(tmp.resolve("builtin-nodes.txt"), Files.readString(tmp.resolve("n0/destination.txt"))
                 + Files.readString(tmp.resolve("n1/destination.txt")));
         Node mine = node("mine", false);
         List<String> asked = new ArrayList<>();
-        near.messenger().setRequestHandler((from, r) -> {
-            if (from.equals(mine.destination())) {
-                asked.add(r.toString());
-            }
-            return null; // nor would it answer
-        });
+        for (Node n : List.of(near, learnt)) {
+            n.messenger().setRequestHandler((from, r) -> {
+                if (from.equals(mine.destination())) {
+                    asked.add(r.toString());
+                }
+                return null; // nor would it answer
+            });
+        }
+        mine.dht().routingTable().seen(learnt.destination(), s.now()); // it spoke first
+        String nobody = "b".repeat(52) + ".b32.i2p";
         Samples out = new Samples(null);
-        NetworkMeasurement m = new NetworkMeasurement(mine, clock, out).leaveOut(List.of(near.destination().b32()));
+        NetworkMeasurement m = new NetworkMeasurement(mine, clock, out).leaveOut(
+                List.of(near.destination().b32(), learnt.destination().b32(), nobody));
+        assertEquals(0, mine.dht().routingTable().size());
         assertTrue(m.join(2));
         m.round(List.of(1, 2));
         assertEquals(List.of(), asked);
-        assertTrue(m.metLeftOut());
-        assertEquals(7, out.of("#peers", "").get(0).value());
+        assertEquals(Set.of(near.destination().b32(), learnt.destination().b32()), m.metLeftOut());
+        assertEquals(Set.of(), m.near(), "all others are seconds away");
+        assertEquals(6, out.of("#peers", "").get(0).value());
         for (String what : List.of("store", "fetch", "lookup")) {
             assertTrue(out.of(what, "direct").get(0).ok(), what);
         }
@@ -157,9 +166,38 @@ class NetworkMeasurementTest {
         String name = "a".repeat(52) + ".b32.i2p";
         assertEquals(List.of(), MeasureMain.leftOut(Map.of()));
         assertEquals(List.of(name, name), MeasureMain.leftOut(Map.of("leave-out", name + ", " + name.toUpperCase(Locale.ROOT))));
-        for (String bad : List.of("", "tegami.i2p", "a".repeat(51) + ".b32.i2p")) {
+        for (String bad : List.of("", "tegami.i2p", "a".repeat(51) + ".b32.i2p", MeasureMain.NAME_OF_NOTHING)) {
             assertThrows(IllegalArgumentException.class, () -> MeasureMain.leftOut(Map.of("leave-out", bad)), bad);
         }
+    }
+
+    @Test
+    void noOptionIsIgnored() {
+        assertEquals(null, MeasureMain.wrong("network --i2cp h:1 --zero-hop --builtin f --leave-out a,b".split(" ")));
+        for (String bad : List.of("network --leaveout a", "network --leave-out a --leave-out b", "network --leave-out a b",
+                "network --leave-out")) {
+            assertTrue(MeasureMain.wrong(bad.split(" ")) != null, bad);
+        }
+    }
+
+    @Test
+    void theNameOfNothing() throws Exception {
+        byte[] h = java.security.MessageDigest.getInstance("SHA-256").digest();
+        StringBuilder b = new StringBuilder();
+        for (char c : new java.math.BigInteger(1, h).shiftLeft(4).toString(32).toCharArray()) {
+            b.append("abcdefghijklmnopqrstuvwxyz234567".charAt(Character.digit(c, 32)));
+        }
+        assertEquals(MeasureMain.NAME_OF_NOTHING, b + ".b32.i2p");
+    }
+
+    @Test
+    void aNodeOnTheSameRouterIsNoticed() throws Exception {
+        NetworkMeasurement m = new NetworkMeasurement(node("mine", false), clock, new Samples(null));
+        m.answered("far", 700);
+        m.answered("near", 3);
+        m.answered("near", 2);
+        assertEquals(Set.of("near"), m.near());
+        close(nodes);
     }
 
     @Test

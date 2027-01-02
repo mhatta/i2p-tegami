@@ -75,24 +75,34 @@ public final class RoutingTable {
     }
 
     private volatile java.util.Set<String> leftOut = java.util.Set.of();
-    private volatile boolean metLeftOut;
+    private final java.util.Set<String> metLeftOut = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     /** Never takes in the nodes with these {@code .b32.i2p} names; for measurements only ({@link Probe}). */
-    void leaveOut(java.util.Collection<String> names) {
+    synchronized void leaveOut(java.util.Collection<String> names) {
         leftOut = java.util.Set.copyOf(names);
+        // one may have been heard from already
+        for (Peer p : peers()) {
+            if (isLeftOut(p.destination())) {
+                remove(p.destination());
+            }
+        }
     }
 
     boolean isLeftOut(I2PDestination d) {
-        if (leftOut.isEmpty() || !leftOut.contains(d.b32())) {
+        if (leftOut.isEmpty()) {
             return false;
         }
-        metLeftOut = true;
+        String name = d.b32();
+        if (!leftOut.contains(name)) {
+            return false;
+        }
+        metLeftOut.add(name);
         return true;
     }
 
-    /** Whether {@link #isLeftOut} was ever true. */
-    boolean metLeftOut() {
-        return metLeftOut;
+    /** The names for which {@link #isLeftOut} was ever true. */
+    java.util.Set<String> metLeftOut() {
+        return java.util.Set.copyOf(metLeftOut);
     }
 
     public I2PDestination local() {
