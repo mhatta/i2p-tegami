@@ -103,6 +103,8 @@
         <table class="list"><thead><tr><th data-t="from"></th><th data-t="subject"></th><th data-t="inbox.received"></th></tr></thead>
           <tbody id="inbox-rows"></tbody></table>
         <p id="inbox-empty" class="muted" hidden></p>
+        <p id="inbox-try" hidden><button class="quiet try" data-t="try"></button></p>
+        <p id="inbox-checked" class="muted"></p>
         <div id="inbox-coming" class="muted"></div>
       </div>
 
@@ -166,6 +168,7 @@
           <label><span data-t="to"></span> <input name="to" list="contact-list" data-t-placeholder="write.to-hint" autocomplete="off">
             <span id="c-to-names" class="names"></span></label>
           <datalist id="contact-list"></datalist>
+          <p id="c-test" class="notice-box" data-t="try.note" hidden></p>
           <p><button type="button" id="c-more" class="quiet" data-t="write.copies"></button></p>
           <div id="c-copies" hidden>
             <label><span data-t="cc"></span> <input name="cc" autocomplete="off"><span id="c-cc-names" class="names"></span></label>
@@ -281,7 +284,8 @@
           <button type="submit" data-t="identities.new"></button>
           <p class="error" role="alert"></p>
         </form>
-        <p><button id="recover-open" class="quiet" data-t="recover"></button></p>
+        <p><button id="recover-open" class="quiet" data-t="recover"></button>
+          <button class="quiet try" data-t="try"></button></p>
       </div>
     </div>
   </section>

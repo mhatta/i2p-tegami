@@ -54,6 +54,17 @@
     <string name="inbox">Inbox</string>
     <string name="inbox_empty">No mail yet</string>
     <string name="inbox_empty_text">Give someone your address. Mail takes a while to arrive.</string>
+    <string name="last_checked">Last looked for mail: %1$s</string>
+    <string name="not_checked">Not looked for mail yet</string>
+    <string name="name_unread">%1$s (%2$d)</string>
+    <string name="try_out">Write to the test address</string>
+    <string name="try_subject">Test</string>
+    <string name="try_text">Is this thing on?</string>
+    <string name="try_note">A program answers at this address, usually after some minutes. The answer comes from someone not in your contacts. Send it signed: it cannot answer anonymous mail. Write nothing that matters. The author of Tegami runs it, and could read the mail and see your address. It answers up to five mails a day from one address.</string>
+    <plurals name="unread_at">
+        <item quantity="one">%1$s has %2$d unread mail. Tap to see it.</item>
+        <item quantity="other">%1$s has %2$d unread mails. Tap to see them.</item>
+    </plurals>
     <string name="check_now">Check now</string>
     <string name="checking">Looking for mail…</string>
     <string name="check_incomplete">Not every mailbox could be read. There may be more mail; try again in a moment.</string>

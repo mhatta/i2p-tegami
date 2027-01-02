@@ -219,7 +219,8 @@ The inbox shows who a mail is from:
 
 ### Nobody to write to?
 
-Write to the test address. A program there answers by itself, in English and Japanese:
+Write to the test address. A program there answers by itself, in English and Japanese. From 0.6.2, **Write to the test address** is
+in the empty inbox and with your addresses; before that, copy it from here:
 
 ```
 tg1ak6eupqhan54ayjgefyfar7fapzplv7docsai7zuzckph4hcbhq5bcmgtrfa@tegami
@@ -249,6 +250,8 @@ address posted in public is tied to the name you post it under, so make one just
   cannot answer. See also [the questions below](#how-do-you-prevent-abuse-of-anonymous-mail).
 - The first mail to someone carries about 100 KB of attachments. More fits once
   they have answered.
+- The inbox says when Tegami **last looked for mail** (from 0.6.2): what was sent later is not there yet. That time is of a look that
+  got through to all mailboxes. With several addresses, the number of unread mails is beside each of them.
 - **Photos** often say where and when they were taken, and with which camera. From 0.6.2 Tegami tells you when you attach
   one, and takes it out before sending unless you untick that. The picture itself is not changed. It knows JPEG, PNG, WebP, HEIC and AVIF;
   of videos and raw pictures it can only tell that they name a place. It looks neither into documents, which may name their author, nor at

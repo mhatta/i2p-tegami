@@ -66,6 +66,7 @@ import i2p.tegami.android.MainViewModel
 import i2p.tegami.android.Place
 import i2p.tegami.android.R
 import i2p.tegami.client.SentMail
+import i2p.tegami.client.TegamiClient
 
 @Composable
 fun ComposeScreen(model: MainViewModel) {
@@ -110,6 +111,9 @@ fun ComposeScreen(model: MainViewModel) {
                 Quiet(stringResource(R.string.copies_note))
             } else {
                 TextButton({ copies = true }) { Text(stringResource(R.string.copies)) }
+            }
+            if (SentMail.Kind.entries.any { k -> d.addresses(k).any { it.removeSuffix("@tegami") == TegamiClient.TEST_ADDRESS } }) {
+                Quiet(stringResource(R.string.try_note))
             }
             OutlinedTextField(
                 d.subject,

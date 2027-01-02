@@ -352,6 +352,17 @@ class EngineTest {
         }
     }
 
+    /** What the page shows beside each address. Nobody writes here: that mail counts is tested with the client. */
+    @Test
+    void eachInboxSaysWhenItWasRead() throws Exception {
+        a = engine("a", "");
+        ok(a, "POST", "/setup", null, body("password", "correct horse"));
+        String alice = (String) map(ok(a, "POST", "/identities", null, body("name", "Alice"))).get("address");
+        assertEquals(List.of(Map.of("address", alice, "unseen", 0L, "checked", 0L)), ok(a, "GET", "/identities/inboxes", "background=1", null));
+        String test = (String) map(ok(a, "GET", "/status", null, null)).get("testAddress");
+        assertEquals(test, i2p.tegami.crypto.Address.parse(test).toString(), "without a slip of the pen");
+    }
+
     @Test
     void aBackupIsRestoredInAnotherEngine() throws Exception {
         a = engine("a", "");

@@ -78,6 +78,10 @@ data class Mine(
     val replaced: Long = 0,
     /** Whether it was replaced on another device after that. */
     val elsewhere: Boolean = false,
+    /** How much mail in its inbox was not opened yet. */
+    val unread: Int = 0,
+    /** When all its mailboxes were read the last time, 0 if they were not since the store was opened. */
+    val checked: Long = 0,
 ) {
     val mailAddress: String get() = "$address@tegami"
 
@@ -474,7 +478,7 @@ class MainViewModel(
                 val ids = client.identities().map {
                     val a = it.address().toString()
                     Mine(it.name(), a, it.published() > 0, it.oldAddress()?.toString(), client.takesAnonymous(a), it.pow(), it.hasReserveKey(), it.copied(),
-                        it.replaced(), client.replacedElsewhere(a))
+                        it.replaced(), client.replacedElsewhere(a), client.unseen(a), client.lastCheck(a))
                 }
                 val address = current.takeIf { c -> ids.any { it.address == c } } ?: ids.firstOrNull()?.address
                 val contacts = client.contacts()
@@ -1033,6 +1037,11 @@ class MainViewModel(
 
     fun writeTo(address: String) {
         start(Draft(current ?: return, to = "$address@tegami"))
+    }
+
+    /** Writes to the address that answers by itself. */
+    fun tryOut(subject: String, text: String) {
+        start(Draft(current ?: return, to = TegamiClient.TEST_ADDRESS + "@tegami", subject = subject, text = text))
     }
 
     /** The others that the open mail names under To and Cc. */

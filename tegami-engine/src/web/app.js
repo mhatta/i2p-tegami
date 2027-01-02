@@ -164,7 +164,7 @@ function wipe() {
   state.current = null;
   state.contacts = [];
   state.identities = [];
-  for (const i of ['m-subject', 'm-from', 'm-signer', 'm-to', 'm-cc', 'm-bcc', 'm-date', 'm-atts', 'm-text', 'm-poses', 'inbox-rows', 'inbox-coming', 'trash-rows', 'draft-rows', 'draft-count', 'sent-rows',
+  for (const i of ['m-subject', 'm-from', 'm-signer', 'm-to', 'm-cc', 'm-bcc', 'm-date', 'm-atts', 'm-text', 'm-poses', 'inbox-rows', 'inbox-checked', 'inbox-coming', 'trash-rows', 'draft-rows', 'draft-count', 'sent-rows',
     'contact-rows', 'contact-list', 'identity-list', 'mp-rows', 'mp-user', 'mp-new-text', 'mp-new-user', 'mp-new-pw',
     'qr-name', 'qr', 'qr-address', 'unread', 'new-address-list', 'notice', 'identity', 'c-from', 'c-contact',
     'c-to-names', 'c-cc-names', 'c-bcc-names']) $(i).replaceChildren();
@@ -657,6 +657,16 @@ function showRecipients() {
       ? names.map((a) => nameOf(a) || t('write.not-in-contacts')).map((name, i) =>
         (isBlocked(names[i]) ? t('write.blocked', { name }) : name)).join(', ') : '';
   }
+  $('c-test').hidden = !FIELDS.some((name) => addressesIn(name).some((a) => a.toLowerCase().replace(/@tegami$/, '') === state.status.testAddress));
+}
+
+/** A mail to the address that answers by itself. */
+function tryOut() {
+  if (!state.identity) { // nobody could be answered
+    notice(t('identities.first'));
+    return;
+  }
+  compose({ to: state.status.testAddress + '@tegami', subject: t('try.subject'), text: t('try.text') });
 }
 
 function addRecipient(address) {
@@ -716,6 +726,7 @@ async function showInbox(background) {
     const unread = list.filter((m) => !m.seen).length;
     $('unread').textContent = unread ? '(' + unread + ')' : '';
   }
+  $('inbox-try').hidden = list.length > 0 || !!words || state.status.mail.movedAway;
   $('inbox-empty').hidden = list.length > 0;
   $('inbox-empty').textContent = t(words ? 'search.none' : 'inbox.empty');
   $('inbox-rows').replaceChildren(...list.map((m) => mailRow(m)));
@@ -724,6 +735,20 @@ async function showInbox(background) {
   $('inbox-coming').replaceChildren(...coming.map((c) =>
     el('p', null, t(c.stalled ? 'inbox.stalled' : 'inbox.coming', { have: c.have, of: c.of, when: when(c.last) }), ' ',
       c.stalled ? el('button', { class: 'quiet', onclick: () => dropIncoming(c) }, t('inbox.drop')) : null)));
+  await showInboxes();
+}
+
+/** When mail was looked for, and how much of it is unread at each address. */
+async function showInboxes() {
+  const all = await api('GET', '/identities/inboxes' + q({ background: 1 }));
+  const mine = all.find((i) => i.address === state.identity);
+  $('inbox-checked').textContent = !mine ? '' : mine.checked ? t('inbox.checked', { when: when(mine.checked) }) : t('inbox.not-checked');
+  for (const o of $('identity').options) {
+    const name = (state.identities.find((i) => i.address === o.value) || {}).name;
+    const { unseen } = all.find((i) => i.address === o.value) || {};
+    const text = name + (unseen ? ' (' + unseen + ')' : '');
+    if (name !== undefined && o.textContent !== text) o.textContent = text;
+  }
 }
 
 async function dropIncoming(c) {
@@ -1511,6 +1536,7 @@ function wire() {
   $('c-close').addEventListener('click', () => showInbox());
   $('c-discard').addEventListener('click', discardDraft);
   $('compose-form').addEventListener('input', draftChanged);
+  for (const b of document.querySelectorAll('.try')) b.addEventListener('click', tryOut);
   $('c-files').addEventListener('change', () => {
     state.looking = lookAtPictures().catch((err) => showError($('compose-form'), err));
   });

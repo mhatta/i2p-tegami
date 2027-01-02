@@ -149,6 +149,13 @@ class TegamiClientTest {
         refused(Reason.LOCKED, () -> b.messages(bob));
         b.unlock(utf8("battery staple"));
         MessageSummary m = b.messages(bob).get(0);
+        assertEquals(1, b.unseen(bob));
+        assertTrue(b.lastCheck(bob) > 0 && b.lastCheck(bob) <= s.now());
+        String other = b.createIdentity("Bob at work").address().toString();
+        assertEquals(0, b.unseen(other));
+        assertEquals(0, b.lastCheck(other), "not looked there yet");
+        b.deleteIdentity(other, utf8("battery staple"));
+        refused(Reason.NO_SUCH_IDENTITY, () -> b.unseen(other));
         assertEquals(alice, m.signer());
         assertEquals("手紙", m.subject());
         assertEquals(1, m.attachments());
@@ -616,16 +623,24 @@ class TegamiClientTest {
         a.startNode(net.addNode());
         a.setup(utf8("correct horse"));
         a.setAutoLockMinutes(0);
-        a.createIdentity("Alice");
+        String alice = a.createIdentity("Alice").address().toString();
         a.setRelays(RelayMode.ALWAYS); // and there are none
         assertFalse(a.status().checkIncomplete());
         a.check();
         assertTrue(s.runUntil(() -> !a.checking(), 3_600_000));
         assertTrue(a.status().checkIncomplete());
+        assertEquals(0, a.lastCheck(alice));
         a.setRelays(RelayMode.AUTO);
         a.check();
         assertTrue(s.runUntil(() -> !a.checking(), 3_600_000));
         assertFalse(a.status().checkIncomplete());
+        long then = a.lastCheck(alice);
+        assertTrue(then > 0);
+        // one that fails does not count
+        a.setRelays(RelayMode.ALWAYS);
+        a.check();
+        assertTrue(s.runUntil(() -> !a.checking(), 3_600_000));
+        assertEquals(then, a.lastCheck(alice));
     }
 
     /** The clock goes on while a phone sleeps, but no timer runs. */

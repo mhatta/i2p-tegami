@@ -68,6 +68,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
@@ -78,6 +79,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import i2p.tegami.android.Mail
 import i2p.tegami.android.MainViewModel
+import i2p.tegami.android.Mine
 import i2p.tegami.android.Place
 import i2p.tegami.android.R
 import i2p.tegami.android.Sender
@@ -122,6 +124,7 @@ fun InboxScreen(model: MainViewModel, s: Status) {
             OfferNotices(model)
         }
         if (model.search == null) {
+            model.identities.orEmpty().filter { it.unread > 0 && it.address != model.current }.forEach { Elsewhere(it) { model.show(it.address) } }
             model.incoming.filter { it.stalled }.forEach { Stalled(model, it) }
             model.incoming.filter { !it.stalled }.forEach {
                 Quiet(stringResource(R.string.incoming, it.have, it.of), Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
@@ -134,12 +137,38 @@ fun InboxScreen(model: MainViewModel, s: Status) {
                 Empty(stringResource(R.string.search_none), stringResource(R.string.search_none_text))
             mails.isEmpty() -> Empty(stringResource(R.string.inbox_empty), stringResource(R.string.inbox_empty_text)) {
                 OutlinedButton({ model.go(Place.Address) }) { Text(stringResource(R.string.address_title)) }
+                if (!s.movedAway) {
+                    TryOut(model)
+                }
             }
             // room below, so that the button does not cover the last one
             else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
                 items(mails, { it.summary.id() }) { m -> MailRow(m) { model.go(Place.Message(m.summary.id())) } }
             }
         }
+    }
+}
+
+/** A mail to the address that answers, for those who have nobody to write to yet. */
+@Composable
+internal fun TryOut(model: MainViewModel, modifier: Modifier = Modifier) {
+    val subject = stringResource(R.string.try_subject)
+    val text = stringResource(R.string.try_text)
+    TextButton({ model.tryOut(subject, text) }, modifier) { Text(stringResource(R.string.try_out)) }
+}
+
+/** Unread mail at another of the user's addresses: the notification does not say at which. */
+@Composable
+private fun Elsewhere(i: Mine, show: () -> Unit) {
+    Surface(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clickable(onClick = show),
+        MaterialTheme.shapes.medium,
+        MaterialTheme.colorScheme.secondaryContainer,
+    ) {
+        Text(
+            pluralStringResource(R.plurals.unread_at, i.unread, i.name, i.unread),
+            Modifier.padding(horizontal = 16.dp, vertical = 14.dp), style = MaterialTheme.typography.bodyMedium,
+        )
     }
 }
 
@@ -244,7 +273,7 @@ private fun IdentityMenu(model: MainViewModel) {
         DropdownMenu(open, { open = false }) {
             model.identities.orEmpty().forEach { i ->
                 DropdownMenuItem(
-                    { Text(i.name) },
+                    { Text(if (i.unread > 0) stringResource(R.string.name_unread, i.name, i.unread) else i.name) },
                     { open = false; model.show(i.address) },
                     trailingIcon = if (i.address == model.current) ({ Icon(painterResource(R.drawable.ic_done), null) }) else null,
                 )
@@ -273,7 +302,12 @@ private fun StatusLine(model: MainViewModel, s: Status) {
         }
         // what the relays are for, and the setting, are there
         val open = Modifier.weight(1f).clickable(onClickLabel = stringResource(R.string.status_open)) { model.go(Place.Privacy) }
-        Quiet(text, open.padding(vertical = 14.dp))
+        Column(open.padding(vertical = 10.dp)) {
+            Quiet(text)
+            model.currentIdentity?.let {
+                Quiet(if (it.checked > 0) stringResource(R.string.last_checked, listTime(it.checked)) else stringResource(R.string.not_checked))
+            }
+        }
         when {
             s.checking -> CircularProgressIndicator(Modifier.padding(14.dp).size(20.dp), strokeWidth = 2.dp)
             s.node == Status.NodeState.FAILED ->

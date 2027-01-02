@@ -926,6 +926,8 @@ public final class MailClient implements AutoCloseable {
     private final java.util.Set<Wanted> fetching = new java.util.HashSet<>();
     /** When all the days of a mailbox were last read, by its base; not kept over a restart. */
     private final Map<Bytes32, Long> readInFull = new HashMap<>();
+    /** When all mailboxes of an identity were read the last time, by its address hash. */
+    private final Map<Bytes32, Long> lastPoll = new HashMap<>();
     /** When all of a mailbox of one day was last read and nothing in it was missing, by its key; as above. */
     private final Map<Bytes32, Long> readToEnd = new HashMap<>();
     /** When a reading of a mailbox last left something for later. Readings can overlap. */
@@ -1090,12 +1092,20 @@ public final class MailClient implements AutoCloseable {
                             }
                         }
                     }
+                    if (unread.isEmpty()) {
+                        lastPoll.put(id.ah(), scheduler.now());
+                    }
                     save();
                 }
             }
             return reason[0] == null ? CompletableFuture.completedFuture(List.copyOf(got))
                     : Futures.failed(reason[0]);
         });
+    }
+
+    /** When {@link #poll} last got through all mailboxes of {@code id}, or 0 if it has not since this was opened. */
+    public synchronized long lastPoll(Identity id) {
+        return lastPoll.getOrDefault(id.ah(), 0L);
     }
 
     /** The reading of one mailbox of one day. */

@@ -50,6 +50,16 @@
     <string name="inbox">受信箱</string>
     <string name="inbox_empty">まだメールはありません</string>
     <string name="inbox_empty_text">アドレスを相手に伝えてください。メールが届くまでには時間がかかります。</string>
+    <string name="last_checked">最後の確認：%1$s</string>
+    <string name="not_checked">まだ新着を確認していません</string>
+    <string name="name_unread">%1$s（%2$d）</string>
+    <string name="try_out">試験用アドレスに送ってみる</string>
+    <string name="try_subject">テスト</string>
+    <string name="try_text">テストです。</string>
+    <string name="try_note">このアドレスでは、プログラムが自動で返事をします。返事はふつう数分後に、連絡先にない人から届きます。匿名のメールには返事ができないので、署名を付けて送ってください。大事なことは書かないでください。運用しているのはTegamiの作者で、メールの中身とあなたのアドレスを見ることができます。返事は、一つのアドレスにつき1日5通までです。</string>
+    <plurals name="unread_at">
+        <item quantity="other">「%1$s」に未読のメールが%2$d通あります。タップすると開きます。</item>
+    </plurals>
     <string name="check_now">いま確認する</string>
     <string name="checking">新着を確認しています…</string>
     <string name="check_incomplete">確認しきれませんでした。まだメールがあるかもしれません。少し待って、もう一度確認してください。</string>

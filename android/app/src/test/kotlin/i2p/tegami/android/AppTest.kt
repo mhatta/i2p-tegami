@@ -862,4 +862,41 @@ class AppTest {
         ui.onNodeWithText(text(R.string.router_later)).performScrollTo().assertIsDisplayed()
         picture("21-small")
     }
+
+    /** Mail at an address that is not shown is pointed at, and there is somebody to write to. */
+    @Test
+    fun mailAtAnotherAddress() {
+        val r = ready()
+        val work = app.createIdentity("仕事用").address().toString()
+        assertTrue(scheduler.runUntil({ app.identity(work).published() > 0 }, 7_200_000))
+        val model = show(r.host)
+        see(text(R.string.not_checked))
+        see(text(R.string.try_out))
+        picture("38-empty")
+        r.friend.send(r.hayashi, work, "会議", "十時からです。", listOf(), true)
+        assertTrue(scheduler.runUntil({ r.friend.sent().none { it.state().name == "SENDING" } }, 7_200_000))
+        app.check()
+        assertTrue(scheduler.runUntil({ !app.checking() }, 7_200_000))
+        settle()
+        val hint = context.resources.getQuantityString(R.plurals.unread_at, 1, "仕事用", 1)
+        see(hint)
+        picture("39-elsewhere")
+        ui.onNodeWithText(hint).performClick()
+        see("会議")
+        assertEquals(work, model.current)
+        ui.onNodeWithText("会議").performClick()
+        see("十時からです")
+        model.back()
+        settle()
+        assertEquals(0, app.unseen())
+
+        model.show(r.me)
+        settle()
+        tap(R.string.try_out)
+        see(text(R.string.try_note))
+        assertEquals(TegamiClient.TEST_ADDRESS + "@tegami", model.draft!!.to)
+        assertEquals(r.me, model.draft!!.from)
+        assertTrue(model.draft!!.signed)
+        picture("40-try")
+    }
 }

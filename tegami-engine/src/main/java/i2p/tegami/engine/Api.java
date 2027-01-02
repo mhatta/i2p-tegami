@@ -68,6 +68,7 @@ import i2p.tegami.crypto.ReserveCopy;
  * POST /setup {password}               creates the local store
  * POST /unlock {password}   POST /lock
  * GET  /identities                     POST /identities {name}
+ * GET  /identities/inboxes            {address, unseen, checked}: mail not opened yet, and when all was read last, or 0
  * POST /identities/publish {identity}
  * GET  /identities/qr?identity=A       the QR code of its address: a string of 0 and 1 for each row
  * POST /identities/rename {identity, name}   POST /identities/delete {identity, password}
@@ -185,6 +186,14 @@ final class Api {
                     List<Object> l = new ArrayList<>();
                     for (Identity id : client.identities()) {
                         l.add(identity(id));
+                    }
+                    result = l;
+                }
+                case "GET /identities/inboxes" -> {
+                    List<Object> l = new ArrayList<>();
+                    for (Identity id : client.identities()) {
+                        String a = id.address().toString();
+                        l.add(Map.of("address", a, "unseen", client.unseen(a), "checked", client.lastCheck(a)));
                     }
                     result = l;
                 }
@@ -605,6 +614,7 @@ final class Api {
         m.put("movedAway", c.movedAway());
         s.put("mail", m);
         s.put("sendRate", engine.sendRate());
+        s.put("testAddress", TegamiClient.TEST_ADDRESS);
         Map<String, Object> r = new LinkedHashMap<>();
         r.put("mode", c.relays().mode().key());
         r.put("known", c.relays().known());

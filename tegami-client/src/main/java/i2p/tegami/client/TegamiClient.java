@@ -123,6 +123,8 @@ public final class TegamiClient implements AutoCloseable {
      * key: first things first. A day of it may only be said ({@code FROM} of the first key).
      */
     static final long RESERVE_HINT_AFTER_MS = 2 * 86_400_000L;
+    /** Answers each signed mail by itself, for those who have nobody to write to yet; its operator can read what it gets. */
+    public static final String TEST_ADDRESS = "tg1ak6eupqhan54ayjgefyfar7fapzplv7docsai7zuzckph4hcbhq5bcmgtrfa";
     /** The store was given up for its backup: nothing is fetched or sent. */
     private static final String MOVED_AWAY = "movedAway";
     /** The store was restored, and its identities need new encryption keys before anything else. */
@@ -1820,17 +1822,36 @@ public final class TegamiClient implements AutoCloseable {
             m = mailBehindTheScreen();
             f = folders;
         }
+        int n = 0;
+        for (Identity id : m.identities()) {
+            n += unseen(m, f, id);
+        }
+        return n;
+    }
+
+    /** As {@link #unseen()}, in the inbox of one address, for a screen. */
+    public int unseen(String address) throws IOException {
+        return unseen(mail(), folders(), identity(address));
+    }
+
+    private static int unseen(MailClient m, Folders f, Identity id) throws IOException {
         Set<String> seen = f.seen();
         Set<String> elsewhere = f.places().keySet();
         int n = 0;
-        for (Identity id : m.identities()) {
-            for (Bytes32 msid : m.messageIds(id)) {
-                if (!seen.contains(key(id, msid)) && !elsewhere.contains(key(id, msid))) {
-                    n++;
-                }
+        for (Bytes32 msid : m.messageIds(id)) {
+            if (!seen.contains(key(id, msid)) && !elsewhere.contains(key(id, msid))) {
+                n++;
             }
         }
         return n;
+    }
+
+    /**
+     * When all mailboxes of an address were read the last time, or 0 if they
+     * were not since the store was opened: mail that came later is not here yet.
+     */
+    public long lastCheck(String address) {
+        return mail().lastPoll(identity(address));
     }
 
     /**
