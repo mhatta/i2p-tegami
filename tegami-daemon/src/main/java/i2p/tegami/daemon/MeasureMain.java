@@ -170,11 +170,12 @@ public final class MeasureMain {
     }
 
     /** Prints what there is when the user stops a run with Ctrl-C. */
-    private static Thread whenStopped(Samples out) {
+    private static Thread whenStopped(Samples out, Runnable also) {
         Thread t = new Thread(() -> {
             Report r = new Report();
             out.report(r);
             System.out.println(r);
+            also.run();
         });
         Runtime.getRuntime().addShutdownHook(t);
         return t;
@@ -186,15 +187,26 @@ public final class MeasureMain {
         String i2cp = need(o, "i2cp");
         Path builtin = builtin(o);
         Samples out = new Samples(o.containsKey("csv") ? Path.of(o.get("csv")) : null);
-        Thread stopped = whenStopped(out);
+        List<String> names;
+        try (java.io.Reader in = Files.newBufferedReader(builtin)) {
+            names = i2p.tegami.dht.BuiltinNodes.read(in).stream().map(d -> d.b32()).toList();
+        }
+        NetworkMeasurement[] running = new NetworkMeasurement[1];
+        Thread stopped = whenStopped(out, () -> {
+            if (running[0] != null) {
+                System.err.println(running[0].nodes(names));
+            }
+        });
         try (Node n = node(i2cp, zeroHop, dir(o), builtin, new RealScheduler(4))) {
             NetworkMeasurement m = new NetworkMeasurement(n, Clock.REAL, out).leaveOut(leftOut);
+            running[0] = m;
             if (m.join(java.util.Collections.max(hops))) {
                 checkLeftOut(leftOut, m);
                 int rounds = num(o, "rounds", 10);
                 for (int i = 0; i < rounds; i++) {
                     m.round(hops);
                 }
+                System.err.println(m.nodes(names));
                 checkLeftOut(leftOut, m); // once more, where it is seen: a run takes an hour
             }
         }
@@ -209,7 +221,7 @@ public final class MeasureMain {
         Path builtin = builtin(o);
         Path dir = dir(o);
         Samples out = new Samples(o.containsKey("csv") ? Path.of(o.get("csv")) : null);
-        Thread stopped = whenStopped(out);
+        Thread stopped = whenStopped(out, () -> { });
         // the stores are made anew each time; the nodes, their peers and relays stay in --dir
         Path stores = Files.createTempDirectory("tegami-measure-mail");
         Scheduler shared = new RealScheduler(4);

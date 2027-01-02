@@ -59,6 +59,32 @@ public final class Probe {
         return dht.routingTable().metLeftOut();
     }
 
+    /** How a node answered: {@code times} has how long each answer took. */
+    public record Answered(String name, int asked, java.util.List<Long> times) {
+    }
+
+    private final java.util.Map<String, Answered> answered = new java.util.TreeMap<>();
+
+    /** From now on counts what each node answers, whatever it is asked for. */
+    public void countAnswers() {
+        dht.setAnswers((to, ok, millis) -> {
+            synchronized (answered) {
+                Answered a = answered.getOrDefault(to.b32(), new Answered(to.b32(), 0, java.util.List.of()));
+                java.util.List<Long> times = new java.util.ArrayList<>(a.times());
+                if (ok) {
+                    times.add(millis);
+                }
+                answered.put(to.b32(), new Answered(a.name(), a.asked() + 1, times));
+            }
+        });
+    }
+
+    public java.util.List<Answered> answers() {
+        synchronized (answered) {
+            return java.util.List.copyOf(answered.values());
+        }
+    }
+
     /** Asks a peer for its node record; whether it answered. */
     public CompletableFuture<Boolean> ask(I2PDestination peer) {
         return dht.askQuietly(peer, i2p.tegami.protocol.comm.NodeRecordRequest::new).thenApply(r -> r != null);

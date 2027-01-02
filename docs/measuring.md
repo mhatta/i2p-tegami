@@ -54,6 +54,12 @@ that answers too soon to be on another router.
 
 They still share the bandwidth of the router, and other relays may still use that node, which then is as far away as any other. A router elsewhere says more.
 
+### Which node is it?
+
+At the end, and when you stop it with Ctrl-C, the program shows on the screen how much each node answered of all it was asked, the worst first, and
+how long it took. Built-in nodes have their number from the list. This is neither in the report nor in the files, which name no node. A node
+that answers, but loses what it was to pass on as a relay, does not stand out here.
+
 What to look at:
 
 - **How many relays?** Tegami uses two. Compare `relay-store` and `relay-fetch` for 2 with those for 3. Each relay more costs time, and

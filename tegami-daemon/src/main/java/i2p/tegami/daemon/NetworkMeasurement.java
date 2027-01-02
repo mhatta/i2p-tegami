@@ -91,6 +91,7 @@ final class NetworkMeasurement {
         this.node = node;
         this.dht = node.dht();
         this.probe = new Probe(dht, node.relays());
+        probe.countAnswers();
         this.mail = new RelayedNetwork(dht, node.relays(), () -> false);
         this.clock = clock;
         this.out = out;
@@ -139,6 +140,27 @@ final class NetworkMeasurement {
     /** The nodes that are on the same router, by what they took. */
     java.util.Set<String> near() {
         return near;
+    }
+
+    /**
+     * What each node answered of all it was asked, the worst first. Only for
+     * the screen: it has the names, which no report and no file has.
+     *
+     * @param builtin the names of the built-in nodes, as in their list
+     */
+    String nodes(List<String> builtin) {
+        List<Probe.Answered> all = new ArrayList<>(probe.answers());
+        all.sort(java.util.Comparator.comparingDouble(a -> (double) a.times().size() / a.asked()));
+        StringBuilder b = new StringBuilder("What each node answered (not in the report):\n");
+        for (Probe.Answered a : all) {
+            List<Long> t = new ArrayList<>(a.times());
+            Collections.sort(t);
+            int i = builtin.indexOf(a.name());
+            b.append(String.format(java.util.Locale.ROOT, "  %s  %4d of %4d (%3d %%)  median %s%s%n", a.name(), t.size(), a.asked(),
+                    100 * t.size() / a.asked(), t.isEmpty() ? "-" : Report.seconds(t.get(t.size() / 2)),
+                    i < 0 ? "" : "  built-in " + (i + 1)));
+        }
+        return b.toString();
     }
 
     private void took(String what, Object variant, boolean ok, long since) throws IOException {

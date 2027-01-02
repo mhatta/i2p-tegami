@@ -300,10 +300,27 @@ public final class DhtNode implements AutoCloseable, MailNetwork {
         return ask(to, build, 0);
     }
 
+    /** Is told of each request whether it was answered, and after how long. */
+    interface Answers {
+        void asked(I2PDestination to, boolean answered, long millis);
+    }
+
+    private volatile Answers answers;
+
+    /** For measurements only ({@link Probe}). */
+    void setAnswers(Answers a) {
+        answers = a;
+    }
+
     private CompletableFuture<Response> ask(I2PDestination to, Function<Bytes32, ? extends CommPacket> build,
             long resendMillis) {
+        long asked = scheduler.now();
         return messenger.request(to, build, resendMillis).whenComplete((r, e) -> {
             long now = scheduler.now();
+            Answers a = answers;
+            if (a != null && (e == null || unwrap(e) instanceof RequestTimeoutException)) {
+                a.asked(to, e == null, now - asked);
+            }
             if (e == null) {
                 if (r.status() == Status.RATE_LIMITED) {
                     table.seen(to, now);

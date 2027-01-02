@@ -155,6 +155,9 @@ class NetworkMeasurementTest {
         assertEquals(Set.of(near.destination().b32(), learnt.destination().b32()), m.metLeftOut());
         assertEquals(Set.of(), m.near(), "all others are seconds away");
         assertEquals(6, out.of("#peers", "").get(0).value());
+        String table = m.nodes(List.of(near.destination().b32(), nodes.get(1).destination().b32()));
+        assertEquals(1 + 6, table.strip().split("\n").length, table);
+        assertTrue(table.contains("built-in 2") && !table.contains("built-in 1"), table);
         for (String what : List.of("store", "fetch", "lookup")) {
             assertTrue(out.of(what, "direct").get(0).ok(), what);
         }
