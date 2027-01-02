@@ -14,6 +14,11 @@ Trying it out
 The node prints its destination, keeps its data in conf\data and stops
 with Ctrl+C. `tegami-node.exe --version` prints the version.
 
+Before you delete this directory, or start a newer version from another
+one, stop the node and copy conf\data to the new version's conf
+directory. With an empty one the node makes new keys and becomes another
+node: a built-in node's destination is lost then.
+
 Running it in the background
 ----------------------------
 
