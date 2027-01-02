@@ -332,6 +332,26 @@ class EngineTest {
         assertEquals(423, call(a, "POST", "/drafts", null, body("text", "y"), true)[0]);
     }
 
+    /** The page asks what a picture says, and the box under it decides whether that goes along. */
+    @Test
+    void whatAPictureSaysIsTakenOutIfWanted() throws Exception {
+        a = engine("a", "");
+        ok(a, "POST", "/setup", null, body("password", "correct horse"));
+        String alice = (String) map(ok(a, "POST", "/identities", null, body("name", "Alice"))).get("address");
+        byte[] picture = Files.readAllBytes(Path.of("../tegami-client/src/test/resources/pictures/gps.jpg"));
+        String data = Base64.getEncoder().encodeToString(picture);
+        assertEquals(Map.of("location", true, "other", true, "removable", true), ok(a, "POST", "/picture", null, body("data", data)));
+        assertEquals(Map.of("location", false, "other", false, "removable", true), ok(a, "POST", "/picture", null, body("data", "QUJD")));
+        assertEquals(400, call(a, "POST", "/picture", null, body("data", "?"), true)[0]);
+        for (boolean clean : new boolean[] {true, false}) {
+            String id = (String) map(ok(a, "POST", "/send", null, body("identity", alice, "to", alice + "@tegami", "subject", "s", "text", "t",
+                    "signed", true, "attachments", List.of(body("name", "a.jpg", "type", "image/jpeg", "data", data)), "clean", clean))).get("id");
+            byte[] sent = (byte[]) call(a, "GET", "/sent/attachment", "id=" + id + "&index=0", null, true)[1];
+            assertEquals(!clean, java.util.Arrays.equals(picture, sent));
+            assertEquals(!clean, i2p.tegami.client.PictureData.look(sent).any());
+        }
+    }
+
     @Test
     void aBackupIsRestoredInAnotherEngine() throws Exception {
         a = engine("a", "");

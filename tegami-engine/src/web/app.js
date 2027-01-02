@@ -10,7 +10,9 @@ const MAX_ATTACHMENTS = 18 * 1024 * 1024;
 const state = { token: null, status: null, identities: [], identity: null, contacts: [], blocked: [], current: null,
   /** The message that the mail being written answers. */ answers: null,
   /** The draft of the mail being written: its ID once it is saved, and how often it was changed, and was as saved. */
-  draft: null };
+  draft: null,
+  /** What the chosen pictures tell, by the file; and the search for it. */
+  pictures: new Map(), looking: Promise.resolve() };
 
 // ---- API
 
@@ -1314,6 +1316,38 @@ function readFile(file) {
   });
 }
 
+/**
+ * Says what the chosen pictures tell besides what they show. The engine knows that; here only what it
+ * found is kept, by the file.
+ */
+async function lookAtPictures() {
+  const files = [...$('c-files').files];
+  const found = new Map();
+  state.pictures = found;
+  showPictures();
+  if (files.reduce((sum, f) => sum + f.size, 0) > MAX_ATTACHMENTS) return; // it is not sent anyway
+  for (const file of files) {
+    const p = await api('POST', '/picture', { data: await readFile(file) });
+    if (state.pictures !== found) return; // others were chosen meanwhile
+    if (p.location || p.other) found.set(file, p);
+    showPictures();
+  }
+}
+
+function showPictures() {
+  const all = [...state.pictures];
+  $('c-pictures').hidden = !all.length;
+  $('c-clean-row').hidden = !all.some(([, p]) => p.removable);
+  $('c-found').replaceChildren(...all.map(([file, p]) => el('li', { class: p.location ? 'where' : '' },
+    t(p.location ? 'write.picture-place' : 'write.picture-other', { name: file.name })
+      + (p.removable ? '' : ' ' + t('write.picture-stays')))));
+}
+
+/** Whether a place goes along that the user may not know of: the box cannot take it out. */
+function placesThatStay() {
+  return [...state.pictures].filter(([, p]) => p.location && !p.removable).map(([file]) => file.name);
+}
+
 async function send(e) {
   e.preventDefault();
   const f = e.target;
@@ -1329,6 +1363,9 @@ async function send(e) {
     if (total > MAX_ATTACHMENTS) {
       throw new Error(t('write.too-large', { limit: size(MAX_ATTACHMENTS), chosen: size(total) }));
     }
+    await state.looking;
+    const stay = placesThatStay();
+    if (stay.length && !confirm(t('write.picture-confirm', { names: stay.join(', ') }))) return;
     const attachments = [];
     for (const file of f.elements.files.files) {
       attachments.push({ name: file.name, type: file.type || 'application/octet-stream', data: await readFile(file) });
@@ -1340,7 +1377,7 @@ async function send(e) {
       ...(d.id ? { draft: d.id } : {}),
       identity, to: addressesIn('to'), cc: addressesIn('cc'), bcc: addressesIn('bcc'), answers: state.answers,
       subject: f.elements.subject.value, text: f.elements.text.value,
-      signed: !!identity && f.elements.signed.checked, attachments,
+      signed: !!identity && f.elements.signed.checked, attachments, clean: f.elements.clean.checked,
     });
     d.done = true;
     state.draft = null;
@@ -1474,6 +1511,13 @@ function wire() {
   $('c-close').addEventListener('click', () => showInbox());
   $('c-discard').addEventListener('click', discardDraft);
   $('compose-form').addEventListener('input', draftChanged);
+  $('c-files').addEventListener('change', () => {
+    state.looking = lookAtPictures().catch((err) => showError($('compose-form'), err));
+  });
+  $('compose-form').addEventListener('reset', () => {
+    state.pictures = new Map();
+    showPictures();
+  });
   document.addEventListener('visibilitychange', () => { if (document.hidden) saveDraft(); });
   window.addEventListener('beforeunload', (e) => { if (unsaved()) e.preventDefault(); });
   for (const [id, show] of [['inbox-search', showInbox], ['sent-search', showSent]]) {

@@ -129,7 +129,12 @@
     <string name="attach">ファイルを添付</string>
     <string name="remove">%1$sを外す</string>
     <string name="attachments_lost">添付は残っていません。もう一度付けてください：%1$s</string>
-    <string name="photo_note">写真には、撮影した場所や日時が記録されていることがあります。Tegamiは写真に手を加えません。</string>
+    <string name="picture_place">「%1$s」には、撮影した場所が記録されています。</string>
+    <string name="picture_other">「%1$s」には、撮影した日時やカメラの種類など、画像以外の情報が記録されています。</string>
+    <string name="picture_stays">Tegamiでは取り除けません。</string>
+    <string name="picture_clean">送る前に、これらの情報を取り除く（画像そのものは変わりません）</string>
+    <string name="picture_ask">場所の記録も送りますか</string>
+    <string name="picture_ask_text">%1$s：撮影した場所の記録が一緒に送られます。Tegamiでは取り除けません。</string>
     <string name="discard">破棄</string>
     <string name="discard_title">このメールを破棄しますか</string>
     <string name="discard_text">書いた内容は元に戻せません。</string>

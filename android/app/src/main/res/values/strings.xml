@@ -136,7 +136,12 @@
     <string name="attach">Attach files</string>
     <string name="remove">Remove %1$s</string>
     <string name="attachments_lost">Attach these again; they were not kept: %1$s</string>
-    <string name="photo_note">Photos may say where and when they were taken. Tegami does not change them.</string>
+    <string name="picture_place">\"%1$s\" says where it was taken.</string>
+    <string name="picture_other">\"%1$s\" says more than it shows, such as when and with which camera it was taken.</string>
+    <string name="picture_stays">Tegami cannot take that out.</string>
+    <string name="picture_clean">Take this information out before sending. The picture itself stays as it is.</string>
+    <string name="picture_ask">Send the place along?</string>
+    <string name="picture_ask_text">%1$s: where it was taken goes along with it, and Tegami cannot take that out.</string>
     <string name="discard">Discard</string>
     <string name="discard_title">Discard this mail?</string>
     <string name="discard_text">What you wrote cannot be brought back.</string>

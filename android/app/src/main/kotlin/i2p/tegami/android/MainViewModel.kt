@@ -33,6 +33,7 @@ import i2p.tegami.client.ClientException
 import i2p.tegami.client.ContactEntry
 import i2p.tegami.client.MessageSummary
 import i2p.tegami.client.Mime
+import i2p.tegami.client.PictureData
 import i2p.tegami.client.Recipients
 import i2p.tegami.client.RelayMode
 import i2p.tegami.client.SentMail
@@ -192,6 +193,8 @@ class OpenSent(val id: String, val text: String?, val attachments: List<Mime.Att
  * @property to one address or several with commas, as [cc] and [bcc]
  * @property answers the received mail it answers, by the address that received it and its ID
  * @property lost the names of attachments that are gone since the app was closed
+ * @property found what pictures among the attachments say besides what they show
+ * @property clean whether that is taken out before they are sent
  */
 data class Draft(
     val from: String,
@@ -204,6 +207,8 @@ data class Draft(
     val cc: String = "",
     val bcc: String = "",
     val answers: Pair<String, String>? = null,
+    val found: Map<Mime.Attachment, PictureData.Found> = emptyMap(),
+    val clean: Boolean = true,
 ) {
     /** What the user typed under a header. */
     fun typed(kind: SentMail.Kind) = when (kind) {
@@ -1106,7 +1111,8 @@ class MainViewModel(
     /** Reads files into the draft: the user may delete them before the mail is sent. */
     fun attach(files: List<Uri>, resolver: ContentResolver) {
         var added = emptyList<Mime.Attachment>()
-        act(after = { draft = draft?.let { it.copy(attachments = it.attachments + added, lost = emptyList()) } }) {
+        var found = emptyMap<Mime.Attachment, PictureData.Found>()
+        act(after = { draft = draft?.let { it.copy(attachments = it.attachments + added, lost = emptyList(), found = it.found + found) } }) {
             var room = MAX_ATTACHMENTS - (draft?.attachments.orEmpty().sumOf { it.data.size })
             added = files.map { uri ->
                 val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
@@ -1116,6 +1122,7 @@ class MainViewModel(
                 room -= data.size
                 Mime.Attachment(name, resolver.getType(uri) ?: "application/octet-stream", data)
             }
+            found = added.associateWith { PictureData.look(it.data) }.filterValues { it.any() }
         }
     }
 
@@ -1147,7 +1154,7 @@ class MainViewModel(
             client.send(
                 if (d.signed) d.from else null,
                 Recipients(d.addresses(SentMail.Kind.TO), d.addresses(SentMail.Kind.CC), d.addresses(SentMail.Kind.BCC)),
-                d.subject.trim(), d.text, d.attachments, d.signed,
+                d.subject.trim(), d.text, if (d.clean) d.attachments.map { PictureData.clean(it) } else d.attachments, d.signed,
                 d.answers?.let { TegamiClient.Answered(it.first, it.second) },
             )
         }

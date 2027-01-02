@@ -47,6 +47,7 @@ import i2p.tegami.android.ui.App
 import i2p.tegami.android.ui.TegamiTheme
 import i2p.tegami.client.ClientConfig
 import i2p.tegami.client.Mime
+import i2p.tegami.client.PictureData
 import i2p.tegami.client.TegamiClient
 import i2p.tegami.transport.VirtualScheduler
 import i2p.tegami.transport.sim.NetworkConditions
@@ -285,12 +286,21 @@ class AppTest {
         ui.onNodeWithText(text(R.string.signed)).performClick()
         typeInto(R.string.subject, "匿名の件")
         model.edit(model.draft!!.copy(attachments = listOf(Mime.Attachment("大.bin", "image/png", ByteArray(23 * 1024 * 1024)))))
-        see(text(R.string.photo_note))
         tap(R.string.send)
         ui.waitUntil(20_000) { model.problem is Problem.AnonymousTooLarge }
         picture("36-too-large")
         model.edit(model.draft!!.copy(attachments = listOf(Mime.Attachment("小.txt", "text/plain", ByteArray(2000)))))
         settle()
+        // what a picture says is shown; a place that cannot be taken out is asked about
+        fun found(removable: Boolean) = model.draft!!.let { it.copy(found = it.attachments.associateWith { PictureData.Found(true, true, removable) }) }
+        model.edit(found(false))
+        see(text(R.string.picture_place, "小.txt") + " " + text(R.string.picture_stays))
+        tap(R.string.send)
+        see(text(R.string.picture_ask))
+        tap(R.string.cancel)
+        model.edit(found(true))
+        see(text(R.string.picture_clean))
+        picture("37-picture-says")
         tap(R.string.send)
         assertTrue(scheduler.runUntil({ !app.sending() }, 7_200_000))
         assertEquals("SENT", app.sent().single().state().name)

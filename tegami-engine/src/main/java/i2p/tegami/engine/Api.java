@@ -43,6 +43,7 @@ import i2p.tegami.client.Draft;
 import i2p.tegami.client.Json;
 import i2p.tegami.client.MessageSummary;
 import i2p.tegami.client.Mime;
+import i2p.tegami.client.PictureData;
 import i2p.tegami.client.Recipients;
 import i2p.tegami.client.RelayMode;
 import i2p.tegami.client.SentMail;
@@ -93,7 +94,8 @@ import i2p.tegami.crypto.ReserveCopy;
  * GET  /attachment?identity=A&amp;id=M&amp;index=N
  * POST /message/seen {identity, id, seen}   POST /message/delete {identity, id}   (for good)
  * POST /check                          reads all mailboxes now
- * POST /send {identity?, to, cc, bcc, subject, text, signed, attachments: [{name, type, data}],
+ * POST /picture {data}                 what a file in Base64 says besides what it shows: {location, other, removable}
+ * POST /send {identity?, to, cc, bcc, subject, text, signed, attachments: [{name, type, data}], clean?,
  *     answers: {identity, id}, draft}  to, cc and bcc: an address or a list of them; draft: the ID of
  *     the one that is done with then
  * GET  /drafts                         mail being written, the last saved first
@@ -391,6 +393,10 @@ final class Api {
                     m.putAll(sent(rec));
                     result = m;
                 }
+                case "POST /picture" -> {
+                    PictureData.Found f = PictureData.look(base64(json(body).get("data")));
+                    result = Map.of("location", f.location(), "other", f.other(), "removable", f.removable());
+                }
                 case "GET /sent/attachment" -> {
                     byte[] raw = client.sentContent(need(q, "id"));
                     if (raw == null) {
@@ -489,19 +495,22 @@ final class Api {
                 if (!(o instanceof Map<?, ?> m)) {
                     throw new ApiException(400, "bad attachment");
                 }
-                byte[] data;
-                try {
-                    data = Base64.getDecoder().decode(String.valueOf(m.get("data")));
-                } catch (IllegalArgumentException e) {
-                    throw new ApiException(400, "attachment data must be Base64");
-                }
-                atts.add(new Mime.Attachment(String.valueOf(m.get("name")),
-                        m.get("type") == null ? null : String.valueOf(m.get("type")), data));
+                Mime.Attachment one = new Mime.Attachment(String.valueOf(m.get("name")),
+                        m.get("type") == null ? null : String.valueOf(m.get("type")), base64(m.get("data")));
+                atts.add(Boolean.TRUE.equals(j.get("clean")) ? PictureData.clean(one) : one);
             }
         }
         Recipients to = new Recipients(addresses(j, "to"), addresses(j, "cc"), addresses(j, "bcc"));
         return client.send(from, to, text(j, "subject"), text(j, "text"), atts,
                 Boolean.TRUE.equals(j.get("signed")), answers(j));
+    }
+
+    private static byte[] base64(Object data) {
+        try {
+            return Base64.getDecoder().decode(String.valueOf(data));
+        } catch (IllegalArgumentException e) {
+            throw new ApiException(400, "attachment data must be Base64");
+        }
     }
 
     private static TegamiClient.Answered answers(Map<String, Object> j) {

@@ -135,3 +135,5 @@ code.big { font-size: 18px; letter-spacing: 0.05em; user-select: all; }
 .unwanted summary { cursor: pointer; font-size: 13px; }
 .unwanted label { margin: 10px 0 4px; }
 .unwanted p { margin: 0 0 8px; }
+#c-found { margin: 4px 0; padding-left: 1.4em; color: var(--muted); }
+#c-found .where { color: var(--danger); }

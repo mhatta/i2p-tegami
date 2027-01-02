@@ -249,6 +249,10 @@ address posted in public is tied to the name you post it under, so make one just
   cannot answer. See also [the questions below](#how-do-you-prevent-abuse-of-anonymous-mail).
 - The first mail to someone carries about 100 KB of attachments. More fits once
   they have answered.
+- **Photos** often say where and when they were taken, and with which camera. From 0.6.2 Tegami tells you when you attach
+  one, and takes it out before sending unless you untick that. The picture itself is not changed. It knows JPEG, PNG, WebP, HEIC and AVIF;
+  of videos and raw pictures it can only tell that they name a place. It looks neither into documents, which may name their author, nor at
+  file names, nor at what you send with Thunderbird or another mail program.
 - `delivered` can take some seven hours to show, though the mail has long
   arrived: the recipient's side waits before it deletes.
 - The network keeps mail for 100 days. It is fetched only while Tegami is

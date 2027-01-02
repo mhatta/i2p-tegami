@@ -32,8 +32,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -54,6 +56,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -62,7 +65,6 @@ import i2p.tegami.android.Draft
 import i2p.tegami.android.MainViewModel
 import i2p.tegami.android.Place
 import i2p.tegami.android.R
-import i2p.tegami.client.Mime
 import i2p.tegami.client.SentMail
 
 @Composable
@@ -70,6 +72,9 @@ fun ComposeScreen(model: MainViewModel) {
     val d = model.draft ?: return
     val context = LocalContext.current
     var discarding by rememberSaveable { mutableStateOf(false) }
+    var asking by rememberSaveable { mutableStateOf(false) }
+    // places that the box below cannot take out
+    val stay = d.attachments.filter { a -> d.found[a]?.let { it.location && !it.removable } == true }
     var copies by rememberSaveable { mutableStateOf(false) }
     val pick = rememberLauncherForActivityResult(OpenMultipleDocuments()) { files ->
         if (files.isNotEmpty()) {
@@ -85,7 +90,7 @@ fun ComposeScreen(model: MainViewModel) {
                 IconButton({ if (d.isBlank) model.discardDraft() else discarding = true }) {
                     Icon(painterResource(R.drawable.ic_delete), stringResource(R.string.discard))
                 }
-                TextButton({ model.send() }, enabled = !model.working && d.hasRecipient) {
+                TextButton({ if (stay.isEmpty()) model.send() else asking = true }, enabled = !model.working && d.hasRecipient) {
                     Text(stringResource(R.string.send), fontWeight = FontWeight.Bold)
                 }
             }
@@ -124,6 +129,13 @@ fun ComposeScreen(model: MainViewModel) {
             Attached(model, d)
             Quiet(stringResource(R.string.send_note))
         }
+    }
+    if (asking) {
+        Ask(
+            stringResource(R.string.picture_ask), stringResource(R.string.picture_ask_text, stay.joinToString { it.name }),
+            stringResource(R.string.send), stringResource(R.string.cancel),
+            { asking = false; model.send() }, { asking = false }, bad = true,
+        )
     }
     if (discarding) {
         Ask(
@@ -227,12 +239,25 @@ private fun Attached(model: MainViewModel, d: Draft) {
             color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium,
         )
     }
-    if (d.attachments.any(::isPhoto)) {
-        Quiet(stringResource(R.string.photo_note))
+    val found = d.attachments.mapNotNull { a -> d.found[a]?.let { a to it } }
+    found.forEach { (a, f) ->
+        val what = stringResource(if (f.location) R.string.picture_place else R.string.picture_other, a.name)
+        Text(
+            if (f.removable) what else what + " " + stringResource(R.string.picture_stays),
+            color = if (f.location) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+    }
+    if (found.any { (_, f) -> f.removable }) {
+        Row(
+            Modifier.fillMaxWidth().toggleable(d.clean, role = Role.Checkbox) { model.edit(d.copy(clean = it)) }.padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Checkbox(d.clean, onCheckedChange = null)
+            Text(stringResource(R.string.picture_clean), Modifier.padding(start = 12.dp))
+        }
     }
 }
-
-private fun isPhoto(a: Mime.Attachment) = a.type.startsWith("image/")
 
 @Composable
 fun WaitingDraftDialog(model: MainViewModel) {

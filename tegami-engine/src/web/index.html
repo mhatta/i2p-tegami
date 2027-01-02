@@ -175,7 +175,12 @@
           <label id="c-contact-row"><span data-t="write.add-contact"></span> <select id="c-contact"></select></label>
           <label><span data-t="subject"></span> <input name="subject" maxlength="500"></label>
           <label><span data-t="write.text"></span> <textarea name="text" rows="14"></textarea></label>
-          <label><span data-t="write.attachments"></span> <input type="file" name="files" multiple></label>
+          <label><span data-t="write.attachments"></span> <input type="file" name="files" id="c-files" multiple></label>
+          <div id="c-pictures" role="status" hidden>
+            <ul id="c-found"></ul>
+            <label class="check" id="c-clean-row"><input type="checkbox" name="clean" id="c-clean" checked>
+              <span data-t="write.clean"></span></label>
+          </div>
           <p class="muted" data-t="write.draft-text"></p>
           <div class="bar"><button type="submit" data-t="write.send"></button><span class="spacer"></span>
             <span id="c-saved" class="muted"></span>
