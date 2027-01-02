@@ -44,9 +44,10 @@ nearly always. Leave it out, and the measurement never asks it or stores with it
         --leave-out NAME.b32.i2p --csv network.csv
 
 The first line shows the name. At least one other built-in node has to be there. Name every Tegami program on that router: `tegami-echo` and the others are nodes, too. For one without `/status`, this makes
-the name from the file `destination.txt` in its data directory:
+the name from the file `node/destination.txt` in its data directory, which for the plugin is `tegami` in the router's configuration
+directory (`/var/lib/i2p/i2p-config/tegami` with the Debian package):
 
-    sudo cat /var/lib/tegami-echo/destination.txt | tr -- '~-' '/+' | base64 -d | openssl dgst -sha256 -binary | base32 -w0 | tr -d = | tr A-Z a-z; echo .b32.i2p
+    sudo cat /var/lib/tegami-echo/node/destination.txt | tr -- '~-' '/+' | base64 -d | openssl dgst -sha256 -binary | base32 -w0 | tr -d = | tr A-Z a-z; echo .b32.i2p
 
 If that says `4oymiquy7q...`, it could not read the file. `tegami-measure` tells for each name whether it has seen the node, and it names any node
 that answers too soon to be on another router.
